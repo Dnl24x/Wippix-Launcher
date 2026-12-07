@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
     private var appOrder by mutableStateOf(emptyList<String>())
     private var dockPackages by mutableStateOf(emptyList<String>())
     private var dockConfigured by mutableStateOf(false)
+    private var homeWidgetHeightDp by mutableFloatStateOf(83f)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,6 +141,7 @@ class MainActivity : ComponentActivity() {
         appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockPackages = islandPrefs.getString("dock_packages", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockConfigured = islandPrefs.getBoolean("dock_configured", false)
+        homeWidgetHeightDp = islandPrefs.getFloat("home_widget_height", 83f)
 
         setContent {
             var apps by remember { mutableStateOf(emptyList<LauncherApp>()) }
@@ -150,7 +152,13 @@ class MainActivity : ComponentActivity() {
                         app.label.contains("phone", true) || app.label.contains("dialer", true) ||
                         app.label.contains("message", true) || app.label.contains("sms", true) ||
                         app.label.contains("camera", true)
-                    }.take(3).map { it.packageName }
+                    }.take(3).map { it.packageName } + apps.firstOrNull { app ->
+                        app.label.contains("browser", true) || app.label.contains("chrome", true) ||
+                        app.label.contains("internet", true) || app.label.contains("firefox", true) ||
+                        app.label.contains("opera", true) || app.label.contains("edge", true) ||
+                        app.label.contains("brave", true)
+                    }?.packageName?.let { listOf(it) }.orEmpty()
+                    dockPackages = defaults.distinct().take(4)
                     dockPackages = defaults
                     dockConfigured = true
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
@@ -170,6 +178,12 @@ class MainActivity : ComponentActivity() {
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 dockPackages = dockPackages,
+                homeWidgetHeightDp = homeWidgetHeightDp,
+                onWidgetHeightChanged = { height ->
+                    homeWidgetHeightDp = height
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putFloat("home_widget_height", height).apply()
+                },
                 onDockPackagesChanged = { packages ->
                     dockPackages = packages
                     dockConfigured = true
@@ -468,6 +482,8 @@ private fun WippixLauncher(
     islandOffsetYDp: Float,
     appOrder: List<String>,
     dockPackages: List<String>,
+    homeWidgetHeightDp: Float,
+    onWidgetHeightChanged: (Float) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
     onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
@@ -513,6 +529,8 @@ private fun WippixLauncher(
             showSettings -> SettingsScreen(
                 apps = apps,
                 dockPackages = dockPackages,
+                homeWidgetHeightDp = homeWidgetHeightDp,
+                onWidgetHeightChanged = onWidgetHeightChanged,
                 onOpenDockSettings = { showDockSettings = true },
                 appVersion = appVersion,
                 updateState = updateState,
@@ -536,6 +554,7 @@ private fun WippixLauncher(
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 dockPackages = dockPackages,
+                homeWidgetHeightDp = homeWidgetHeightDp,
                 onAppOrderChanged = onAppOrderChanged
             )
         }
@@ -548,7 +567,7 @@ private fun IOSHomeScreen(
     onOpenSettings: () -> Unit, dynamicIslandEnabled: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
-    appOrder: List<String>, dockPackages: List<String>,
+    appOrder: List<String>, dockPackages: List<String>, homeWidgetHeightDp: Float,
     onAppOrderChanged: (List<String>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -602,7 +621,6 @@ private fun IOSHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("WIPPIX", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                    Text("HOME", color = Color(0xDDEEF2F8), fontSize = 8.sp, letterSpacing = 1.5.sp)
                 }
             }
             Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(29.dp))
@@ -620,8 +638,8 @@ private fun IOSHomeScreen(
                     contentAlignment = Alignment.Center) { Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                IOSMiniWidget(Modifier.weight(1f), "APP LIBRARY", "All apps", "Browse everything", Icons.Default.Apps, onOpenLibrary)
-                IOSMiniWidget(Modifier.weight(1f), "SEARCH", "Find an app", "Search your apps", Icons.Default.Search, onOpenLibrary)
+                IOSMiniWidget(Modifier.weight(1f), "APP LIBRARY", "All apps", "Browse everything", Icons.Default.Apps, homeWidgetHeightDp, onOpenLibrary)
+                IOSMiniWidget(Modifier.weight(1f), "SEARCH", "Find an app", "Search your apps", Icons.Default.Search, homeWidgetHeightDp, onOpenLibrary)
             }
         }
 
@@ -713,10 +731,10 @@ private fun IOSHomeScreen(
 
 @Composable
 private fun IOSMiniWidget(
-    modifier: Modifier, eyebrow: String, title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit
+    modifier: Modifier, eyebrow: String, title: String, subtitle: String, icon: ImageVector, heightDp: Float, onClick: () -> Unit
 ) {
     Column(
-        modifier.height(83.dp).clip(RoundedCornerShape(23.dp)).background(Color(0x42FFFFFF))
+        modifier.height(heightDp.dp).clip(RoundedCornerShape(23.dp)).background(Color(0x42FFFFFF))
             .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(23.dp)).clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -791,6 +809,8 @@ private fun IOSDockApp(app: LauncherApp, onLaunch: (String) -> Unit) {
 private fun SettingsScreen(
     apps: List<LauncherApp>,
     dockPackages: List<String>,
+    homeWidgetHeightDp: Float,
+    onWidgetHeightChanged: (Float) -> Unit,
     onOpenDockSettings: () -> Unit,
     appVersion: String,
     updateState: UpdateUiState,
@@ -870,6 +890,21 @@ private fun SettingsScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("HOME SCREEN", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Widget size", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${homeWidgetHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    }
+                    Slider(value = homeWidgetHeightDp, onValueChange = onWidgetHeightChanged, valueRange = 65f..145f)
+                    Text("Resize the two first-page widgets. Your choice is saved automatically.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("SYSTEM", color = Color(0xE8FFFFFF), fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
@@ -933,9 +968,9 @@ private fun DockSettingsScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
-        Text("Choose up to five apps for your dock. Apps appear in the order you select them.",
+        Text("Choose up to four apps for your dock. Apps appear in the order you select them.",
             color = Color(0xEFFFFFFF), fontSize = 13.sp, lineHeight = 19.sp)
-        Text("${selectedPackages.size} OF 5 SELECTED", color = Color(0xDDEEF2F8),
+        Text("${selectedPackages.size} OF 4 SELECTED", color = Color(0xDDEEF2F8),
             fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
         IOSSettingsGroup {
             apps.forEachIndexed { index, app ->
@@ -949,11 +984,11 @@ private fun DockSettingsScreen(
                         checked = app.packageName in selectedPackages,
                         onCheckedChange = { checked ->
                             val updated = if (checked) {
-                                if (selectedPackages.size < 5) selectedPackages + app.packageName else selectedPackages
+                                if (selectedPackages.size < 4) selectedPackages + app.packageName else selectedPackages
                             } else selectedPackages.filterNot { it == app.packageName }
                             onSelectionChanged(updated)
                         },
-                        enabled = app.packageName in selectedPackages || selectedPackages.size < 5
+                        enabled = app.packageName in selectedPackages || selectedPackages.size < 4
                     )
                 }
             }
