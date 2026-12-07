@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -65,10 +65,27 @@ jobs:
           WIPPIX_KEY_PASSWORD: ${{ secrets.WIPPIX_KEY_PASSWORD }}
         run: gradle --no-daemon assembleDebug
 
-      - name: Upload APK
+      - name: Prepare release APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk Wippix-Launcher.apk
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Wippix-Launcher-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: Wippix-Launcher.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub release for in-app updates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-build-${{ github.run_number }}
+          name: Wippix Launcher 0.1.0 (build ${{ github.run_number }})
+          body: |
+            Automated Wippix Launcher update.
+            Build: ${{ github.run_number }}
+          files: Wippix-Launcher.apk
+          make_latest: true
+          prerelease: false
+          fail_on_unmatched_files: true
