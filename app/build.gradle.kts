@@ -12,7 +12,7 @@ android {
         applicationId = "com.wippix.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = (System.getenv("WIPPIX_VERSION_CODE")?.toIntOrNull() ?: 2)
         versionName = "0.1.0"
     }
 
