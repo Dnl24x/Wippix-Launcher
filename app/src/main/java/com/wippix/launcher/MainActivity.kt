@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -27,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -173,9 +175,9 @@ private fun WippixHome(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             if (!showAllApps) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 14.dp)) {
-                    Text(date.replaceFirstChar { it.uppercase() }, color = Muted, fontSize = 13.sp)
-                    Text("Wippix", color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Light)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 20.dp)) {
+                    Text(date.replaceFirstChar { it.uppercase() }, color = Color(0xDDECEEF5), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Wippix", color = Ink, fontSize = 38.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.2).sp)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -204,23 +206,37 @@ private fun WippixHome(
                 items(visibleApps, key = { it.packageName }) { app ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { onLaunch(app.packageName) }.padding(vertical = 2.dp)
+                        modifier = Modifier.clickable { onLaunch(app.packageName) }.padding(vertical = 3.dp)
                     ) {
-                        androidx.compose.foundation.Image(
-                            painter = rememberDrawablePainter(app.icon),
-                            contentDescription = app.label,
-                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(app.label, color = Ink, fontSize = 10.sp, maxLines = 1, textAlign = TextAlign.Center)
+                        val iconShape = RoundedCornerShape(17.dp)
+                        Box(
+                            Modifier.size(58.dp)
+                                .shadow(12.dp, iconShape, clip = false)
+                                .clip(iconShape)
+                                .background(Brush.linearGradient(listOf(Color(0x42FFFFFF), Color(0x16FFFFFF))))
+                                .border(1.dp, Brush.linearGradient(listOf(Color(0x88FFFFFF), Color(0x22FFFFFF))), iconShape)
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            androidx.compose.foundation.Image(
+                                painter = rememberDrawablePainter(app.icon),
+                                contentDescription = app.label,
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(13.dp))
+                            )
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        Text(app.label, color = Ink, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center)
                     }
                 }
             }
 
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                    .background(Glass)
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                Modifier.fillMaxWidth()
+                    .shadow(22.dp, RoundedCornerShape(30.dp), clip = false)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Brush.linearGradient(listOf(Color(0x48FFFFFF), Color(0x1EFFFFFF), Color(0x30FFFFFF))))
+                    .border(1.dp, Brush.linearGradient(listOf(Color(0xA6FFFFFF), Color(0x32FFFFFF), Color(0x66FFFFFF))), RoundedCornerShape(30.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -249,10 +265,12 @@ private fun launchByName(apps: List<LauncherApp>, term: String, launch: (String)
 @Composable
 private fun InfoWidget(modifier: Modifier, icon: ImageVector, title: String, main: String, detail: String) {
     Column(
-        modifier.clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(listOf(Color(0x35FFFFFF), Color(0x12FFFFFF))))
-            .padding(15.dp)
-            .heightIn(min = 116.dp),
+        modifier.shadow(18.dp, RoundedCornerShape(26.dp), clip = false)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Brush.linearGradient(listOf(Color(0x4AFFFFFF), Color(0x18FFFFFF), Color(0x2AFFFFFF))))
+            .border(1.dp, Brush.linearGradient(listOf(Color(0x88FFFFFF), Color(0x20FFFFFF), Color(0x55FFFFFF))), RoundedCornerShape(26.dp))
+            .padding(16.dp)
+            .heightIn(min = 124.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -270,8 +288,10 @@ private fun InfoWidget(modifier: Modifier, icon: ImageVector, title: String, mai
 private fun DockButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick)) {
         Box(
-            Modifier.size(46.dp).clip(RoundedCornerShape(15.dp))
-                .background(Color(0x2EFFFFFF)),
+            Modifier.size(48.dp).shadow(10.dp, RoundedCornerShape(16.dp), clip = false)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(listOf(Color(0x55FFFFFF), Color(0x20FFFFFF))))
+                .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) { Icon(icon, contentDescription = label, tint = Ink, modifier = Modifier.size(24.dp)) }
     }
