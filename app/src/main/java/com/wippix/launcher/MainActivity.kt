@@ -453,7 +453,7 @@ private fun WippixLauncher(
     var showSettings by remember { mutableStateOf(false) }
     var showDynamicIslandSettings by remember { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF17202B))) {
+    Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
             Image(bitmap = wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
