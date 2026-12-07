@@ -450,7 +450,8 @@ class MainActivity : ComponentActivity() {
             connectTimeout = 15000
             readTimeout = 15000
             setRequestProperty("User-Agent", "Wippix-Launcher-Android")
-        }        try {
+        }
+        try {
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException("GitHub release page returned HTTP ${connection.responseCode}")
             }
