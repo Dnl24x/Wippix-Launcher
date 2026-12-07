@@ -35,6 +35,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -1000,7 +1001,6 @@ private fun IOSHomeScreen(
                 }
             }
         }
-        }
 
         Row(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(29.dp))
             .background(Brush.linearGradient(listOf(Color(0x72FFFFFF), Color(0x35FFFFFF), Color(0x58FFFFFF))))
@@ -1269,6 +1269,7 @@ private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Uni
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IOSAppIcon(
     app: LauncherApp,
