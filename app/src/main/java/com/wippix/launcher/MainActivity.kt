@@ -1,10 +1,15 @@
 package com.wippix.launcher
 
+import android.app.WallpaperManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Bundle
+import android.graphics.drawable.Drawable
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,11 +27,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,6 +43,8 @@ import java.util.Locale
 data class LauncherApp(val label: String, val packageName: String, val icon: android.graphics.drawable.Drawable)
 
 class MainActivity : ComponentActivity() {
+    private var wallpaperImage by mutableStateOf<ImageBitmap?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -43,14 +54,36 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
+        wallpaperImage = loadCurrentWallpaper()
+
         setContent {
             WippixHome(
                 apps = remember { loadApps() },
+                wallpaper = wallpaperImage,
                 onLaunch = { packageName ->
                     packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
                 }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        wallpaperImage = loadCurrentWallpaper()
+    }
+
+    private fun loadCurrentWallpaper(): ImageBitmap? {
+        return runCatching {
+            val drawable: Drawable = WallpaperManager.getInstance(this).drawable ?: return null
+            val metrics = resources.displayMetrics
+            val width = metrics.widthPixels.coerceAtLeast(1)
+            val height = metrics.heightPixels.coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, width, height)
+            drawable.draw(canvas)
+            bitmap.asImageBitmap()
+        }.getOrNull()
     }
 
     private fun loadApps(): List<LauncherApp> {
@@ -73,29 +106,55 @@ class MainActivity : ComponentActivity() {
 private val Ink = Color(0xFFF5F5F7)
 private val Muted = Color(0xFFB8BAC4)
 private val Glass = Color(0x26FFFFFF)
-private val GlassEdge = Color(0x55FFFFFF)
 
 @Composable
-private fun WippixHome(apps: List<LauncherApp>, onLaunch: (String) -> Unit) {
+private fun WippixHome(
+    apps: List<LauncherApp>,
+    wallpaper: ImageBitmap?,
+    onLaunch: (String) -> Unit
+) {
     var showAllApps by remember { mutableStateOf(false) }
-    val time = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
-    val date = remember { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date()) }
+    var currentDate by remember { mutableStateOf(Date()) }
 
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.linearGradient(listOf(Color(0xFF17202B), Color(0xFF30394A), Color(0xFF111820)))
+    LaunchedEffect(Unit) {
+        while (true) {
+            currentDate = Date()
+            delay(60_000)
+        }
+    }
+
+    val date = remember(currentDate) {
+        SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(currentDate)
+    }
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF17202B))) {
+        if (wallpaper != null) {
+            Image(
+                bitmap = wallpaper,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(listOf(Color(0xFF17202B), Color(0xFF30394A), Color(0xFF111820)))
+                )
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0x44000000), Color(0x18000000), Color(0x66000000))
+                )
+            )
         )
-    ) {
+
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(time, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("●  ◉  ▰", color = Ink, fontSize = 13.sp)
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 14.dp)) {
                 Text(date.replaceFirstChar { it.uppercase() }, color = Muted, fontSize = 13.sp)
                 Text("Wippix", color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Light)
             }
