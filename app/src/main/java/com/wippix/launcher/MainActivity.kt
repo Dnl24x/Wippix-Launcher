@@ -39,6 +39,9 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
@@ -447,8 +450,7 @@ class MainActivity : ComponentActivity() {
             connectTimeout = 15000
             readTimeout = 15000
             setRequestProperty("User-Agent", "Wippix-Launcher-Android")
-        }
-        try {
+        }        try {
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException("GitHub release page returned HTTP ${connection.responseCode}")
             }
@@ -897,8 +899,7 @@ private fun IOSHomeScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     modifier = Modifier.fillMaxSize(),
-                    userScrollEnabled = false,
-                    contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
+                    userScrollEnabled = false,                    contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1246,12 +1247,29 @@ private fun IOSAppIcon(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .pointerInput(app.packageName) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { dragDelta = Offset.Zero; currentOnLongPress() },
-                    onDrag = { change, amount -> dragDelta += amount; change.consume() },
-                    onDragEnd = { currentOnMove(dragDelta); dragDelta = Offset.Zero },
-                    onDragCancel = { dragDelta = Offset.Zero }
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val longPress = awaitLongPressOrCancellation(down.id)
+                    if (longPress != null) {
+                        currentOnLongPress()
+                        var lastPosition = longPress.position
+                        var totalDrag = Offset.Zero
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val delta = change.position - lastPosition
+                            if (delta != Offset.Zero) {
+                                totalDrag += delta
+                                dragDelta = totalDrag
+                                change.consume()
+                            }
+                            lastPosition = change.position
+                            if (!change.pressed) break
+                        }
+                        currentOnMove(totalDrag)
+                        dragDelta = Offset.Zero
+                    }
+                }
             }
             .graphicsLayer {
                 translationX = dragDelta.x
@@ -1347,8 +1365,7 @@ private fun SettingsScreen(
                 Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
                 Text("Settings", color = Color.White, fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
-            }
+                    fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
