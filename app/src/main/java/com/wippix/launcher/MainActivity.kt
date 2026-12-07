@@ -19,6 +19,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -90,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var islandWidthDp by mutableFloatStateOf(112f)
     private var islandHeightDp by mutableFloatStateOf(31f)
+    private var appOrder by mutableStateOf(emptyList<String>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +112,7 @@ class MainActivity : ComponentActivity() {
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
         islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 112f)
         islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 31f)
+        appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
 
         setContent {
             var apps by remember { mutableStateOf(emptyList<LauncherApp>()) }
@@ -120,6 +127,12 @@ class MainActivity : ComponentActivity() {
                 dynamicIslandEnabled = dynamicIslandEnabled,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
+                appOrder = appOrder,
+                onAppOrderChanged = { order ->
+                    appOrder = order
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("home_app_order", order.joinToString("|")).apply()
+                },
                 onDynamicIslandChanged = { enabled ->
                     dynamicIslandEnabled = enabled
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
@@ -397,6 +410,8 @@ private fun WippixLauncher(
     dynamicIslandEnabled: Boolean,
     islandWidthDp: Float,
     islandHeightDp: Float,
+    appOrder: List<String>,
+    onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
     onIslandSizeChanged: (Float, Float) -> Unit,
     onCheckUpdates: () -> Unit,
@@ -448,7 +463,9 @@ private fun WippixLauncher(
                 onOpenSettings = { showSettings = true },
                 dynamicIslandEnabled = dynamicIslandEnabled,
                 islandWidthDp = islandWidthDp,
-                islandHeightDp = islandHeightDp
+                islandHeightDp = islandHeightDp,
+                appOrder = appOrder,
+                onAppOrderChanged = onAppOrderChanged
             )
         }
     }
@@ -458,38 +475,65 @@ private fun WippixLauncher(
 private fun IOSHomeScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit, dynamicIslandEnabled: Boolean,
-    islandWidthDp: Float, islandHeightDp: Float
+    islandWidthDp: Float, islandHeightDp: Float,
+    appOrder: List<String>, onAppOrderChanged: (List<String>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var page by remember { mutableIntStateOf(0) }
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
+    var editing by remember { mutableStateOf(false) }
+    val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     LaunchedEffect(Unit) { while (true) { delay(30_000L); now = System.currentTimeMillis() } }
     val date = remember(now) { Date(now) }
     val timeText = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(date) }
     val dayText = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(date).replaceFirstChar { it.uppercase(Locale.getDefault()) } }
     val dateText = remember(now) { SimpleDateFormat("d MMMM", Locale.getDefault()).format(date) }
-    val pageCount = maxOf(3, (apps.size + 15) / 16)
-    val pageApps = apps.drop(page * 16).take(16)
+    val orderedApps = remember(apps, appOrder) {
+        val byPackage = apps.associateBy { it.packageName }
+        appOrder.mapNotNull { byPackage[it] } + apps.filterNot { it.packageName in appOrder }
+    }
+    val pageCount = maxOf(3, (orderedApps.size + 15) / 16)
+    val pageApps = orderedApps.drop(page * 16).take(16)
     val phone = apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) }
     val messages = apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) }
     val browser = apps.firstOrNull { it.label.contains("chrome", true) || it.label.contains("browser", true) || it.label.contains("internet", true) }
     val camera = apps.firstOrNull { it.label.contains("camera", true) }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 19.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)) {
+
+    fun finishMove(packageName: String, delta: Offset) {
+        val source = appBounds[packageName] ?: return
+        val dropPoint = source.center + delta
+        val targetPackage = appBounds.entries.firstOrNull { it.key != packageName && it.value.contains(dropPoint) }?.key ?: return
+        val reordered = orderedApps.toMutableList()
+        val from = reordered.indexOfFirst { it.packageName == packageName }
+        val to = reordered.indexOfFirst { it.packageName == targetPackage }
+        if (from >= 0 && to >= 0 && from != to) {
+            val moved = reordered.removeAt(from)
+            reordered.add(to.coerceIn(0, reordered.size), moved)
+            onAppOrderChanged(reordered.map { it.packageName })
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 19.dp)
+            .pointerInput(editing) { detectTapGestures(onLongPress = { editing = true }) },
+        verticalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
         if (dynamicIslandEnabled) {
             Box(Modifier.fillMaxWidth().height(islandHeightDp.dp + 10.dp), contentAlignment = Alignment.Center) {
                 DynamicIslandPill(islandWidthDp, islandHeightDp)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text("WIPPIX", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                Text("YOUR SPACE", color = Color(0xDDEEF2F8), fontSize = 8.sp, letterSpacing = 1.5.sp)
-            }
-            IOSCircleButton(Icons.Default.Settings, "Settings", onOpenSettings)
-        }
+
+        // Widgets and the clock live on the first page only.
         if (page == 0) {
+            Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("WIPPIX", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                    Text("HOME", color = Color(0xDDEEF2F8), fontSize = 8.sp, letterSpacing = 1.5.sp)
+                }
+            }
             Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(29.dp))
                 .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x24FFFFFF), Color(0x42FFFFFF))))
                 .border(1.dp, Color(0x75FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 21.dp, vertical = 13.dp)) {
@@ -508,25 +552,15 @@ private fun IOSHomeScreen(
                 IOSMiniWidget(Modifier.weight(1f), "APP LIBRARY", "All apps", "Browse everything", Icons.Default.Apps, onOpenLibrary)
                 IOSMiniWidget(Modifier.weight(1f), "SEARCH", "Find an app", "Search your apps", Icons.Default.Search, onOpenLibrary)
             }
-        } else {
-            Column(Modifier.fillMaxWidth().height(132.dp), verticalArrangement = Arrangement.Center) {
-                Text("YOUR APPS", color = Color(0xDDEEF2F8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text(if (page == 1) "Everyday" else if (page == 2) "More apps" else "Page ${page + 1}",
-                    color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
-                Text("Swipe between your home pages", color = Color(0xDDEEF2F8), fontSize = 12.sp)
-            }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (page == 0) "Favourites" else "Apps", color = Color.White, fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
-            Text("APP LIBRARY  ›", color = Color(0xE8FFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                letterSpacing = 1.1.sp, modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenLibrary).padding(horizontal = 8.dp, vertical = 7.dp))
-        }
+
         if (apps.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Loading your apps…", color = Color.White, fontSize = 13.sp) }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("Loading your apps…", color = Color.White, fontSize = 13.sp)
+            }
         } else {
-            LazyVerticalGrid(columns = GridCells.Fixed(4),
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
                 modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(page, pageCount) {
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { change, amount -> horizontalDrag += amount; change.consume() },
@@ -538,17 +572,50 @@ private fun IOSHomeScreen(
                         onDragCancel = { horizontalDrag = 0f }
                     )
                 },
-                contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                items(pageApps, key = { it.packageName }, contentType = { "home-app" }) { app -> IOSAppIcon(app, onClick = { onLaunch(app.packageName) }) }
+                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(15.dp)
+            ) {
+                items(pageApps, key = { it.packageName }, contentType = { "home-app" }) { app ->
+                    IOSAppIcon(
+                        app = app,
+                        editing = editing,
+                        onClick = { if (!editing) onLaunch(app.packageName) },
+                        onPosition = { appBounds[app.packageName] = it },
+                        onMove = { delta -> finishMove(app.packageName, delta) },
+                        onLongPress = { editing = true }
+                    )
+                }
             }
         }
+
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             repeat(pageCount) { index ->
                 Box(Modifier.padding(horizontal = 4.dp).size(if (page == index) 7.dp else 5.dp).clip(CircleShape)
                     .background(if (page == index) Color.White else Color(0x77FFFFFF)))
             }
         }
+
+        if (editing) {
+            Row(
+                Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(18.dp))
+                    .background(Color(0x5CFFFFFF)).border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(Modifier.weight(1f).clickable(onClick = onOpenSettings), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Icon(Icons.Default.Settings, contentDescription = "Wippix Settings", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Text("Wippix Settings", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(Modifier.clip(CircleShape).background(Color(0xFF0A84FF)).clickable { editing = false }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
         Row(Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(27.dp))
             .background(Brush.linearGradient(listOf(Color(0x72FFFFFF), Color(0x35FFFFFF), Color(0x58FFFFFF))))
             .border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(27.dp)).padding(horizontal = 8.dp, vertical = 7.dp),
@@ -592,11 +659,40 @@ private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Uni
 }
 
 @Composable
-private fun IOSAppIcon(app: LauncherApp, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(53.dp),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+private fun IOSAppIcon(
+    app: LauncherApp,
+    editing: Boolean = false,
+    onClick: () -> Unit,
+    onPosition: (androidx.compose.ui.geometry.Rect) -> Unit = {},
+    onMove: (Offset) -> Unit = {},
+    onLongPress: () -> Unit = {}
+) {
+    var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+    Column(
+        Modifier.fillMaxWidth()
+            .onGloballyPositioned { onPosition(it.boundsInRoot()) }
+            .pointerInput(app.packageName) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragDelta = Offset.Zero; onLongPress() },
+                    onDrag = { change, amount -> dragDelta += amount; change.consume() },
+                    onDragEnd = { onMove(dragDelta); dragDelta = Offset.Zero },
+                    onDragCancel = { dragDelta = Offset.Zero }
+                )
+            }
+            .clip(RoundedCornerShape(17.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box {
+            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(53.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+            if (editing) {
+                Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(CircleShape)
+                    .background(Color(0xFF0A84FF)).border(1.dp, Color.White, CircleShape))
+            }
+        }
         Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
