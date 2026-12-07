@@ -12,6 +12,12 @@ on:
 permissions:
   contents: write
 
+# If several commits are pushed quickly, keep only the newest build running.
+# This prevents older builds from publishing after newer ones.
+concurrency:
+  group: wippix-launcher-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build debug APK
