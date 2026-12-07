@@ -20,6 +20,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -159,10 +161,9 @@ class MainActivity : ComponentActivity() {
                         app.label.contains("brave", true)
                     }?.packageName?.let { listOf(it) }.orEmpty()
                     dockPackages = defaults.distinct().take(4)
-                    dockPackages = defaults
                     dockConfigured = true
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
-                        .putString("dock_packages", defaults.joinToString("|"))
+                        .putString("dock_packages", dockPackages.joinToString("|"))
                         .putBoolean("dock_configured", true).apply()
                 }
             }
@@ -541,8 +542,27 @@ private fun WippixLauncher(
                 onDownloadUpdate = onDownloadUpdate,
                 onInstallUpdate = onInstallUpdate
             )
-            showLibrary -> AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
-            else -> IOSHomeScreen(
+            else -> AnimatedContent(
+                targetState = showLibrary,
+                transitionSpec = {
+                    if (targetState) {
+                        (slideInVertically(tween(320, easing = FastOutSlowInEasing)) { height -> height } +
+                            fadeIn(tween(220))) togetherWith
+                            (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { height -> -height / 4 } +
+                                fadeOut(tween(180)))
+                    } else {
+                        (slideInVertically(tween(320, easing = FastOutSlowInEasing)) { height -> -height / 4 } +
+                            fadeIn(tween(220))) togetherWith
+                            (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { height -> height } +
+                                fadeOut(tween(180)))
+                    }
+                },
+                label = "home-library-transition"
+            ) { libraryVisible ->
+                if (libraryVisible) {
+                    AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
+                } else {
+                    IOSHomeScreen(
                 apps = apps,
                 onLaunch = onLaunch,
                 onOpenLibrary = { showLibrary = true },
@@ -556,7 +576,9 @@ private fun WippixLauncher(
                 dockPackages = dockPackages,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onAppOrderChanged = onAppOrderChanged
-            )
+                    )
+                }
+            }
         }
     }
 }
@@ -586,7 +608,7 @@ private fun IOSHomeScreen(
     }
     val pageCount = maxOf(3, (orderedApps.size + 15) / 16)
     val pageApps = orderedApps.drop(page * 16).take(16)
-    val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(5)
+    val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(4)
 
     fun finishMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
@@ -617,12 +639,6 @@ private fun IOSHomeScreen(
 
         // Widgets and the clock live on the first page only.
         if (page == 0) {
-            Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("WIPPIX", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                }
-            }
             Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(29.dp))
                 .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x24FFFFFF), Color(0x42FFFFFF))))
                 .border(1.dp, Color(0x75FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 21.dp, vertical = 13.dp)) {
@@ -662,10 +678,11 @@ private fun IOSHomeScreen(
                 AnimatedContent(
                     targetState = page,
                     transitionSpec = {
-                        (slideInHorizontally(animationSpec = tween(390, easing = FastOutSlowInEasing)) { fullWidth -> if (targetState > initialState) fullWidth / 3 else -fullWidth / 3 } +
-                            fadeIn(tween(300, easing = FastOutSlowInEasing)) + scaleIn(initialScale = 0.94f, animationSpec = tween(390, easing = FastOutSlowInEasing))) togetherWith
-                            (slideOutHorizontally(animationSpec = tween(390, easing = FastOutSlowInEasing)) { fullWidth -> if (targetState > initialState) -fullWidth / 3 else fullWidth / 3 } +
-                            fadeOut(tween(260, easing = FastOutSlowInEasing)) + scaleOut(targetScale = 0.97f, animationSpec = tween(390, easing = FastOutSlowInEasing)))
+                        val direction = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { width -> direction * width } +
+                            fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { width -> -direction * width } +
+                                fadeOut(tween(150)))
                     },
                     label = "home-page-swipe"
                 ) { visiblePage ->
@@ -1005,6 +1022,8 @@ private fun DynamicIslandSettingsScreen(
     onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit,
     onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
 ) {
+    val previewX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(120), label = "island-preview-x")
+    val previewY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(120), label = "island-preview-y")
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1015,9 +1034,19 @@ private fun DynamicIslandSettingsScreen(
                 Text("Dynamic Island", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
-        Box(Modifier.fillMaxWidth().height(126.dp).clip(RoundedCornerShape(25.dp)).background(Color(0x32FFFFFF))
-            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(25.dp)), contentAlignment = Alignment.Center) {
-            DynamicIslandPill(islandWidthDp, islandHeightDp, Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp)).background(Color(0x32FFFFFF))
+            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(25.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("LIVE PREVIEW", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            Box(Modifier.fillMaxWidth().height(126.dp).clip(RoundedCornerShape(17.dp))
+                .background(Brush.verticalGradient(listOf(Color(0x18000000), Color(0x08000000)))),
+                contentAlignment = Alignment.TopCenter) {
+                DynamicIslandPill(islandWidthDp, islandHeightDp,
+                    Modifier.offset(x = previewX, y = previewY))
+            }
+            Text("The preview moves as you adjust the position sliders below.",
+                color = Color(0xDDEEF2F8), fontSize = 10.sp)
         }
         IOSSettingsGroup {
             Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1118,7 +1147,7 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
         Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Text("ALL APPLICATIONS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
-            Text("\${filteredApps.size}", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+            Text("${filteredApps.size}", color = Color(0xDDEEF2F8), fontSize = 11.sp)
         }
 
         if (filteredApps.isEmpty()) {
