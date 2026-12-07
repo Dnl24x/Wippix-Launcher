@@ -12,6 +12,7 @@ on:
 permissions:
   contents: write
 
+# Build the latest committed launcher source for every update.
 # If several commits are pushed quickly, keep only the newest build running.
 # This prevents older builds from publishing after newer ones.
 concurrency:
