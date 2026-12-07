@@ -6,9 +6,13 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +53,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -59,8 +67,23 @@ data class LauncherApp(
     val icon: ImageBitmap
 )
 
+data class UpdateUiState(
+    val message: String = "Check GitHub for the latest Wippix version.",
+    val isBusy: Boolean = false,
+    val updateAvailable: Boolean = false,
+    val apkUrl: String? = null,
+    val downloadedFilePath: String? = null
+)
+
+private data class LatestRelease(
+    val versionCode: Long,
+    val versionName: String,
+    val apkUrl: String
+)
+
 class MainActivity : ComponentActivity() {
     private var wallpaperImage by mutableStateOf<ImageBitmap?>(null)
+    private var updateUi by mutableStateOf(UpdateUiState())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +105,11 @@ class MainActivity : ComponentActivity() {
             WippixLauncher(
                 apps = apps,
                 wallpaper = wallpaperImage,
+                updateState = updateUi,
+                appVersion = getInstalledVersionLabel(),
+                onCheckUpdates = ::checkForUpdates,
+                onDownloadUpdate = ::downloadUpdate,
+                onInstallUpdate = ::installUpdate,
                 onLaunch = { packageName ->
                     packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
                 }
@@ -148,12 +176,171 @@ class MainActivity : ComponentActivity() {
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase(Locale.getDefault()) }
     }
+
+    @Suppress("DEPRECATION")
+    private fun getInstalledVersionCode(): Long {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    }
+
+    private fun getInstalledVersionLabel(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
+    }.getOrDefault("0.1.0")
+
+    private fun checkForUpdates() {
+        lifecycleScope.launch {
+            updateUi = UpdateUiState(message = "Checking GitHub releases…", isBusy = true)
+            try {
+                val release = withContext(Dispatchers.IO) { fetchLatestRelease() }
+                if (release.versionCode > getInstalledVersionCode()) {
+                    updateUi = UpdateUiState(
+                        message = "Wippix \${release.versionName} is available.",
+                        updateAvailable = true,
+                        apkUrl = release.apkUrl
+                    )
+                } else {
+                    updateUi = UpdateUiState(message = "You're already on the latest version.")
+                }
+            } catch (error: Exception) {
+                updateUi = UpdateUiState(
+                    message = "Couldn't check for updates. Check your internet connection and try again."
+                )
+            }
+        }
+    }
+
+    private fun fetchLatestRelease(): LatestRelease {
+        val connection = (URL("https://api.github.com/repos/Dnl24x/Wippix-Launcher/releases/latest")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Wippix-Launcher-Android")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("GitHub returned HTTP \${connection.responseCode}")
+            }
+            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            val tag = json.getString("tag_name")
+            val buildCode = Regex("-build-(\\\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
+                ?: throw IllegalStateException("Release tag has no build number")
+            val assets = json.getJSONArray("assets")
+            var apkUrl: String? = null
+            for (index in 0 until assets.length()) {
+                val asset = assets.getJSONObject(index)
+                if (asset.optString("name") == "Wippix-Launcher.apk") {
+                    apkUrl = asset.getString("browser_download_url")
+                    break
+                }
+            }
+            return LatestRelease(
+                versionCode = buildCode,
+                versionName = tag.removePrefix("v"),
+                apkUrl = apkUrl ?: throw IllegalStateException("Release APK is missing")
+            )
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun downloadUpdate() {
+        val url = updateUi.apkUrl ?: return
+        lifecycleScope.launch {
+            updateUi = updateUi.copy(message = "Downloading update…", isBusy = true, downloadedFilePath = null)
+            try {
+                val file = withContext(Dispatchers.IO) { downloadAndVerifyApk(url) }
+                updateUi = updateUi.copy(
+                    message = "Download complete. Tap Install update to continue.",
+                    isBusy = false,
+                    downloadedFilePath = file.absolutePath
+                )
+            } catch (error: Exception) {
+                updateUi = updateUi.copy(
+                    message = "The update couldn't be downloaded or verified. Please try again.",
+                    isBusy = false,
+                    downloadedFilePath = null
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun downloadAndVerifyApk(url: String): File {
+        val directory = File(cacheDir, "updates").apply { mkdirs() }
+        val temporary = File(directory, "Wippix-Launcher.apk.part")
+        val target = File(directory, "Wippix-Launcher.apk")
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 30000
+            setRequestProperty("User-Agent", "Wippix-Launcher-Android")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("Download failed with HTTP \${connection.responseCode}")
+            }
+            connection.inputStream.use { input ->
+                temporary.outputStream().buffered().use { output -> input.copyTo(output) }
+            }
+        } finally {
+            connection.disconnect()
+        }
+        if (!temporary.renameTo(target)) {
+            temporary.copyTo(target, overwrite = true)
+            temporary.delete()
+        }
+
+        val archiveInfo = packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+            ?: throw IllegalStateException("Downloaded file is not a valid APK")
+        if (archiveInfo.packageName != packageName) {
+            target.delete()
+            throw IllegalStateException("Downloaded APK belongs to a different app")
+        }
+        val archiveVersion = if (Build.VERSION.SDK_INT >= 28) {
+            archiveInfo.longVersionCode
+        } else {
+            archiveInfo.versionCode.toLong()
+        }
+        if (archiveVersion <= getInstalledVersionCode()) {
+            target.delete()
+            throw IllegalStateException("Downloaded APK is not newer than the installed app")
+        }
+        return target
+    }
+
+    private fun installUpdate() {
+        val path = updateUi.downloadedFilePath ?: return
+        val apk = File(path)
+        if (!apk.exists()) {
+            updateUi = updateUi.copy(
+                message = "The downloaded update is no longer available. Download it again.",
+                downloadedFilePath = null
+            )
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            updateUi = updateUi.copy(message = "Allow Wippix to install this update, then return here and tap Install update.")
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            )
+            return
+        }
+
+        val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(installIntent)
+    }
 }
 
 /*
  * Convert each package icon once while the app list is loaded on Dispatchers.IO.
- * The previous painter allocated and recycled a bitmap from onDraw(), so every
- * redraw/scroll could repeatedly allocate icon bitmaps.
+ * The old painter allocated and recycled a bitmap from onDraw(), causing
+ * repeated allocations whenever the grid was redrawn or scrolled.
  */
 private fun Drawable.toLauncherBitmap(): ImageBitmap {
     val size = 128
@@ -180,9 +367,15 @@ private val GlassStroke = Brush.linearGradient(
 private fun WippixLauncher(
     apps: List<LauncherApp>,
     wallpaper: ImageBitmap?,
+    updateState: UpdateUiState,
+    appVersion: String,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onLaunch: (String) -> Unit
 ) {
     var showLibrary by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF18202B))) {
         if (wallpaper != null) {
@@ -195,14 +388,11 @@ private fun WippixLauncher(
         } else {
             Box(
                 Modifier.fillMaxSize().background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF17212D), Color(0xFF344457), Color(0xFF111820))
-                    )
+                    Brush.linearGradient(listOf(Color(0xFF17212D), Color(0xFF344457), Color(0xFF111820)))
                 )
             )
         }
 
-        // A light contrast layer; the user's own system wallpaper remains visible.
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -213,10 +403,22 @@ private fun WippixLauncher(
             )
         )
 
-        if (showLibrary) {
-            AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
-        } else {
-            HomeScreen(apps, onLaunch, onOpenLibrary = { showLibrary = true })
+        when {
+            showSettings -> SettingsScreen(
+                appVersion = appVersion,
+                updateState = updateState,
+                onBack = { showSettings = false },
+                onCheckUpdates = onCheckUpdates,
+                onDownloadUpdate = onDownloadUpdate,
+                onInstallUpdate = onInstallUpdate
+            )
+            showLibrary -> AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
+            else -> HomeScreen(
+                apps = apps,
+                onLaunch = onLaunch,
+                onOpenLibrary = { showLibrary = true },
+                onOpenSettings = { showSettings = true }
+            )
         }
     }
 }
@@ -225,13 +427,11 @@ private fun WippixLauncher(
 private fun HomeScreen(
     apps: List<LauncherApp>,
     onLaunch: (String) -> Unit,
-    onOpenLibrary: () -> Unit
+    onOpenLibrary: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     Column(
-        Modifier.fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 22.dp),
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp),
         verticalArrangement = Arrangement.spacedBy(15.dp)
     ) {
         Row(
@@ -253,7 +453,7 @@ private fun HomeScreen(
                     Text("YOUR SPACE", color = MutedText, fontSize = 8.sp, letterSpacing = 2.sp)
                 }
             }
-            GlassIconButton(Icons.Default.GridView, "Open App Library", onOpenLibrary)
+            GlassIconButton(Icons.Default.Settings, "Open Settings", onOpenSettings)
         }
 
         ClockBlock()
@@ -315,8 +515,99 @@ private fun HomeScreen(
 }
 
 @Composable
+private fun SettingsScreen(
+    appVersion: String,
+    updateState: UpdateUiState,
+    onBack: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlassIconButton(Icons.Default.ArrowBack, "Back", onBack)
+            Spacer(Modifier.width(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("WIPPIX", color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp)
+                Text("Settings", color = MainText, fontSize = 31.sp, fontWeight = FontWeight.Light, letterSpacing = (-1).sp)
+            }
+        }
+
+        GlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MainText, modifier = Modifier.size(20.dp))
+                    Text("SOFTWARE UPDATE", color = MainText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                }
+                Text("Keep Wippix up to date", color = MainText, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                Text("Installed version: $appVersion", color = MutedText, fontSize = 12.sp)
+                Text(
+                    updateState.message,
+                    color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFC2C2) else MutedText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+                val actionLabel = when {
+                    updateState.isBusy -> "Please wait…"
+                    updateState.downloadedFilePath != null -> "Install update"
+                    updateState.updateAvailable -> "Download update"
+                    else -> "Check for updates"
+                }
+                Box(
+                    Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (updateState.isBusy) Color(0x365B6470) else Color(0xBFFFFFFF))
+                        .clickable(enabled = !updateState.isBusy) {
+                            when {
+                                updateState.downloadedFilePath != null -> onInstallUpdate()
+                                updateState.updateAvailable -> onDownloadUpdate()
+                                else -> onCheckUpdates()
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        actionLabel,
+                        color = if (updateState.isBusy) MutedText else Color(0xFF17202B),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
+                    Text(
+                        "Updates are downloaded from the official Wippix GitHub releases. Android will ask you to confirm installation.",
+                        color = MutedText,
+                        fontSize = 10.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+        }
+
+        GlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("ABOUT", color = MainText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                Text("Wippix Launcher", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("An Android launcher by Dnl24x.", color = MutedText, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
 private fun ClockBlock() {
-    // Clock state is isolated: it never recomposes the app grid.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -339,10 +630,7 @@ private fun ClockBlock() {
         }
     }
 
-    Column(
-        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp)
-    ) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(greeting, color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.4.sp)
         Text(time, color = MainText, fontSize = 76.sp, lineHeight = 82.sp, fontWeight = FontWeight.Light, letterSpacing = (-4).sp)
         Text(date, color = MutedText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -382,9 +670,7 @@ private fun AppLibrary(
         if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
 
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
-    ) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 17.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -397,10 +683,7 @@ private fun AppLibrary(
             GlassIconButton(Icons.Default.Close, "Close App Library", onClose)
         }
 
-        GlassPanel(
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            contentPadding = PaddingValues(horizontal = 15.dp)
-        ) {
+        GlassPanel(modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = PaddingValues(horizontal = 15.dp)) {
             Row(
                 Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -421,12 +704,7 @@ private fun AppLibrary(
                     }
                 )
                 if (query.isNotEmpty()) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Clear search",
-                        tint = MutedText,
-                        modifier = Modifier.size(18.dp).clickable { query = "" }
-                    )
+                    Icon(Icons.Default.Close, contentDescription = "Clear search", tint = MutedText, modifier = Modifier.size(18.dp).clickable { query = "" })
                 }
             }
         }
@@ -467,55 +745,27 @@ private fun AppGridItem(app: LauncherApp, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp)
     ) {
-        Image(
-            bitmap = app.icon,
-            contentDescription = app.label,
-            modifier = Modifier.size(53.dp),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit
-        )
+        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(53.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
         Spacer(Modifier.height(7.dp))
-        Text(
-            app.label,
-            color = MainText,
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
+        Text(app.label, color = MainText, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun Dock(
-    apps: List<LauncherApp>,
-    onLaunch: (String) -> Unit,
-    onOpenLibrary: () -> Unit
-) {
+private fun Dock(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit) {
     val phone = apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) }
     val messages = apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) }
-    val browser = apps.firstOrNull {
-        it.label.contains("chrome", true) || it.label.contains("browser", true) || it.label.contains("internet", true)
-    }
+    val browser = apps.firstOrNull { it.label.contains("chrome", true) || it.label.contains("browser", true) || it.label.contains("internet", true) }
     val camera = apps.firstOrNull { it.label.contains("camera", true) }
 
-    GlassPanel(
-        modifier = Modifier.fillMaxWidth().height(76.dp),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp)
-    ) {
-        Row(
-            Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    GlassPanel(modifier = Modifier.fillMaxWidth().height(76.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp)) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             DockApp(phone, Icons.Default.Call, "Phone", onLaunch)
             DockApp(messages, Icons.Default.Sms, "Messages", onLaunch)
             DockApp(browser, Icons.Default.Language, "Browser", onLaunch)
             DockApp(camera, Icons.Default.PhotoCamera, "Camera", onLaunch)
             Box(
-                Modifier.size(49.dp).clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x25FFFFFF))
-                    .clickable(onClick = onOpenLibrary),
+                Modifier.size(49.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x25FFFFFF)).clickable(onClick = onOpenLibrary),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.Apps, contentDescription = "App Library", tint = MainText, modifier = Modifier.size(23.dp))
@@ -525,23 +775,14 @@ private fun Dock(
 }
 
 @Composable
-private fun DockApp(
-    app: LauncherApp?,
-    fallback: ImageVector,
-    label: String,
-    onLaunch: (String) -> Unit
-) {
+private fun DockApp(app: LauncherApp?, fallback: ImageVector, label: String, onLaunch: (String) -> Unit) {
     Box(
-        Modifier.size(49.dp).clip(RoundedCornerShape(16.dp))
-            .background(Color(0x25FFFFFF))
+        Modifier.size(49.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x25FFFFFF))
             .clickable(enabled = app != null) { app?.let { onLaunch(it.packageName) } },
         contentAlignment = Alignment.Center
     ) {
-        if (app != null) {
-            Image(bitmap = app.icon, contentDescription = label, modifier = Modifier.size(34.dp))
-        } else {
-            Icon(fallback, contentDescription = label, tint = MainText, modifier = Modifier.size(23.dp))
-        }
+        if (app != null) Image(bitmap = app.icon, contentDescription = label, modifier = Modifier.size(34.dp))
+        else Icon(fallback, contentDescription = label, tint = MainText, modifier = Modifier.size(23.dp))
     }
 }
 
@@ -552,10 +793,7 @@ private fun GlassPanel(
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier.clip(GlassShape)
-            .background(GlassFill)
-            .border(1.dp, GlassStroke, GlassShape)
-            .padding(contentPadding),
+        modifier.clip(GlassShape).background(GlassFill).border(1.dp, GlassStroke, GlassShape).padding(contentPadding),
         content = content
     )
 }
@@ -565,8 +803,7 @@ private fun GlassIconButton(icon: ImageVector, label: String, onClick: () -> Uni
     Box(
         Modifier.size(42.dp).clip(CircleShape)
             .background(Brush.linearGradient(listOf(Color(0x55FFFFFF), Color(0x20FFFFFF))))
-            .border(1.dp, Color(0x8AFFFFFF), CircleShape)
-            .clickable(onClick = onClick),
+            .border(1.dp, Color(0x8AFFFFFF), CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = label, tint = MainText, modifier = Modifier.size(19.dp))
@@ -574,10 +811,7 @@ private fun GlassIconButton(icon: ImageVector, label: String, onClick: () -> Uni
 }
 
 @Composable
-private fun SwipeHandle(
-    onSwipeUp: () -> Unit,
-    onSwipeDown: () -> Unit = {}
-) {
+private fun SwipeHandle(onSwipeUp: () -> Unit, onSwipeDown: () -> Unit = {}) {
     var dragDistance = 0f
     Box(
         Modifier.fillMaxWidth().height(22.dp).pointerInput(onSwipeUp, onSwipeDown) {
@@ -595,9 +829,6 @@ private fun SwipeHandle(
         },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.width(36.dp).height(4.dp).clip(CircleShape)
-                .background(Color(0xBFFFFFFF))
-        )
+        Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(Color(0xBFFFFFFF)))
     }
 }
