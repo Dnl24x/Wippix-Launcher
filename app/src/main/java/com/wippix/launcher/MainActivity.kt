@@ -775,6 +775,11 @@ private fun IOSHomeScreen(
     var editing by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
     var openedFolderId by remember { mutableStateOf<String?>(null) }
+    var showGridSettings by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val gridPrefs = remember(context) { context.getSharedPreferences("wippix_settings", android.content.Context.MODE_PRIVATE) }
+    var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
+    var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -796,10 +801,10 @@ private fun IOSHomeScreen(
         orderedApps.filter { it.packageName !in folderPackages || foldersByAnchor.containsKey(it.packageName) }
             .map { app -> foldersByAnchor[app.packageName]?.let { HomeGridEntry(folder = it) } ?: HomeGridEntry(app = app) }
     }
-    val firstPageCapacity = 8
-    val laterPageCapacity = 16
+    val firstPageCapacity = gridColumns * (gridRows - 2).coerceAtLeast(1)
+    val laterPageCapacity = gridColumns * gridRows
     fun entryKey(entry: HomeGridEntry): String = entry.app?.packageName ?: "folder:${entry.folder!!.id}"
-    val effectivePageAssignments = remember(gridEntries, homePageAssignments) {
+    val effectivePageAssignments = remember(gridEntries, homePageAssignments, gridColumns, gridRows) {
         gridEntries.mapIndexed { index, entry ->
             val key = entryKey(entry)
             key to (homePageAssignments[key] ?: if (index < firstPageCapacity) 0
@@ -842,9 +847,25 @@ private fun IOSHomeScreen(
             return
         }
         if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.contains(dropPoint)) {
-            if (packageName !in dockPackages && dockPackages.size < 4) {
-                onDockPackagesChanged((dockPackages + packageName).take(4))
+            val targetDockPackage = appBounds.entries.firstOrNull {
+                it.key.startsWith("dock:") && it.key != "dock:$packageName" && it.value.contains(dropPoint)
+            }?.key?.removePrefix("dock:")
+            val updatedDock = dockPackages.toMutableList()
+            if (packageName !in updatedDock) {
+                if (targetDockPackage != null) {
+                    val targetIndex = updatedDock.indexOf(targetDockPackage)
+                    if (targetIndex >= 0) updatedDock[targetIndex] = packageName
+                    else if (updatedDock.size < 4) updatedDock.add(packageName)
+                } else if (updatedDock.size < 4) updatedDock.add(packageName)
+            } else if (targetDockPackage != null) {
+                val from = updatedDock.indexOf(packageName)
+                val to = updatedDock.indexOf(targetDockPackage)
+                if (from >= 0 && to >= 0) {
+                    updatedDock.removeAt(from)
+                    updatedDock.add(to.coerceIn(0, updatedDock.size), packageName)
+                }
             }
+            if (updatedDock != dockPackages) onDockPackagesChanged(updatedDock.take(4))
             return
         }
         val folderTarget = appBounds.entries.firstOrNull {
@@ -937,13 +958,13 @@ private fun IOSHomeScreen(
                         },
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        val rowCount = if (visiblePage == 0) 2 else 4
+                        val rowCount = if (visiblePage == 0) (gridRows - 2).coerceAtLeast(1) else gridRows
                         repeat(rowCount) { rowIndex ->
                             Row(
                                 Modifier.weight(1f).fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                repeat(4) { columnIndex ->
+                                repeat(gridColumns) { columnIndex ->
                                     val entry = visibleEntries.getOrNull(rowIndex * 4 + columnIndex)
                                     Box(
                                         Modifier.weight(1f).fillMaxHeight(),
@@ -1008,6 +1029,12 @@ private fun IOSHomeScreen(
                     Text("Wippix Settings", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
+                    .clickable { showGridSettings = true }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Default.GridView, contentDescription = "Customize grid", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text("Grid", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
                     .clickable { showPageManager = true }.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.ViewCarousel, contentDescription = "Manage pages", tint = Color.White, modifier = Modifier.size(16.dp))
@@ -1020,9 +1047,10 @@ private fun IOSHomeScreen(
             }
         }
 
-        Row(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(29.dp))
-            .background(Brush.linearGradient(listOf(Color(0x72FFFFFF), Color(0x35FFFFFF), Color(0x58FFFFFF))))
-            .border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 9.dp, vertical = 7.dp)
+        Row(Modifier.fillMaxWidth().height(82.dp).clip(RoundedCornerShape(31.dp))
+            .background(Brush.linearGradient(listOf(Color(0x8AFFFFFF), Color(0x35FFFFFF), Color(0x60FFFFFF))))
+            .border(1.dp, Color(0xA6FFFFFF), RoundedCornerShape(31.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .onGloballyPositioned { dockBounds = it.boundsInRoot() },
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             repeat(4) { index ->
@@ -1040,8 +1068,8 @@ private fun IOSHomeScreen(
                         }
                     )
                 } else {
-                    Box(Modifier.size(66.dp).clip(RoundedCornerShape(20.dp))
-                        .background(Color(0x18FFFFFF)).border(1.dp, Color(0x35FFFFFF), RoundedCornerShape(20.dp)),
+                    Box(Modifier.size(60.dp).clip(RoundedCornerShape(18.dp))
+                        .background(Color(0x14FFFFFF)),
                         contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Add, contentDescription = "Empty dock slot", tint = Color(0x99FFFFFF),
                             modifier = Modifier.size(24.dp))
@@ -1050,6 +1078,50 @@ private fun IOSHomeScreen(
             }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
+    }
+
+    if (showGridSettings) {
+        Dialog(onDismissRequest = { showGridSettings = false }) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xF02B303A), Color(0xE0181B22))))
+                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(26.dp)).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(15.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("YOUR SPACE", color = Color(0xCDEEF2F8), fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                        Text("Home Screen Grid", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IOSCircleButton(Icons.Default.Close, "Close grid settings") { showGridSettings = false }
+                }
+                Text("Choose how many icons fit on each page. The first page keeps space for your clock and widgets.",
+                    color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 17.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Columns", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$gridColumns", color = Color(0xDDEEF2F8), fontSize = 13.sp)
+                }
+                Slider(value = gridColumns.toFloat(), onValueChange = {
+                    gridColumns = it.toInt().coerceIn(3, 6)
+                    gridPrefs.edit().putInt("home_grid_columns", gridColumns).apply()
+                }, valueRange = 3f..6f, steps = 2)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Rows", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$gridRows", color = Color(0xDDEEF2F8), fontSize = 13.sp)
+                }
+                Slider(value = gridRows.toFloat(), onValueChange = {
+                    gridRows = it.toInt().coerceIn(3, 6)
+                    gridPrefs.edit().putInt("home_grid_rows", gridRows).apply()
+                }, valueRange = 3f..6f, steps = 2)
+                Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF0A84FF))
+                    .clickable { showGridSettings = false }.padding(vertical = 11.dp),
+                    horizontalArrangement = Arrangement.Center) {
+                    Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 
     if (showPageManager) {
@@ -1303,7 +1375,6 @@ private fun IOSAppIcon(
     val currentEditing by rememberUpdatedState(editing)
     Column(
         Modifier.fillMaxWidth()
-            .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .pointerInput(app.packageName) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1318,7 +1389,7 @@ private fun IOSAppIcon(
                         var totalDelta = Offset.Zero
                         var pressed = true
                         while (pressed) {
-                            val event = awaitPointerEvent()
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null || !change.pressed) {
                                 pressed = false
@@ -1349,7 +1420,7 @@ private fun IOSAppIcon(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Box {
+        Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
             Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(53.dp),
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit)
             if (editing) {
@@ -1370,22 +1441,52 @@ private fun IOSDockApp(
     onMove: (Offset) -> Unit
 ) {
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+    val currentLaunch by rememberUpdatedState(onLaunch)
+    val currentMove by rememberUpdatedState(onMove)
     Box(
-        Modifier.size(66.dp)
+        Modifier.size(60.dp)
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .pointerInput(app.packageName) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { dragDelta = Offset.Zero },
-                    onDrag = { change, amount -> dragDelta += amount; change.consume() },
-                    onDragEnd = { onMove(dragDelta); dragDelta = Offset.Zero },
-                    onDragCancel = { dragDelta = Offset.Zero }
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val longPress = awaitLongPressOrCancellation(down.id)
+                    if (longPress == null) {
+                        val up = waitForUpOrCancellation()
+                        if (up != null) currentLaunch(app.packageName)
+                    } else {
+                        var previous = longPress.position
+                        var totalDelta = Offset.Zero
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                pressed = false
+                            } else {
+                                val delta = change.position - previous
+                                if (delta != Offset.Zero) {
+                                    totalDelta += delta
+                                    dragDelta = totalDelta
+                                    change.consume()
+                                }
+                                previous = change.position
+                            }
+                        }
+                        if (totalDelta != Offset.Zero) currentMove(totalDelta)
+                        dragDelta = Offset.Zero
+                    }
+                }
             }
-            .clip(RoundedCornerShape(20.dp)).background(Color(0x25FFFFFF))
-            .clickable { onLaunch(app.packageName) },
+            .graphicsLayer {
+                translationX = dragDelta.x
+                translationY = dragDelta.y
+                val dragging = dragDelta != Offset.Zero
+                scaleX = if (dragging) 1.12f else 1f
+                scaleY = if (dragging) 1.12f else 1f
+            },
         contentAlignment = Alignment.Center
     ) {
-        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(51.dp),
+        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(52.dp),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit)
     }
 }
