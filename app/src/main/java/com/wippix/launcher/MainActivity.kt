@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -84,6 +85,7 @@ private data class LatestRelease(
 class MainActivity : ComponentActivity() {
     private var wallpaperImage by mutableStateOf<ImageBitmap?>(null)
     private var updateUi by mutableStateOf(UpdateUiState())
+    private var dynamicIslandEnabled by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,6 +98,8 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
         refreshWallpaper()
+        dynamicIslandEnabled = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+            .getBoolean("dynamic_island_enabled", true)
 
         setContent {
             var apps by remember { mutableStateOf(emptyList<LauncherApp>()) }
@@ -107,6 +111,12 @@ class MainActivity : ComponentActivity() {
                 wallpaper = wallpaperImage,
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
+                dynamicIslandEnabled = dynamicIslandEnabled,
+                onDynamicIslandChanged = { enabled ->
+                    dynamicIslandEnabled = enabled
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putBoolean("dynamic_island_enabled", enabled).apply()
+                },
                 onCheckUpdates = ::checkForUpdates,
                 onDownloadUpdate = ::downloadUpdate,
                 onInstallUpdate = ::installUpdate,
@@ -369,6 +379,8 @@ private fun WippixLauncher(
     wallpaper: ImageBitmap?,
     updateState: UpdateUiState,
     appVersion: String,
+    dynamicIslandEnabled: Boolean,
+    onDynamicIslandChanged: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
@@ -376,6 +388,7 @@ private fun WippixLauncher(
 ) {
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showDynamicIslandSettings by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF17202B))) {
         if (wallpaper != null) {
@@ -391,10 +404,29 @@ private fun WippixLauncher(
         )))
 
         when {
-            showSettings -> SettingsScreen(appVersion, updateState,
-                onBack = { showSettings = false }, onCheckUpdates, onDownloadUpdate, onInstallUpdate)
+            showDynamicIslandSettings -> DynamicIslandSettingsScreen(
+                enabled = dynamicIslandEnabled,
+                onEnabledChange = onDynamicIslandChanged,
+                onBack = { showDynamicIslandSettings = false }
+            )
+            showSettings -> SettingsScreen(
+                appVersion = appVersion,
+                updateState = updateState,
+                dynamicIslandEnabled = dynamicIslandEnabled,
+                onBack = { showSettings = false },
+                onOpenDynamicIsland = { showDynamicIslandSettings = true },
+                onCheckUpdates = onCheckUpdates,
+                onDownloadUpdate = onDownloadUpdate,
+                onInstallUpdate = onInstallUpdate
+            )
             showLibrary -> AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
-            else -> IOSHomeScreen(apps, onLaunch, { showLibrary = true }, { showSettings = true })
+            else -> IOSHomeScreen(
+                apps = apps,
+                onLaunch = onLaunch,
+                onOpenLibrary = { showLibrary = true },
+                onOpenSettings = { showSettings = true },
+                dynamicIslandEnabled = dynamicIslandEnabled
+            )
         }
     }
 }
@@ -404,7 +436,8 @@ private fun IOSHomeScreen(
     apps: List<LauncherApp>,
     onLaunch: (String) -> Unit,
     onOpenLibrary: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    dynamicIslandEnabled: Boolean
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -427,6 +460,11 @@ private fun IOSHomeScreen(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 19.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
+        if (dynamicIslandEnabled) {
+            Box(Modifier.fillMaxWidth().height(31.dp), contentAlignment = Alignment.Center) {
+                DynamicIslandPill()
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -553,8 +591,14 @@ private fun IOSDockApp(app: LauncherApp?, fallback: ImageVector, label: String, 
 
 @Composable
 private fun SettingsScreen(
-    appVersion: String, updateState: UpdateUiState, onBack: () -> Unit,
-    onCheckUpdates: () -> Unit, onDownloadUpdate: () -> Unit, onInstallUpdate: () -> Unit
+    appVersion: String,
+    updateState: UpdateUiState,
+    dynamicIslandEnabled: Boolean,
+    onBack: () -> Unit,
+    onOpenDynamicIsland: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit
 ) {
     val actionLabel = when {
         updateState.isBusy -> "Checking for Updates…"
@@ -568,28 +612,68 @@ private fun SettingsScreen(
         else -> onCheckUpdates
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 21.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 21.dp),
+        verticalArrangement = Arrangement.spacedBy(19.dp)
+    ) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
-            Text("Settings", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.2).sp)
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
+                Text("Settings", color = Color.White, fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
+            }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("GENERAL", color = Color(0xE8FFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("PERSONALISATION", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
-                IOSSettingsRow(Icons.Default.SystemUpdate, Color(0xFF3478F6), "Software Update", "Version $appVersion")
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onOpenDynamicIsland)
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF17191F)), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(20.dp).height(7.dp).clip(CircleShape)
+                            .background(Color.Black).border(1.dp, Color(0xFF45464B), CircleShape))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Dynamic Island", color = Color.White, fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium)
+                        Text(if (dynamicIslandEnabled) "Enabled on the Wippix home screen" else "Turned off",
+                            color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = "Dynamic Island settings",
+                        tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("SYSTEM", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                IOSSettingsRow(Icons.Default.SystemUpdate, Color(0xFF3478F6),
+                    "Software Update", "Version $appVersion")
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(15.dp))
                         .background(if (updateState.isBusy) Color(0x887A8491) else Color(0xFF0A84FF))
-                        .clickable(enabled = !updateState.isBusy, onClick = action), contentAlignment = Alignment.Center) {
-                        Text(actionLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        .clickable(enabled = !updateState.isBusy, onClick = action),
+                        contentAlignment = Alignment.Center) {
+                        Text(actionLabel, color = Color.White, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold)
                     }
                     if (updateState.message != "Check GitHub for the latest Wippix version.") {
-                        Text(updateState.message, color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFB4AB) else Color(0xEFFFFFFF),
-                            fontSize = 12.sp, lineHeight = 17.sp)
+                        Text(updateState.message,
+                            color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFB4AB)
+                            else Color(0xEFFFFFFF), fontSize = 12.sp, lineHeight = 17.sp)
                     }
                     if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
                         Text("Updates are downloaded from Wippix on GitHub. Android will ask you to confirm installation.",
@@ -599,15 +683,93 @@ private fun SettingsScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("ABOUT", color = Color(0xE8FFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("ABOUT", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
-                IOSSettingsRow(Icons.Default.Apps, Color(0xFF8E8E93), "Wippix Launcher", "Made by Dnl24x")
+                IOSSettingsRow(Icons.Default.Apps, Color(0xFF8E8E93),
+                    "Wippix Launcher", "Made by Dnl24x")
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 IOSSettingsRow(Icons.Default.Info, Color(0xFF30A46C), "Version", appVersion)
             }
         }
-        Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun DynamicIslandSettingsScreen(
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 21.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
+            Spacer(Modifier.width(13.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("WIPPIX SETTINGS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Dynamic Island", color = Color.White, fontSize = 27.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+            }
+        }
+
+        Box(
+            Modifier.fillMaxWidth().height(155.dp).clip(RoundedCornerShape(25.dp))
+                .background(Color(0x32FFFFFF))
+                .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(25.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DynamicIslandPill()
+                Text("Wippix Dynamic Island", color = Color.White, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold)
+                Text("Home screen preview", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+            }
+        }
+
+        IOSSettingsGroup {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Enable Dynamic Island", color = Color.White, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Text("Show or hide the island on your Wippix home screen.",
+                        color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 15.sp)
+                }
+                Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            }
+        }
+
+        Text(
+            "This first version controls the home-screen island and its preview. " +
+                "Live notifications, music activity and display-over-other-apps support are not connected yet.",
+            color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 18.sp
+        )
+    }
+}
+
+@Composable
+private fun DynamicIslandPill() {
+    Row(
+        Modifier.width(112.dp).height(31.dp).clip(CircleShape)
+            .background(Color(0xFF050506))
+            .border(1.dp, Color(0xFF303136), CircleShape)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF56D68B)))
+        Text("WIPPIX", color = Color.White, fontSize = 8.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF75A7FF)))
     }
 }
 
