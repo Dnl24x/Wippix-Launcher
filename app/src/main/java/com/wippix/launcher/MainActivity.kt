@@ -1373,6 +1373,14 @@ private fun IOSAppIcon(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentEditing by rememberUpdatedState(editing)
+    val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        ),
+        label = "home-icon-drag-scale"
+    )
     Column(
         Modifier.fillMaxWidth()
             .pointerInput(app.packageName) {
@@ -1380,8 +1388,9 @@ private fun IOSAppIcon(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val longPress = awaitLongPressOrCancellation(down.id)
                     if (longPress == null) {
-                        val up = waitForUpOrCancellation()
-                        if (up != null && !currentEditing) currentOnClick()
+                        // A normal tap has already ended when the long-press detector returns null.
+                        // Waiting for another pointer-up here caused the first tap to be discarded.
+                        if (!currentEditing) currentOnClick()
                     } else {
                         // Enter edit mode and keep the same pointer gesture for dragging.
                         currentOnLongPress()
@@ -1412,8 +1421,8 @@ private fun IOSAppIcon(
                 translationX = dragDelta.x
                 translationY = dragDelta.y
                 val dragging = dragDelta != Offset.Zero
-                scaleX = if (dragging) 1.07f else 1f
-                scaleY = if (dragging) 1.07f else 1f
+                scaleX = animatedDragScale
+                scaleY = animatedDragScale
             }
             .clip(RoundedCornerShape(17.dp))
             .padding(vertical = 2.dp),
@@ -1443,6 +1452,14 @@ private fun IOSDockApp(
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
+    val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (dragDelta != Offset.Zero) 1.12f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        ),
+        label = "dock-icon-drag-scale"
+    )
     Box(
         Modifier.size(60.dp)
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
@@ -1451,8 +1468,8 @@ private fun IOSDockApp(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val longPress = awaitLongPressOrCancellation(down.id)
                     if (longPress == null) {
-                        val up = waitForUpOrCancellation()
-                        if (up != null) currentLaunch(app.packageName)
+                        // The tap's pointer-up is what ended the long-press wait; launch now.
+                        currentLaunch(app.packageName)
                     } else {
                         var previous = longPress.position
                         var totalDelta = Offset.Zero
@@ -1481,8 +1498,8 @@ private fun IOSDockApp(
                 translationX = dragDelta.x
                 translationY = dragDelta.y
                 val dragging = dragDelta != Offset.Zero
-                scaleX = if (dragging) 1.12f else 1f
-                scaleY = if (dragging) 1.12f else 1f
+                scaleX = animatedDragScale
+                scaleY = animatedDragScale
             },
         contentAlignment = Alignment.Center
     ) {
