@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.BitmapFactory
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
@@ -13,6 +15,13 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -95,6 +105,8 @@ class MainActivity : ComponentActivity() {
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var islandWidthDp by mutableFloatStateOf(112f)
     private var islandHeightDp by mutableFloatStateOf(31f)
+    private var islandOffsetXDp by mutableFloatStateOf(0f)
+    private var islandOffsetYDp by mutableFloatStateOf(0f)
     private var appOrder by mutableStateOf(emptyList<String>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,6 +114,8 @@ class MainActivity : ComponentActivity() {
         requestHighRefreshRate()
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
         window.decorView.systemUiVisibility =
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
@@ -112,6 +126,8 @@ class MainActivity : ComponentActivity() {
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
         islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 112f)
         islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 31f)
+        islandOffsetXDp = islandPrefs.getFloat("dynamic_island_x", 0f)
+        islandOffsetYDp = islandPrefs.getFloat("dynamic_island_y", 0f)
         appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
 
         setContent {
@@ -127,6 +143,8 @@ class MainActivity : ComponentActivity() {
                 dynamicIslandEnabled = dynamicIslandEnabled,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
+                islandOffsetXDp = islandOffsetXDp,
+                islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 onAppOrderChanged = { order ->
                     appOrder = order
@@ -144,6 +162,13 @@ class MainActivity : ComponentActivity() {
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putFloat("dynamic_island_width", width)
                         .putFloat("dynamic_island_height", height).apply()
+                },
+                onIslandPositionChanged = { x, y ->
+                    islandOffsetXDp = x
+                    islandOffsetYDp = y
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putFloat("dynamic_island_x", x)
+                        .putFloat("dynamic_island_y", y).apply()
                 },
                 onCheckUpdates = ::checkForUpdates,
                 onDownloadUpdate = ::downloadUpdate,
@@ -410,10 +435,15 @@ private fun WippixLauncher(
     dynamicIslandEnabled: Boolean,
     islandWidthDp: Float,
     islandHeightDp: Float,
+    islandOffsetXDp: Float,
+    islandOffsetYDp: Float,
     appOrder: List<String>,
     onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
+    islandOffsetXDp: Float,
+    islandOffsetYDp: Float,
     onIslandSizeChanged: (Float, Float) -> Unit,
+    onIslandPositionChanged: (Float, Float) -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
@@ -427,10 +457,6 @@ private fun WippixLauncher(
         if (wallpaper != null) {
             Image(bitmap = wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-                listOf(Color(0xFF26384D), Color(0xFF718096), Color(0xFF17202B))
-            )))
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color(0x16000000), 0.45f to Color(0x08000000), 1f to Color(0x44000000)
@@ -441,8 +467,11 @@ private fun WippixLauncher(
                 enabled = dynamicIslandEnabled,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
+                islandOffsetXDp = islandOffsetXDp,
+                islandOffsetYDp = islandOffsetYDp,
                 onEnabledChange = onDynamicIslandChanged,
                 onSizeChange = onIslandSizeChanged,
+                onPositionChange = onIslandPositionChanged,
                 onBack = { showDynamicIslandSettings = false }
             )
             showSettings -> SettingsScreen(
@@ -464,6 +493,8 @@ private fun WippixLauncher(
                 dynamicIslandEnabled = dynamicIslandEnabled,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
+                islandOffsetXDp = islandOffsetXDp,
+                islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 onAppOrderChanged = onAppOrderChanged
             )
@@ -520,8 +551,9 @@ private fun IOSHomeScreen(
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         if (dynamicIslandEnabled) {
-            Box(Modifier.fillMaxWidth().height(islandHeightDp.dp + 10.dp), contentAlignment = Alignment.Center) {
-                DynamicIslandPill(islandWidthDp, islandHeightDp)
+            Box(Modifier.fillMaxWidth().height(46.dp), contentAlignment = Alignment.TopCenter) {
+                DynamicIslandPill(islandWidthDp, islandHeightDp,
+                    Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp))
             }
         }
 
@@ -559,9 +591,7 @@ private fun IOSHomeScreen(
                 Text("Loading your apps…", color = Color.White, fontSize = 13.sp)
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(page, pageCount) {
+            Box(Modifier.weight(1f).fillMaxWidth().pointerInput(page, pageCount) {
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { change, amount -> horizontalDrag += amount; change.consume() },
                         onDragEnd = {
@@ -571,20 +601,34 @@ private fun IOSHomeScreen(
                         },
                         onDragCancel = { horizontalDrag = 0f }
                     )
-                },
-                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(15.dp)
-            ) {
-                items(pageApps, key = { it.packageName }, contentType = { "home-app" }) { app ->
-                    IOSAppIcon(
-                        app = app,
-                        editing = editing,
-                        onClick = { if (!editing) onLaunch(app.packageName) },
-                        onPosition = { appBounds[app.packageName] = it },
-                        onMove = { delta -> finishMove(app.packageName, delta) },
-                        onLongPress = { editing = true }
-                    )
+                }) {
+                AnimatedContent(
+                    targetState = page,
+                    transitionSpec = {
+                        (slideInHorizontally(animationSpec = tween(280)) { fullWidth -> if (targetState > initialState) fullWidth else -fullWidth } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(animationSpec = tween(280)) { fullWidth -> if (targetState > initialState) -fullWidth else fullWidth } + fadeOut(tween(180)))
+                    },
+                    label = "home-page-swipe"
+                ) { visiblePage ->
+                    val visibleApps = orderedApps.drop(visiblePage * 16).take(16)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(15.dp)
+                    ) {
+                        items(visibleApps, key = { it.packageName }, contentType = { "home-app" }) { app ->
+                            IOSAppIcon(
+                                app = app,
+                                editing = editing,
+                                onClick = { if (!editing) onLaunch(app.packageName) },
+                                onPosition = { appBounds[app.packageName] = it },
+                                onMove = { delta -> finishMove(app.packageName, delta) },
+                                onLongPress = { editing = true }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -624,8 +668,6 @@ private fun IOSHomeScreen(
             IOSDockApp(messages, Icons.Default.Sms, "Messages", onLaunch)
             IOSDockApp(browser, Icons.Default.Language, "Browser", onLaunch)
             IOSDockApp(camera, Icons.Default.PhotoCamera, "Camera", onLaunch)
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(Color(0x38FFFFFF)).clickable(onClick = onOpenLibrary),
-                contentAlignment = Alignment.Center) { Icon(Icons.Default.Apps, contentDescription = "App Library", tint = Color.White, modifier = Modifier.size(23.dp)) }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
     }
@@ -818,7 +860,9 @@ private fun SettingsScreen(
 @Composable
 private fun DynamicIslandSettingsScreen(
     enabled: Boolean, islandWidthDp: Float, islandHeightDp: Float,
-    onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit, onBack: () -> Unit
+    islandOffsetXDp: Float, islandOffsetYDp: Float,
+    onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit,
+    onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
@@ -832,7 +876,7 @@ private fun DynamicIslandSettingsScreen(
         }
         Box(Modifier.fillMaxWidth().height(126.dp).clip(RoundedCornerShape(25.dp)).background(Color(0x32FFFFFF))
             .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(25.dp)), contentAlignment = Alignment.Center) {
-            DynamicIslandPill(islandWidthDp, islandHeightDp)
+            DynamicIslandPill(islandWidthDp, islandHeightDp, Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp))
         }
         IOSSettingsGroup {
             Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -855,7 +899,11 @@ private fun DynamicIslandSettingsScreen(
                     Text("${islandHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                 }
                 Slider(value = islandHeightDp, onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 23f..40f)
-                Text("The default is centred and compact. Changes are saved automatically.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+                Text("Position · horizontal", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
+                Text("Position · vertical", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -8f..45f)
+                Text("Position and size are saved automatically. Keep the island clear of status icons and the camera cutout.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
             }
         }
         IOSSettingsGroup {
@@ -869,8 +917,8 @@ private fun DynamicIslandSettingsScreen(
 }
 
 @Composable
-private fun DynamicIslandPill(widthDp: Float = 112f, heightDp: Float = 31f) {
-    Box(Modifier.width(widthDp.dp).height(heightDp.dp).clip(RoundedCornerShape(50))
+private fun DynamicIslandPill(widthDp: Float = 112f, heightDp: Float = 31f, modifier: Modifier = Modifier) {
+    Box(modifier.width(widthDp.dp).height(heightDp.dp).clip(RoundedCornerShape(50))
         .background(Color(0xFF050506)).border(1.dp, Color(0xFF303136), RoundedCornerShape(50)))
 }
 
