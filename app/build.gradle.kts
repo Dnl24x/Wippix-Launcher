@@ -12,8 +12,25 @@ android {
         applicationId = "com.wippix.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = 2
         versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        create("ciDebug") {
+            storeFile = file("wippix-ci.jks")
+            storePassword = System.getenv("WIPPIX_KEYSTORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("WIPPIX_KEY_ALIAS") ?: "wippix"
+            keyPassword = System.getenv("WIPPIX_KEY_PASSWORD") ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (file("wippix-ci.jks").exists()) {
+                signingConfig = signingConfigs.getByName("ciDebug")
+            }
+        }
     }
 
     buildFeatures {
