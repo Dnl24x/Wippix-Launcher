@@ -224,7 +224,7 @@ class MainActivity : ComponentActivity() {
             }
             val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             val tag = json.getString("tag_name")
-            val buildCode = Regex("-build-(\\\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
+            val buildCode = Regex("-build-(\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
                 ?: throw IllegalStateException("Release tag has no build number")
             val assets = json.getJSONArray("assets")
             var apkUrl: String? = null
