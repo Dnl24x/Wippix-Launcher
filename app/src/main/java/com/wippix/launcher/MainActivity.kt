@@ -538,7 +538,6 @@ private fun WippixLauncher(
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 dockPackages = dockPackages,
-                onDockPackagesChanged = onDockPackagesChanged,
                 onAppOrderChanged = onAppOrderChanged
             )
         }
@@ -552,7 +551,6 @@ private fun IOSHomeScreen(
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, dockPackages: List<String>,
-    onDockPackagesChanged: (List<String>) -> Unit,
     onAppOrderChanged: (List<String>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -571,12 +569,7 @@ private fun IOSHomeScreen(
     }
     val pageCount = maxOf(3, (orderedApps.size + 15) / 16)
     val pageApps = orderedApps.drop(page * 16).take(16)
-    val phone = apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) }
-    val messages = apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) }
-    val camera = apps.firstOrNull { it.label.contains("camera", true) }
-    val defaultDockApps = listOfNotNull(phone, messages, camera).distinctBy { it.packageName }
-    val dockApps = (if (dockPackages.isEmpty()) defaultDockApps else dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } })
-        .take(5)
+    val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(5)
 
     fun finishMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
@@ -942,7 +935,7 @@ private fun DockSettingsScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
-        Text("Choose up to five apps for your dock. The order here is the order they appear on your home screen.",
+        Text("Choose up to five apps for your dock. Apps appear in the order you select them.",
             color = Color(0xEFFFFFFF), fontSize = 13.sp, lineHeight = 19.sp)
         Text("${selectedPackages.size} OF 5 SELECTED", color = Color(0xDDEEF2F8),
             fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
