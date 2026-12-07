@@ -1219,7 +1219,7 @@ private fun IOSHomeScreen(
                     Text(openedFolder.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     IOSCircleButton(Icons.Default.Close, "Close folder") { openedFolderId = null }
                 }
-                val members = openedFolder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                val members = folderPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
                 androidx.compose.animation.AnimatedContent(
                     targetState = openedFolder.packages,
                     transitionSpec = {
@@ -1381,12 +1381,13 @@ private fun IOSAppIcon(
     onLongPress: () -> Unit = {}
 ) {
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+    var pressed by remember(app.packageName) { mutableStateOf(false) }
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentEditing by rememberUpdatedState(editing)
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
+        targetValue = when { dragDelta != Offset.Zero -> 1.07f; pressed -> 0.94f; else -> 1f },
         animationSpec = androidx.compose.animation.core.spring(
             dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
             stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
@@ -1398,12 +1399,15 @@ private fun IOSAppIcon(
             .pointerInput(app.packageName) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
                     val longPress = awaitLongPressOrCancellation(down.id)
                     if (longPress == null) {
+                        pressed = false
                         // A normal tap has already ended when the long-press detector returns null.
                         // Waiting for another pointer-up here caused the first tap to be discarded.
                         if (!currentEditing) currentOnClick()
                     } else {
+                        pressed = false
                         // Enter edit mode and keep the same pointer gesture for dragging.
                         currentOnLongPress()
                         var previous = longPress.position
@@ -1462,10 +1466,11 @@ private fun IOSDockApp(
     onMove: (Offset) -> Unit
 ) {
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+    var pressed by remember(app.packageName) { mutableStateOf(false) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (dragDelta != Offset.Zero) 1.12f else 1f,
+        targetValue = when { dragDelta != Offset.Zero -> 1.12f; pressed -> 0.94f; else -> 1f },
         animationSpec = androidx.compose.animation.core.spring(
             dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
             stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
@@ -1478,11 +1483,14 @@ private fun IOSDockApp(
             .pointerInput(app.packageName) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
                     val longPress = awaitLongPressOrCancellation(down.id)
                     if (longPress == null) {
+                        pressed = false
                         // The tap's pointer-up is what ended the long-press wait; launch now.
                         currentLaunch(app.packageName)
                     } else {
+                        pressed = false
                         var previous = longPress.position
                         var totalDelta = Offset.Zero
                         var pressed = true
