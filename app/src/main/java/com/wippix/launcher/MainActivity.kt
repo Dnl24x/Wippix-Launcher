@@ -440,8 +440,6 @@ private fun WippixLauncher(
     appOrder: List<String>,
     onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
-    islandOffsetXDp: Float,
-    islandOffsetYDp: Float,
     onIslandSizeChanged: (Float, Float) -> Unit,
     onIslandPositionChanged: (Float, Float) -> Unit,
     onCheckUpdates: () -> Unit,
@@ -507,6 +505,7 @@ private fun IOSHomeScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit, dynamicIslandEnabled: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
+    islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, onAppOrderChanged: (List<String>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
