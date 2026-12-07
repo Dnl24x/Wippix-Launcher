@@ -229,6 +229,14 @@ private fun WippixHome(
                 DockButton(Icons.Default.Language, "Browser") { launchByName(apps, "browser", onLaunch) }
                 DockButton(Icons.Default.CameraAlt, "Camera") { launchByName(apps, "camera", onLaunch) }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                repeat(2) { index ->
+                    Box(
+                        Modifier.padding(horizontal = 4.dp).size(if ((showAllApps && index == 1) || (!showAllApps && index == 0)) 7.dp else 6.dp)
+                            .clip(RoundedCornerShape(50)).background(if ((showAllApps && index == 1) || (!showAllApps && index == 0)) Ink else Color(0x77FFFFFF))
+                    )
+                }
+            }
             Spacer(Modifier.height(5.dp))
         }
     }
