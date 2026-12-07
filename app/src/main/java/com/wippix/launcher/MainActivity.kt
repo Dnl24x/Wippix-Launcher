@@ -204,6 +204,7 @@ class MainActivity : ComponentActivity() {
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 dockPackages = dockPackages,
+                homeFolders = homeFolders,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onWidgetHeightChanged = { height ->
                     homeWidgetHeightDp = height
@@ -568,7 +569,6 @@ private fun WippixLauncher(
             showSettings -> SettingsScreen(
                 apps = apps,
                 dockPackages = dockPackages,
-                homeFolders = homeFolders,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onWidgetHeightChanged = onWidgetHeightChanged,
                 onOpenDockSettings = { showDockSettings = true },
