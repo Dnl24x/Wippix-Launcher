@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -486,7 +487,9 @@ class MainActivity : ComponentActivity() {
             updateUi = updateUi.copy(message = "Checking for an existing download…", isBusy = true)
             try {
                 val file = withContext(Dispatchers.IO) {
-                    findCachedUpdate(fetchLatestRelease().versionCode) ?: downloadAndVerifyApk(url)
+                    val expectedVersion = Regex("-build-(\\d+)").find(url)
+                        ?.groupValues?.get(1)?.toLongOrNull()
+                    (expectedVersion?.let { findCachedUpdate(it) }) ?: downloadAndVerifyApk(url)
                 }
                 updateUi = updateUi.copy(
                     message = "Download complete. Tap Install update to continue.",
