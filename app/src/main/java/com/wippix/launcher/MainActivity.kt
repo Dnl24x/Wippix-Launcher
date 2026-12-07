@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
                 val release = withContext(Dispatchers.IO) { fetchLatestRelease() }
                 if (release.versionCode > getInstalledVersionCode()) {
                     updateUi = UpdateUiState(
-                        message = "Wippix \${release.versionName} is available.",
+                        message = "Wippix ${release.versionName} is available.",
                         updateAvailable = true,
                         apkUrl = release.apkUrl
                     )
@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
         }
         try {
             if (connection.responseCode !in 200..299) {
-                throw IllegalStateException("GitHub returned HTTP \${connection.responseCode}")
+                throw IllegalStateException("GitHub returned HTTP ${connection.responseCode}")
             }
             val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             val tag = json.getString("tag_name")
@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
         }
         try {
             if (connection.responseCode !in 200..299) {
-                throw IllegalStateException("Download failed with HTTP \${connection.responseCode}")
+                throw IllegalStateException("Download failed with HTTP ${connection.responseCode}")
             }
             connection.inputStream.use { input ->
                 temporary.outputStream().buffered().use { output -> input.copyTo(output) }
@@ -377,156 +377,187 @@ private fun WippixLauncher(
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF18202B))) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF17202B))) {
         if (wallpaper != null) {
-            Image(
-                bitmap = wallpaper,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop
-            )
+            Image(bitmap = wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         } else {
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.linearGradient(listOf(Color(0xFF17212D), Color(0xFF344457), Color(0xFF111820)))
-                )
-            )
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(
+                listOf(Color(0xFF26384D), Color(0xFF718096), Color(0xFF17202B))
+            )))
         }
-
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color(0x18000000),
-                    0.48f to Color(0x10000000),
-                    1f to Color(0x58000000)
-                )
-            )
-        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color(0x16000000), 0.45f to Color(0x08000000), 1f to Color(0x44000000)
+        )))
 
         when {
-            showSettings -> SettingsScreen(
-                appVersion = appVersion,
-                updateState = updateState,
-                onBack = { showSettings = false },
-                onCheckUpdates = onCheckUpdates,
-                onDownloadUpdate = onDownloadUpdate,
-                onInstallUpdate = onInstallUpdate
-            )
+            showSettings -> SettingsScreen(appVersion, updateState,
+                onBack = { showSettings = false }, onCheckUpdates, onDownloadUpdate, onInstallUpdate)
             showLibrary -> AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
-            else -> HomeScreen(
-                apps = apps,
-                onLaunch = onLaunch,
-                onOpenLibrary = { showLibrary = true },
-                onOpenSettings = { showSettings = true }
-            )
+            else -> IOSHomeScreen(apps, onLaunch, { showLibrary = true }, { showSettings = true })
         }
     }
 }
 
 @Composable
-private fun HomeScreen(
+private fun IOSHomeScreen(
     apps: List<LauncherApp>,
     onLaunch: (String) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            now = System.currentTimeMillis()
+        }
+    }
+    val date = remember(now) { Date(now) }
+    val timeText = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(date) }
+    val dayText = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(date).replaceFirstChar { it.uppercase(Locale.getDefault()) } }
+    val dateText = remember(now) { SimpleDateFormat("d MMMM", Locale.getDefault()).format(date) }
+
+    val phone = apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) }
+    val messages = apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) }
+    val browser = apps.firstOrNull { it.label.contains("chrome", true) || it.label.contains("browser", true) || it.label.contains("internet", true) }
+    val camera = apps.firstOrNull { it.label.contains("camera", true) }
+
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(15.dp)
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 19.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(12.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xAFFFFFFF), Color(0x35FFFFFF))))
-                        .border(1.dp, Color(0x9AFFFFFF), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("W", color = MainText, fontSize = 19.sp, fontWeight = FontWeight.Medium)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("WIPPIX", color = MainText, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.4.sp)
-                    Text("YOUR SPACE", color = MutedText, fontSize = 8.sp, letterSpacing = 2.sp)
-                }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("WIPPIX", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                Text("YOUR SPACE", color = Color(0xDDEEF2F8), fontSize = 8.sp, letterSpacing = 1.5.sp)
             }
-            GlassIconButton(Icons.Default.Settings, "Open Settings", onOpenSettings)
+            IOSCircleButton(Icons.Default.Settings, "Settings", onOpenSettings)
         }
 
-        ClockBlock()
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeActionCard(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Default.Apps,
-                title = "APP LIBRARY",
-                subtitle = "Everything in one place",
-                onClick = onOpenLibrary
-            )
-            HomeActionCard(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Default.Search,
-                title = "FIND AN APP",
-                subtitle = "Search your apps",
-                onClick = onOpenLibrary
-            )
-        }
-
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Box(
+            Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(29.dp))
+                .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x24FFFFFF), Color(0x42FFFFFF))))
+                .border(1.dp, Color(0x75FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 21.dp, vertical = 16.dp)
         ) {
-            Text("YOUR APPS", color = MainText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-            Text(
-                "SEE ALL  ›",
-                color = MutedText,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.sp,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenLibrary).padding(horizontal = 8.dp, vertical = 6.dp)
-            )
+            Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Text(dayText.uppercase(Locale.getDefault()), color = Color(0xEFFFFFFF), fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp)
+                Text(timeText, color = Color.White, fontSize = 67.sp, lineHeight = 72.sp,
+                    fontWeight = FontWeight.Light, letterSpacing = (-3.5).sp)
+                Text(dateText, color = Color(0xEFFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(Modifier.align(Alignment.TopEnd).size(37.dp).clip(CircleShape)
+                .background(Color(0x25FFFFFF)).border(1.dp, Color(0x45FFFFFF), CircleShape),
+                contentAlignment = Alignment.Center) {
+                Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light)
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            IOSMiniWidget(Modifier.weight(1f), "APP LIBRARY", "All apps", "Browse everything", Icons.Default.Apps, onOpenLibrary)
+            IOSMiniWidget(Modifier.weight(1f), "SEARCH", "Find an app", "Search your apps", Icons.Default.Search, onOpenLibrary)
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Favourites", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+            Text("APP LIBRARY  ›", color = Color(0xE8FFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 1.1.sp, modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenLibrary).padding(horizontal = 8.dp, vertical = 7.dp))
         }
 
         if (apps.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Loading your apps…", color = MutedText, fontSize = 13.sp)
+                Text("Loading your apps…", color = Color.White, fontSize = 13.sp)
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 3.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(17.dp)
+                columns = GridCells.Fixed(4), modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(15.dp)
             ) {
-                items(apps.take(8), key = { it.packageName }, contentType = { "app" }) { app ->
-                    AppGridItem(app = app, onClick = { onLaunch(app.packageName) })
+                items(apps.take(16), key = { it.packageName }, contentType = { "home-app" }) { app ->
+                    IOSAppIcon(app, onClick = { onLaunch(app.packageName) })
                 }
             }
         }
 
-        Dock(apps, onLaunch, onOpenLibrary)
+        Row(
+            Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(27.dp))
+                .background(Brush.linearGradient(listOf(Color(0x72FFFFFF), Color(0x35FFFFFF), Color(0x58FFFFFF))))
+                .border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(27.dp))
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
+        ) {
+            IOSDockApp(phone, Icons.Default.Call, "Phone", onLaunch)
+            IOSDockApp(messages, Icons.Default.Sms, "Messages", onLaunch)
+            IOSDockApp(browser, Icons.Default.Language, "Browser", onLaunch)
+            IOSDockApp(camera, Icons.Default.PhotoCamera, "Camera", onLaunch)
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(Color(0x38FFFFFF)).clickable(onClick = onOpenLibrary),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Apps, contentDescription = "App Library", tint = Color.White, modifier = Modifier.size(23.dp))
+            }
+        }
         SwipeHandle(onSwipeUp = onOpenLibrary)
     }
 }
 
 @Composable
-private fun SettingsScreen(
-    appVersion: String,
-    updateState: UpdateUiState,
-    onBack: () -> Unit,
-    onCheckUpdates: () -> Unit,
-    onDownloadUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit
+private fun IOSMiniWidget(
+    modifier: Modifier, eyebrow: String, title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit
 ) {
-    val iosBlue = Color(0xFF0A84FF)
-    val iosGreen = Color(0xFF30D158)
+    Column(
+        modifier.height(83.dp).clip(RoundedCornerShape(23.dp)).background(Color(0x42FFFFFF))
+            .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(23.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Color(0xDDEEF2F8), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(39.dp).clip(CircleShape).background(Color(0x45FFFFFF))
+        .border(1.dp, Color(0x70FFFFFF), CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable
+private fun IOSAppIcon(app: LauncherApp, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(53.dp),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun IOSDockApp(app: LauncherApp?, fallback: ImageVector, label: String, onLaunch: (String) -> Unit) {
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(Color(0x25FFFFFF))
+        .clickable(enabled = app != null) { app?.let { onLaunch(it.packageName) } },
+        contentAlignment = Alignment.Center) {
+        if (app != null) Image(bitmap = app.icon, contentDescription = label, modifier = Modifier.size(35.dp))
+        else Icon(fallback, contentDescription = label, tint = Color.White, modifier = Modifier.size(23.dp))
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    appVersion: String, updateState: UpdateUiState, onBack: () -> Unit,
+    onCheckUpdates: () -> Unit, onDownloadUpdate: () -> Unit, onInstallUpdate: () -> Unit
+) {
     val actionLabel = when {
-        updateState.isBusy -> "Checking…"
+        updateState.isBusy -> "Checking for Updates…"
         updateState.downloadedFilePath != null -> "Install Update"
         updateState.updateAvailable -> "Download Update"
         else -> "Check for Updates"
@@ -537,97 +568,43 @@ private fun SettingsScreen(
         else -> onCheckUpdates
     }
 
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier.size(38.dp).clip(CircleShape)
-                    .background(Color(0x35FFFFFF))
-                    .border(1.dp, Color(0x55FFFFFF), CircleShape)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.ChevronLeft, contentDescription = "Back", tint = MainText, modifier = Modifier.size(25.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Text("Settings", color = MainText, fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 21.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
+            Spacer(Modifier.width(13.dp))
+            Text("Settings", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.2).sp)
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("GENERAL", color = MutedText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp)
-            GlassPanel(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 13.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsIcon(Icons.Default.SystemUpdate, Color(0xFF3478F6))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Software Update", color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("Installed version  $appVersion", color = MutedText, fontSize = 11.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("GENERAL", color = Color(0xE8FFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                IOSSettingsRow(Icons.Default.SystemUpdate, Color(0xFF3478F6), "Software Update", "Version $appVersion")
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(15.dp))
+                        .background(if (updateState.isBusy) Color(0x887A8491) else Color(0xFF0A84FF))
+                        .clickable(enabled = !updateState.isBusy, onClick = action), contentAlignment = Alignment.Center) {
+                        Text(actionLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (!updateState.updateAvailable && updateState.downloadedFilePath == null && !updateState.isBusy) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(iosGreen))
+                    if (updateState.message != "Check GitHub for the latest Wippix version.") {
+                        Text(updateState.message, color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFB4AB) else Color(0xEFFFFFFF),
+                            fontSize = 12.sp, lineHeight = 17.sp)
                     }
-                }
-                Spacer(Modifier.height(13.dp))
-                Box(
-                    Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp))
-                        .background(if (updateState.isBusy) Color(0x445B6470) else iosBlue)
-                        .clickable(enabled = !updateState.isBusy, onClick = action),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        actionLabel,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                if (updateState.message != "Check GitHub for the latest Wippix version.") {
-                    Text(
-                        updateState.message,
-                        Modifier.fillMaxWidth().padding(top = 10.dp),
-                        color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFB4AB) else MutedText,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
-                    )
-                }
-                if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
-                    Text(
-                        "Updates are delivered securely from Wippix on GitHub. Android will ask you to confirm before installing.",
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        color = MutedText,
-                        fontSize = 10.sp,
-                        lineHeight = 15.sp
-                    )
+                    if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
+                        Text("Updates are downloaded from Wippix on GitHub. Android will ask you to confirm installation.",
+                            color = Color(0xCDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+                    }
                 }
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("ABOUT", color = MutedText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp)
-            GlassPanel(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsIcon(Icons.Default.Apps, Color(0xFF8E8E93))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Wippix Launcher", color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("Made by Dnl24x", color = MutedText, fontSize = 11.sp)
-                    }
-                    Text(appVersion, color = MutedText, fontSize = 11.sp)
-                }
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("ABOUT", color = Color(0xE8FFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                IOSSettingsRow(Icons.Default.Apps, Color(0xFF8E8E93), "Wippix Launcher", "Made by Dnl24x")
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                IOSSettingsRow(Icons.Default.Info, Color(0xFF30A46C), "Version", appVersion)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -635,141 +612,73 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsIcon(icon: ImageVector, tint: Color) {
-    Box(
-        Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(tint),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color(0x48FFFFFF))
+        .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(22.dp)), content = content)
+}
+
+@Composable
+private fun IOSSettingsRow(icon: ImageVector, tint: Color, title: String, subtitle: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(31.dp).clip(RoundedCornerShape(8.dp)).background(tint), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Color(0xDDEEF2F8), fontSize = 11.sp)
+        }
+        Icon(Icons.Default.ChevronLeft, contentDescription = null, tint = Color(0x99FFFFFF), modifier = Modifier.size(17.dp))
     }
 }
 
 @Composable
-private fun ClockBlock() {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            now = System.currentTimeMillis()
-        }
-    }
-    val current = remember(now) { Date(now) }
-    val time = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(current) }
-    val date = remember(now) {
-        SimpleDateFormat("EEEE, d MMMM", Locale.getDefault())
-            .format(current)
-            .replaceFirstChar { it.uppercase(Locale.getDefault()) }
-    }
-    val greeting = remember(now) {
-        when (current.hours) {
-            in 0..11 -> "GOOD MORNING"
-            in 12..17 -> "GOOD AFTERNOON"
-            else -> "GOOD EVENING"
-        }
-    }
-
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(greeting, color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.4.sp)
-        Text(time, color = MainText, fontSize = 76.sp, lineHeight = 82.sp, fontWeight = FontWeight.Light, letterSpacing = (-4).sp)
-        Text(date, color = MutedText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun HomeActionCard(
-    modifier: Modifier,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    GlassPanel(
-        modifier = modifier.height(91.dp).clickable(onClick = onClick),
-        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 12.dp)
-    ) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(icon, contentDescription = null, tint = MainText, modifier = Modifier.size(19.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, color = MainText, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
-                Text(subtitle, color = MutedText, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppLibrary(
-    apps: List<LauncherApp>,
-    onLaunch: (String) -> Unit,
-    onClose: () -> Unit
-) {
+private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val filteredApps = remember(apps, query) {
         if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 17.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("WIPPIX", color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp)
-                Text("App Library", color = MainText, fontSize = 31.sp, fontWeight = FontWeight.Light, letterSpacing = (-1).sp)
+        Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.7.sp)
+                Text("App Library", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
             }
-            GlassIconButton(Icons.Default.Close, "Close App Library", onClose)
+            IOSCircleButton(Icons.Default.Close, "Close App Library", onClose)
         }
 
-        GlassPanel(modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = PaddingValues(horizontal = 15.dp)) {
-            Row(
-                Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = MutedText, modifier = Modifier.size(19.dp))
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    textStyle = TextStyle(color = MainText, fontSize = 14.sp),
-                    cursorBrush = SolidColor(MainText),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    decorationBox = { inner ->
-                        if (query.isEmpty()) Text("Search apps", color = MutedText, fontSize = 14.sp)
-                        inner()
-                    }
-                )
-                if (query.isNotEmpty()) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear search", tint = MutedText, modifier = Modifier.size(18.dp).clickable { query = "" })
-                }
-            }
+        Row(Modifier.fillMaxWidth().height(49.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x55FFFFFF))
+            .border(1.dp, Color(0x65FFFFFF), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xDDEEF2F8), modifier = Modifier.size(18.dp))
+            BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 14.sp), cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), decorationBox = { inner ->
+                    if (query.isEmpty()) Text("Search", color = Color(0xDDEEF2F8), fontSize = 14.sp)
+                    inner()
+                })
+            if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White,
+                modifier = Modifier.size(18.dp).clickable { query = "" })
         }
 
-        Row(
-            Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("ALL APPLICATIONS", color = MainText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.8.sp)
-            Text("\${filteredApps.size}", color = MutedText, fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("ALL APPLICATIONS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+            Text("\${filteredApps.size}", color = Color(0xDDEEF2F8), fontSize = 11.sp)
         }
 
         if (filteredApps.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(if (apps.isEmpty()) "Loading apps…" else "No apps found", color = MutedText, fontSize = 14.sp)
+                Text(if (apps.isEmpty()) "Loading apps…" else "No apps found", color = Color.White, fontSize = 14.sp)
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 22.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                items(filteredApps, key = { it.packageName }, contentType = { "app" }) { app ->
-                    AppGridItem(app = app, onClick = { onLaunch(app.packageName) })
+            LazyVerticalGrid(columns = GridCells.Fixed(4), modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(filteredApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
+                    IOSAppIcon(app, onClick = { onLaunch(app.packageName) })
                 }
             }
         }
@@ -778,95 +687,18 @@ private fun AppLibrary(
 }
 
 @Composable
-private fun AppGridItem(app: LauncherApp, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp)
-    ) {
-        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(53.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-        Spacer(Modifier.height(7.dp))
-        Text(app.label, color = MainText, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-private fun Dock(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit) {
-    val phone = apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) }
-    val messages = apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) }
-    val browser = apps.firstOrNull { it.label.contains("chrome", true) || it.label.contains("browser", true) || it.label.contains("internet", true) }
-    val camera = apps.firstOrNull { it.label.contains("camera", true) }
-
-    GlassPanel(modifier = Modifier.fillMaxWidth().height(76.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp)) {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            DockApp(phone, Icons.Default.Call, "Phone", onLaunch)
-            DockApp(messages, Icons.Default.Sms, "Messages", onLaunch)
-            DockApp(browser, Icons.Default.Language, "Browser", onLaunch)
-            DockApp(camera, Icons.Default.PhotoCamera, "Camera", onLaunch)
-            Box(
-                Modifier.size(49.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x25FFFFFF)).clickable(onClick = onOpenLibrary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Apps, contentDescription = "App Library", tint = MainText, modifier = Modifier.size(23.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun DockApp(app: LauncherApp?, fallback: ImageVector, label: String, onLaunch: (String) -> Unit) {
-    Box(
-        Modifier.size(49.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x25FFFFFF))
-            .clickable(enabled = app != null) { app?.let { onLaunch(it.packageName) } },
-        contentAlignment = Alignment.Center
-    ) {
-        if (app != null) Image(bitmap = app.icon, contentDescription = label, modifier = Modifier.size(34.dp))
-        else Icon(fallback, contentDescription = label, tint = MainText, modifier = Modifier.size(23.dp))
-    }
-}
-
-@Composable
-private fun GlassPanel(
-    modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(14.dp),
-    content: @Composable BoxScope.() -> Unit
-) {
-    Box(
-        modifier.clip(GlassShape).background(GlassFill).border(1.dp, GlassStroke, GlassShape).padding(contentPadding),
-        content = content
-    )
-}
-
-@Composable
-private fun GlassIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(
-        Modifier.size(42.dp).clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Color(0x55FFFFFF), Color(0x20FFFFFF))))
-            .border(1.dp, Color(0x8AFFFFFF), CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = label, tint = MainText, modifier = Modifier.size(19.dp))
-    }
-}
-
-@Composable
 private fun SwipeHandle(onSwipeUp: () -> Unit, onSwipeDown: () -> Unit = {}) {
     var dragDistance = 0f
-    Box(
-        Modifier.fillMaxWidth().height(22.dp).pointerInput(onSwipeUp, onSwipeDown) {
-            detectVerticalDragGestures(
-                onVerticalDrag = { change, amount ->
-                    dragDistance += amount
-                    change.consume()
-                },
-                onDragEnd = {
-                    if (dragDistance < -28f) onSwipeUp()
-                    if (dragDistance > 28f) onSwipeDown()
-                    dragDistance = 0f
-                }
-            )
-        },
-        contentAlignment = Alignment.Center
-    ) {
-        Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(Color(0xBFFFFFFF)))
+    Box(Modifier.fillMaxWidth().height(22.dp).pointerInput(onSwipeUp, onSwipeDown) {
+        detectVerticalDragGestures(
+            onVerticalDrag = { change, amount -> dragDistance += amount; change.consume() },
+            onDragEnd = {
+                if (dragDistance < -28f) onSwipeUp()
+                if (dragDistance > 28f) onSwipeDown()
+                dragDistance = 0f
+            }
+        )
+    }, contentAlignment = Alignment.Center) {
+        Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(Color(0xDFFFFFFF)))
     }
 }
