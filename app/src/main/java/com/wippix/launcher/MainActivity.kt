@@ -1,6 +1,8 @@
 package com.wippix.launcher
 
 import android.app.WallpaperManager
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -69,6 +71,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -134,10 +138,15 @@ class MainActivity : ComponentActivity() {
     private var homeFolders by mutableStateOf(emptyList<HomeFolder>())
     private var homePageCount by mutableIntStateOf(1)
     private var homePageAssignments by mutableStateOf(emptyMap<String, Int>())
+    private lateinit var appWidgetHost: AppWidgetHost
+    private var homeWidgetIds by mutableStateOf(emptyList<Int>())
+    private val appWidgetHostId = 1024
+    private val requestPickWidget = 41
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestHighRefreshRate()
+        appWidgetHost = AppWidgetHost(this, appWidgetHostId)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
@@ -158,6 +167,8 @@ class MainActivity : ComponentActivity() {
         dockPackages = islandPrefs.getString("dock_packages", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockConfigured = islandPrefs.getBoolean("dock_configured", false)
         homeWidgetHeightDp = islandPrefs.getFloat("home_widget_height", 83f)
+        homeWidgetIds = islandPrefs.getString("home_widget_ids", "").orEmpty()
+            .split(",").mapNotNull { it.toIntOrNull() }
         homePageCount = islandPrefs.getInt("home_page_count", 1).coerceAtLeast(1)
         homePageAssignments = runCatching {
             val saved = JSONObject(islandPrefs.getString("home_page_assignments", "{}"))
@@ -215,6 +226,10 @@ class MainActivity : ComponentActivity() {
                 homePageCount = homePageCount,
                 homePageAssignments = homePageAssignments,
                 homeWidgetHeightDp = homeWidgetHeightDp,
+                appWidgetHost = appWidgetHost,
+                homeWidgetIds = homeWidgetIds,
+                onAddWidget = ::pickHomeWidget,
+                onRemoveWidget = ::removeHomeWidget,
                 onWidgetHeightChanged = { height ->
                     homeWidgetHeightDp = height
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
@@ -285,10 +300,53 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        runCatching { appWidgetHost.startListening() }
+    }
+
+    override fun onStop() {
+        runCatching { appWidgetHost.stopListening() }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         refreshWallpaper()
         requestHighRefreshRate()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickHomeWidget() {
+        val widgetId = appWidgetHost.allocateAppWidgetId()
+        val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+        }
+        runCatching { startActivityForResult(pickIntent, requestPickWidget) }
+            .onFailure { appWidgetHost.deleteAppWidgetId(widgetId) }
+    }
+
+    @Deprecated("Deprecated by Android, retained for the widget picker result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != requestPickWidget) return
+        val widgetId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        if (resultCode == RESULT_OK && widgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+            AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId) != null) {
+            homeWidgetIds = (homeWidgetIds + widgetId).distinct()
+            getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                .putString("home_widget_ids", homeWidgetIds.joinToString(",")).apply()
+        } else if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            appWidgetHost.deleteAppWidgetId(widgetId)
+        }
+    }
+
+    private fun removeHomeWidget(widgetId: Int) {
+        homeWidgetIds = homeWidgetIds.filterNot { it == widgetId }
+        getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+            .putString("home_widget_ids", homeWidgetIds.joinToString(",")).apply()
+        appWidgetHost.deleteAppWidgetId(widgetId)
     }
 
     @Suppress("DEPRECATION")
@@ -546,6 +604,10 @@ private fun WippixLauncher(
     homePageCount: Int,
     homePageAssignments: Map<String, Int>,
     homeWidgetHeightDp: Float,
+    appWidgetHost: AppWidgetHost,
+    homeWidgetIds: List<Int>,
+    onAddWidget: () -> Unit,
+    onRemoveWidget: (Int) -> Unit,
     onWidgetHeightChanged: (Float) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
     onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
@@ -643,6 +705,10 @@ private fun WippixLauncher(
                 homePageCount = homePageCount,
                 homePageAssignments = homePageAssignments,
                 homeWidgetHeightDp = homeWidgetHeightDp,
+                appWidgetHost = appWidgetHost,
+                homeWidgetIds = homeWidgetIds,
+                onAddWidget = onAddWidget,
+                onRemoveWidget = onRemoveWidget,
                 onAppOrderChanged = onAppOrderChanged,
                 onDockPackagesChanged = onDockPackagesChanged,
                 onHomeFoldersChanged = onHomeFoldersChanged,
@@ -663,6 +729,8 @@ private fun IOSHomeScreen(
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>,
     homePageCount: Int, homePageAssignments: Map<String, Int>, homeWidgetHeightDp: Float,
+    appWidgetHost: AppWidgetHost, homeWidgetIds: List<Int>,
+    onAddWidget: () -> Unit, onRemoveWidget: (Int) -> Unit,
     onAppOrderChanged: (List<String>) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
     onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
@@ -804,12 +872,13 @@ private fun IOSHomeScreen(
                     Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                IOSMiniWidget(Modifier.weight(1f), "APP LIBRARY", "All apps", "Browse everything",
-                    Icons.Default.Apps, homeWidgetHeightDp, onOpenLibrary)
-                IOSMiniWidget(Modifier.weight(1f), "SEARCH", "Find an app", "Search your apps",
-                    Icons.Default.Search, homeWidgetHeightDp, onOpenLibrary)
-            }
+            HomeWidgetsSection(
+                host = appWidgetHost,
+                widgetIds = homeWidgetIds,
+                editing = editing,
+                onAddWidget = onAddWidget,
+                onRemoveWidget = onRemoveWidget
+            )
         }
 
         if (apps.isEmpty()) {
@@ -1071,6 +1140,66 @@ private fun IOSFolderIcon(
         }
         Text(folder.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
+}
+
+
+@Composable
+private fun HomeWidgetsSection(
+    host: AppWidgetHost,
+    widgetIds: List<Int>,
+    editing: Boolean,
+    onAddWidget: () -> Unit,
+    onRemoveWidget: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    val manager = remember(context) { AppWidgetManager.getInstance(context) }
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        widgetIds.forEach { widgetId ->
+            val provider = remember(widgetId) { manager.getAppWidgetInfo(widgetId) }
+            if (provider != null) {
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                        .background(Color(0x30FFFFFF))
+                        .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(22.dp))
+                        .padding(6.dp)
+                ) {
+                    AndroidView(
+                        factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
+                        modifier = Modifier.fillMaxWidth()
+                            .height(provider.minHeight.coerceAtLeast(100).coerceAtMost(230).dp)
+                    )
+                    if (editing) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp)
+                                .clip(CircleShape).background(Color(0xE522242A))
+                                .clickable { onRemoveWidget(widgetId) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove widget",
+                                tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        }
+        if (editing) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp))
+                    .background(Color(0x35FFFFFF))
+                    .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(17.dp))
+                    .clickable(onClick = onAddWidget)
+                    .padding(horizontal = 13.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White,
+                    modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("Add Android Widget", color = Color.White, fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
