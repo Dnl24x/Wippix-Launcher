@@ -306,35 +306,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun fetchLatestRelease(): LatestRelease {
-        val connection = (URL("https://api.github.com/repos/Dnl24x/Wippix-Launcher/releases/latest")
+        // Resolve GitHub's latest-release redirect instead of calling the REST API.
+        // This avoids the unauthenticated API rate limit that can return HTTP 403.
+        val connection = (URL("https://github.com/Dnl24x/Wippix-Launcher/releases/latest")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = true
             connectTimeout = 15000
             readTimeout = 15000
-            setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "Wippix-Launcher-Android")
         }
         try {
             if (connection.responseCode !in 200..299) {
-                throw IllegalStateException("GitHub returned HTTP ${connection.responseCode}")
+                throw IllegalStateException("GitHub release page returned HTTP ${connection.responseCode}")
             }
-            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-            val tag = json.getString("tag_name")
+            val finalPath = connection.url.path
+            val tag = finalPath.substringAfter("/releases/tag/", "")
+                .substringBefore("/")
+                .takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Couldn't identify the latest release tag")
             val buildCode = Regex("-build-(\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
                 ?: throw IllegalStateException("Release tag has no build number")
-            val assets = json.getJSONArray("assets")
-            var apkUrl: String? = null
-            for (index in 0 until assets.length()) {
-                val asset = assets.getJSONObject(index)
-                if (asset.optString("name") == "Wippix-Launcher.apk") {
-                    apkUrl = asset.getString("browser_download_url")
-                    break
-                }
-            }
             return LatestRelease(
                 versionCode = buildCode,
                 versionName = tag.removePrefix("v"),
-                apkUrl = apkUrl ?: throw IllegalStateException("Release APK is missing")
+                apkUrl = "https://github.com/Dnl24x/Wippix-Launcher/releases/download/$tag/Wippix-Launcher.apk"
             )
         } finally {
             connection.disconnect()
