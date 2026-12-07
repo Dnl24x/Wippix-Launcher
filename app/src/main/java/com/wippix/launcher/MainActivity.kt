@@ -670,86 +670,83 @@ private fun WippixLauncher(
             0f to Color(0x16000000), 0.45f to Color(0x08000000), 1f to Color(0x44000000)
         )))
 
-        when {
-            showDynamicIslandSettings -> DynamicIslandSettingsScreen(
-                enabled = dynamicIslandEnabled,
-                islandWidthDp = islandWidthDp,
-                islandHeightDp = islandHeightDp,
-                islandOffsetXDp = islandOffsetXDp,
-                islandOffsetYDp = islandOffsetYDp,
-                onEnabledChange = onDynamicIslandChanged,
-                onSizeChange = onIslandSizeChanged,
-                onPositionChange = onIslandPositionChanged,
-                onBack = { showDynamicIslandSettings = false }
-            )
-            showDockSettings -> DockSettingsScreen(
-                apps = apps,
-                selectedPackages = dockPackages,
-                onSelectionChanged = onDockPackagesChanged,
-                onBack = { showDockSettings = false }
-            )
-            showSettings -> SettingsScreen(
-                apps = apps,
-                dockPackages = dockPackages,
-                homeWidgetHeightDp = homeWidgetHeightDp,
-                onWidgetHeightChanged = onWidgetHeightChanged,
-                onOpenDockSettings = { showDockSettings = true },
-                appVersion = appVersion,
-                updateState = updateState,
-                dynamicIslandEnabled = dynamicIslandEnabled,
-                onBack = { showSettings = false },
-                onOpenDynamicIsland = { showDynamicIslandSettings = true },
-                onCheckUpdates = onCheckUpdates,
-                onDownloadUpdate = onDownloadUpdate,
-                onInstallUpdate = onInstallUpdate
-            )
-            else -> AnimatedContent(
-                targetState = showLibrary,
-                transitionSpec = {
-                    if (targetState) {
-                        (slideInVertically(tween(320, easing = FastOutSlowInEasing)) { height -> height } +
-                            fadeIn(tween(220))) togetherWith
-                            (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { height -> -height / 4 } +
-                                fadeOut(tween(180)))
-                    } else {
-                        (slideInVertically(tween(320, easing = FastOutSlowInEasing)) { height -> -height / 4 } +
-                            fadeIn(tween(220))) togetherWith
-                            (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { height -> height } +
-                                fadeOut(tween(180)))
-                    }
-                },
-                label = "home-library-transition"
-            ) { libraryVisible ->
-                if (libraryVisible) {
-                    AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
-                } else {
-                    IOSHomeScreen(
-                apps = apps,
-                onLaunch = onLaunch,
-                onOpenLibrary = { showLibrary = true },
-                onOpenSettings = { showSettings = true },
-                dynamicIslandEnabled = dynamicIslandEnabled,
-                islandWidthDp = islandWidthDp,
-                islandHeightDp = islandHeightDp,
-                islandOffsetXDp = islandOffsetXDp,
-                islandOffsetYDp = islandOffsetYDp,
-                appOrder = appOrder,
-                dockPackages = dockPackages,
-                homeFolders = homeFolders,
-                homePageCount = homePageCount,
-                homePageAssignments = homePageAssignments,
-                homeWidgetHeightDp = homeWidgetHeightDp,
-                appWidgetHost = appWidgetHost,
-                homeWidgetIds = homeWidgetIds,
-                onAddWidget = onAddWidget,
-                onRemoveWidget = onRemoveWidget,
-                onAppOrderChanged = onAppOrderChanged,
-                onDockPackagesChanged = onDockPackagesChanged,
-                onHomeFoldersChanged = onHomeFoldersChanged,
-                onHomePageCountChanged = onHomePageCountChanged,
-                onHomePageAssignmentsChanged = onHomePageAssignmentsChanged
-                    )
-                }
+        val activeScreen = when {
+            showDynamicIslandSettings -> "island"
+            showDockSettings -> "dock-settings"
+            showSettings -> "settings"
+            showLibrary -> "library"
+            else -> "home"
+        }
+        AnimatedContent(
+            targetState = activeScreen,
+            transitionSpec = {
+                (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.965f, animationSpec = tween(260, easing = FastOutSlowInEasing))) togetherWith
+                    (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                        scaleOut(targetScale = 0.985f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
+            },
+            label = "liquid-glass-screen-transitions"
+        ) { screen ->
+            when (screen) {
+                "island" -> DynamicIslandSettingsScreen(
+                    enabled = dynamicIslandEnabled,
+                    islandWidthDp = islandWidthDp,
+                    islandHeightDp = islandHeightDp,
+                    islandOffsetXDp = islandOffsetXDp,
+                    islandOffsetYDp = islandOffsetYDp,
+                    onEnabledChange = onDynamicIslandChanged,
+                    onSizeChange = onIslandSizeChanged,
+                    onPositionChange = onIslandPositionChanged,
+                    onBack = { showDynamicIslandSettings = false }
+                )
+                "dock-settings" -> DockSettingsScreen(
+                    apps = apps,
+                    selectedPackages = dockPackages,
+                    onSelectionChanged = onDockPackagesChanged,
+                    onBack = { showDockSettings = false }
+                )
+                "settings" -> SettingsScreen(
+                    apps = apps,
+                    dockPackages = dockPackages,
+                    homeWidgetHeightDp = homeWidgetHeightDp,
+                    onWidgetHeightChanged = onWidgetHeightChanged,
+                    onOpenDockSettings = { showDockSettings = true },
+                    appVersion = appVersion,
+                    updateState = updateState,
+                    dynamicIslandEnabled = dynamicIslandEnabled,
+                    onBack = { showSettings = false },
+                    onOpenDynamicIsland = { showDynamicIslandSettings = true },
+                    onCheckUpdates = onCheckUpdates,
+                    onDownloadUpdate = onDownloadUpdate,
+                    onInstallUpdate = onInstallUpdate
+                )
+                "library" -> AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
+                else -> IOSHomeScreen(
+                    apps = apps,
+                    onLaunch = onLaunch,
+                    onOpenLibrary = { showLibrary = true },
+                    onOpenSettings = { showSettings = true },
+                    dynamicIslandEnabled = dynamicIslandEnabled,
+                    islandWidthDp = islandWidthDp,
+                    islandHeightDp = islandHeightDp,
+                    islandOffsetXDp = islandOffsetXDp,
+                    islandOffsetYDp = islandOffsetYDp,
+                    appOrder = appOrder,
+                    dockPackages = dockPackages,
+                    homeFolders = homeFolders,
+                    homePageCount = homePageCount,
+                    homePageAssignments = homePageAssignments,
+                    homeWidgetHeightDp = homeWidgetHeightDp,
+                    appWidgetHost = appWidgetHost,
+                    homeWidgetIds = homeWidgetIds,
+                    onAddWidget = onAddWidget,
+                    onRemoveWidget = onRemoveWidget,
+                    onAppOrderChanged = onAppOrderChanged,
+                    onDockPackagesChanged = onDockPackagesChanged,
+                    onHomeFoldersChanged = onHomeFoldersChanged,
+                    onHomePageCountChanged = onHomePageCountChanged,
+                    onHomePageAssignmentsChanged = onHomePageAssignmentsChanged
+                )
             }
         }
     }
@@ -1207,8 +1204,14 @@ private fun IOSHomeScreen(
         Dialog(onDismissRequest = { openedFolderId = null }) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 460.dp).clip(RoundedCornerShape(28.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xF02B303A), Color(0xE0181B22))))
-                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(28.dp)).padding(18.dp),
+                    .background(Brush.linearGradient(listOf(
+                        Color(0xDFFFFFFF), Color(0x42FFFFFF), Color(0x24B8D9FF), Color(0xC91A202B)
+                    )))
+                    .border(1.dp, Brush.linearGradient(listOf(
+                        Color(0xE6FFFFFF), Color(0x55FFFFFF), Color(0x88D7ECFF)
+                    )), RoundedCornerShape(28.dp))
+                    .padding(18.dp)
+                    .then(Modifier),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1217,6 +1220,14 @@ private fun IOSHomeScreen(
                     IOSCircleButton(Icons.Default.Close, "Close folder") { openedFolderId = null }
                 }
                 val members = openedFolder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                androidx.compose.animation.AnimatedContent(
+                    targetState = openedFolder.packages,
+                    transitionSpec = {
+                        (fadeIn(tween(160)) + scaleIn(initialScale = 0.96f, animationSpec = tween(190))) togetherWith
+                            (fadeOut(tween(120)) + scaleOut(targetScale = 0.98f, animationSpec = tween(150)))
+                    },
+                    label = "folder-content-transition"
+                ) { folderPackages ->
                 LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(members, key = { it.packageName }) { member ->
@@ -1240,6 +1251,7 @@ private fun IOSHomeScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
