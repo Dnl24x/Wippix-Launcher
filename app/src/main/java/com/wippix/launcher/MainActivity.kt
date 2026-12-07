@@ -296,8 +296,10 @@ class MainActivity : ComponentActivity() {
                     updateUi = UpdateUiState(message = "You're already on the latest version.")
                 }
             } catch (error: Exception) {
+                val detail = error.message?.takeIf { it.isNotBlank() }
+                    ?: error.javaClass.simpleName
                 updateUi = UpdateUiState(
-                    message = "Couldn't check for updates. Check your internet connection and try again."
+                    message = "Update check failed: $detail"
                 )
             }
         }
