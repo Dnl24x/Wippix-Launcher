@@ -752,8 +752,8 @@ private fun IOSHomeScreen(
                         onLaunch = onLaunch,
                         onPosition = { appBounds["dock:${app.packageName}"] = it },
                         onMove = { delta ->
-                            val source = appBounds["dock:${app.packageName}"] ?: return@IOSDockApp
-                            if (homeGridBounds.contains(source.center + delta)) {
+                            val source = appBounds["dock:${app.packageName}"]
+                            if (source != null && homeGridBounds.contains(source.center + delta)) {
                                 onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
                             }
                         }
