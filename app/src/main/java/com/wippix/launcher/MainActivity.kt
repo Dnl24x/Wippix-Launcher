@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -1167,8 +1168,29 @@ private fun IOSSettingsRow(icon: ImageVector, tint: Color, title: String, subtit
 @Composable
 private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
-    val filteredApps = remember(apps, query) {
-        if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
+    var selectedCategory by remember { mutableStateOf("All") }
+    val categories = listOf("All", "Social", "Media", "Games", "Tools", "Other")
+
+    fun categoryFor(app: LauncherApp): String {
+        val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
+        return when {
+            listOf("whatsapp", "telegram", "messenger", "discord", "instagram", "facebook",
+                "snapchat", "signal", "tiktok", "reddit", "skype").any { it in key } -> "Social"
+            listOf("youtube", "spotify", "music", "video", "netflix", "camera", "gallery",
+                "photos", "player", "podcast").any { it in key } -> "Media"
+            listOf("game", "games", "minecraft", "roblox", "playgames", "pubg").any { it in key } -> "Games"
+            listOf("settings", "calculator", "clock", "calendar", "files", "filemanager",
+                "browser", "chrome", "maps", "weather", "mail", "gmail").any { it in key } -> "Tools"
+            else -> "Other"
+        }
+    }
+
+    val filteredApps = remember(apps, query, selectedCategory) {
+        apps.filter { app ->
+            (query.isBlank() || app.label.contains(query.trim(), ignoreCase = true) ||
+                app.packageName.contains(query.trim(), ignoreCase = true)) &&
+                (selectedCategory == "All" || categoryFor(app) == selectedCategory)
+        }
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
@@ -1188,16 +1210,32 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
             BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true,
                 textStyle = TextStyle(color = Color.White, fontSize = 14.sp), cursorBrush = SolidColor(Color.White),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), decorationBox = { inner ->
-                    if (query.isEmpty()) Text("Search", color = Color(0xDDEEF2F8), fontSize = 14.sp)
+                    if (query.isEmpty()) Text("Search apps", color = Color(0xDDEEF2F8), fontSize = 14.sp)
                     inner()
                 })
             if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White,
                 modifier = Modifier.size(18.dp).clickable { query = "" })
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            categories.forEach { category ->
+                val selected = selectedCategory == category
+                Box(Modifier.clip(CircleShape)
+                    .background(if (selected) Color(0xFF0A84FF) else Color(0x45FFFFFF))
+                    .border(1.dp, if (selected) Color(0xFF80B8FF) else Color(0x50FFFFFF), CircleShape)
+                    .clickable { selectedCategory = category }
+                    .padding(horizontal = 15.dp, vertical = 8.dp)) {
+                    Text(category, color = Color.White, fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                }
+            }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("ALL APPLICATIONS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+            Text(if (selectedCategory == "All") "ALL APPLICATIONS" else selectedCategory.uppercase(Locale.getDefault()),
+                color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
             Text("${filteredApps.size}", color = Color(0xDDEEF2F8), fontSize = 11.sp)
         }
 
