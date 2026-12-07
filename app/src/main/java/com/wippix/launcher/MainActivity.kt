@@ -575,7 +575,8 @@ private fun WippixLauncher(
                 appOrder = appOrder,
                 dockPackages = dockPackages,
                 homeWidgetHeightDp = homeWidgetHeightDp,
-                onAppOrderChanged = onAppOrderChanged
+                onAppOrderChanged = onAppOrderChanged,
+                onDockPackagesChanged = onDockPackagesChanged
                     )
                 }
             }
@@ -590,13 +591,14 @@ private fun IOSHomeScreen(
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, dockPackages: List<String>, homeWidgetHeightDp: Float,
-    onAppOrderChanged: (List<String>) -> Unit
+    onAppOrderChanged: (List<String>) -> Unit,
+    onDockPackagesChanged: (List<String>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var page by remember { mutableIntStateOf(0) }
-    var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var editing by remember { mutableStateOf(false) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
+    var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     LaunchedEffect(Unit) { while (true) { delay(30_000L); now = System.currentTimeMillis() } }
     val date = remember(now) { Date(now) }
     val timeText = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(date) }
@@ -606,14 +608,23 @@ private fun IOSHomeScreen(
         val byPackage = apps.associateBy { it.packageName }
         appOrder.mapNotNull { byPackage[it] } + apps.filterNot { it.packageName in appOrder }
     }
-    val pageCount = maxOf(3, (orderedApps.size + 15) / 16)
-    val pageApps = orderedApps.drop(page * 16).take(16)
+    val pageCount = maxOf(1, (orderedApps.size + 15) / 16)
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pageCount })
+    val page = pagerState.currentPage
     val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(4)
 
-    fun finishMove(packageName: String, delta: Offset) {
+    fun finishHomeAppMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
         val dropPoint = source.center + delta
-        val targetPackage = appBounds.entries.firstOrNull { it.key != packageName && it.value.contains(dropPoint) }?.key ?: return
+        if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.contains(dropPoint)) {
+            if (packageName !in dockPackages && dockPackages.size < 4) {
+                onDockPackagesChanged((dockPackages + packageName).take(4))
+            }
+            return
+        }
+        val targetPackage = appBounds.entries.firstOrNull {
+            it.key != packageName && it.value.contains(dropPoint)
+        }?.key ?: return
         val reordered = orderedApps.toMutableList()
         val from = reordered.indexOfFirst { it.packageName == packageName }
         val to = reordered.indexOfFirst { it.packageName == targetPackage }
@@ -637,7 +648,6 @@ private fun IOSHomeScreen(
             }
         }
 
-        // Widgets and the clock live on the first page only.
         if (page == 0) {
             Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(29.dp))
                 .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x24FFFFFF), Color(0x42FFFFFF))))
@@ -651,11 +661,15 @@ private fun IOSHomeScreen(
                 }
                 Box(Modifier.align(Alignment.TopEnd).size(37.dp).clip(CircleShape)
                     .background(Color(0x25FFFFFF)).border(1.dp, Color(0x45FFFFFF), CircleShape),
-                    contentAlignment = Alignment.Center) { Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light) }
+                    contentAlignment = Alignment.Center) {
+                    Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light)
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                IOSMiniWidget(Modifier.weight(1f), "APP LIBRARY", "All apps", "Browse everything", Icons.Default.Apps, homeWidgetHeightDp, onOpenLibrary)
-                IOSMiniWidget(Modifier.weight(1f), "SEARCH", "Find an app", "Search your apps", Icons.Default.Search, homeWidgetHeightDp, onOpenLibrary)
+                IOSMiniWidget(Modifier.weight(1f), "APP LIBRARY", "All apps", "Browse everything",
+                    Icons.Default.Apps, homeWidgetHeightDp, onOpenLibrary)
+                IOSMiniWidget(Modifier.weight(1f), "SEARCH", "Find an app", "Search your apps",
+                    Icons.Default.Search, homeWidgetHeightDp, onOpenLibrary)
             }
         }
 
@@ -664,46 +678,31 @@ private fun IOSHomeScreen(
                 Text("Loading your apps…", color = Color.White, fontSize = 13.sp)
             }
         } else {
-            Box(Modifier.weight(1f).fillMaxWidth().pointerInput(page, pageCount) {
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, amount -> horizontalDrag += amount; change.consume() },
-                        onDragEnd = {
-                            if (horizontalDrag < -45f) page = (page + 1).coerceAtMost(pageCount - 1)
-                            if (horizontalDrag > 45f) page = (page - 1).coerceAtLeast(0)
-                            horizontalDrag = 0f
-                        },
-                        onDragCancel = { horizontalDrag = 0f }
-                    )
-                }) {
-                AnimatedContent(
-                    targetState = page,
-                    transitionSpec = {
-                        val direction = if (targetState > initialState) 1 else -1
-                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { width -> direction * width } +
-                            fadeIn(tween(180))) togetherWith
-                            (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { width -> -direction * width } +
-                                fadeOut(tween(150)))
-                    },
-                    label = "home-page-swipe"
-                ) { visiblePage ->
-                    val visibleApps = orderedApps.drop(visiblePage * 16).take(16)
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(15.dp)
-                    ) {
-                        items(visibleApps, key = { it.packageName }, contentType = { "home-app" }) { app ->
-                            IOSAppIcon(
-                                app = app,
-                                editing = editing,
-                                onClick = { if (!editing) onLaunch(app.packageName) },
-                                onPosition = { appBounds[app.packageName] = it },
-                                onMove = { delta -> finishMove(app.packageName, delta) },
-                                onLongPress = { editing = true }
-                            )
-                        }
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
+                userScrollEnabled = !editing,
+                beyondViewportPageCount = 1
+            ) { visiblePage ->
+                val visibleApps = orderedApps.drop(visiblePage * 16).take(16)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.fillMaxSize(),
+                    userScrollEnabled = false,
+                    contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(visibleApps, key = { it.packageName }, contentType = { "home-app" }) { app ->
+                        IOSAppIcon(
+                            app = app,
+                            editing = editing,
+                            onClick = { if (!editing) onLaunch(app.packageName) },
+                            onPosition = { appBounds[app.packageName] = it },
+                            onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
+                            onLongPress = { editing = true }
+                        )
                     }
                 }
             }
@@ -738,9 +737,32 @@ private fun IOSHomeScreen(
 
         Row(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(29.dp))
             .background(Brush.linearGradient(listOf(Color(0x72FFFFFF), Color(0x35FFFFFF), Color(0x58FFFFFF))))
-            .border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 9.dp, vertical = 7.dp),
+            .border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 9.dp, vertical = 7.dp)
+            .onGloballyPositioned { dockBounds = it.boundsInRoot() },
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            dockApps.forEach { app -> IOSDockApp(app, onLaunch = onLaunch) }
+            repeat(4) { index ->
+                val app = dockApps.getOrNull(index)
+                if (app != null) {
+                    IOSDockApp(
+                        app = app,
+                        onLaunch = onLaunch,
+                        onPosition = { appBounds["dock:${app.packageName}"] = it },
+                        onMove = { delta ->
+                            val source = appBounds["dock:${app.packageName}"] ?: return@IOSDockApp
+                            if (homeGridBounds.contains(source.center + delta)) {
+                                onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                            }
+                        }
+                    )
+                } else {
+                    Box(Modifier.size(66.dp).clip(RoundedCornerShape(20.dp))
+                        .background(Color(0x18FFFFFF)).border(1.dp, Color(0x35FFFFFF), RoundedCornerShape(20.dp)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Add, contentDescription = "Empty dock slot", tint = Color(0x99FFFFFF),
+                            modifier = Modifier.size(24.dp))
+                    }
+                }
+            }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
     }
@@ -814,9 +836,28 @@ private fun IOSAppIcon(
 }
 
 @Composable
-private fun IOSDockApp(app: LauncherApp, onLaunch: (String) -> Unit) {
-    Box(Modifier.size(66.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x25FFFFFF))
-        .clickable { onLaunch(app.packageName) }, contentAlignment = Alignment.Center) {
+private fun IOSDockApp(
+    app: LauncherApp,
+    onLaunch: (String) -> Unit,
+    onPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
+    onMove: (Offset) -> Unit
+) {
+    var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+    Box(
+        Modifier.size(66.dp)
+            .onGloballyPositioned { onPosition(it.boundsInRoot()) }
+            .pointerInput(app.packageName) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragDelta = Offset.Zero },
+                    onDrag = { change, amount -> dragDelta += amount; change.consume() },
+                    onDragEnd = { onMove(dragDelta); dragDelta = Offset.Zero },
+                    onDragCancel = { dragDelta = Offset.Zero }
+                )
+            }
+            .clip(RoundedCornerShape(20.dp)).background(Color(0x25FFFFFF))
+            .clickable { onLaunch(app.packageName) },
+        contentAlignment = Alignment.Center
+    ) {
         Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(51.dp),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit)
     }
@@ -1022,31 +1063,25 @@ private fun DynamicIslandSettingsScreen(
     onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit,
     onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
 ) {
-    val previewX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(120), label = "island-preview-x")
-    val previewY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(120), label = "island-preview-y")
+    val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
+    val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // This is the island in its real launcher position, not a separate preview card.
+        if (enabled) {
+            Box(Modifier.fillMaxWidth().height(46.dp), contentAlignment = Alignment.TopCenter) {
+                DynamicIslandPill(islandWidthDp, islandHeightDp, Modifier.offset(x = liveX, y = liveY))
+            }
+        } else {
+            Spacer(Modifier.height(46.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("WIPPIX SETTINGS", color = Color(0xDDEEF2F8), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("Dynamic Island", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
-        }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp)).background(Color(0x32FFFFFF))
-            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(25.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text("LIVE PREVIEW", color = Color(0xDDEEF2F8), fontSize = 9.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-            Box(Modifier.fillMaxWidth().height(126.dp).clip(RoundedCornerShape(17.dp))
-                .background(Brush.verticalGradient(listOf(Color(0x18000000), Color(0x08000000)))),
-                contentAlignment = Alignment.TopCenter) {
-                DynamicIslandPill(islandWidthDp, islandHeightDp,
-                    Modifier.offset(x = previewX, y = previewY))
-            }
-            Text("The preview moves as you adjust the position sliders below.",
-                color = Color(0xDDEEF2F8), fontSize = 10.sp)
         }
         IOSSettingsGroup {
             Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1073,7 +1108,8 @@ private fun DynamicIslandSettingsScreen(
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -80f..45f)
-                Text("Position and size are saved automatically. Move the island higher or lower to suit your camera cutout and status bar.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+                Text("The island above moves in real time as you adjust these controls. Changes are saved automatically.",
+                    color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
             }
         }
         IOSSettingsGroup {
