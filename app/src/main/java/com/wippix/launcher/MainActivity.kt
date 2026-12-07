@@ -612,7 +612,13 @@ private fun IOSHomeScreen(
         val byPackage = apps.associateBy { it.packageName }
         appOrder.mapNotNull { byPackage[it] } + apps.filterNot { it.packageName in appOrder }
     }
-    val pageCount = maxOf(1, (orderedApps.size + 15) / 16)
+    // Page zero reserves room for the clock and widgets, so it intentionally holds
+    // fewer icons. Later pages use the full four-by-four grid. This prevents clipped
+    // rows and avoids making the home screen vertically scroll.
+    val firstPageCapacity = 8
+    val laterPageCapacity = 16
+    val pageCount = if (orderedApps.size <= firstPageCapacity) 1 else
+        1 + ((orderedApps.size - firstPageCapacity + laterPageCapacity - 1) / laterPageCapacity)
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pageCount })
     val page = pagerState.currentPage
     val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(4)
@@ -689,7 +695,12 @@ private fun IOSHomeScreen(
                 userScrollEnabled = !editing,
                 beyondViewportPageCount = 1
             ) { visiblePage ->
-                val visibleApps = orderedApps.drop(visiblePage * 16).take(16)
+                val visibleApps = if (visiblePage == 0) {
+                    orderedApps.take(firstPageCapacity)
+                } else {
+                    orderedApps.drop(firstPageCapacity + (visiblePage - 1) * laterPageCapacity)
+                        .take(laterPageCapacity)
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     modifier = Modifier.fillMaxSize(),
