@@ -21,6 +21,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,6 +39,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -108,6 +115,8 @@ class MainActivity : ComponentActivity() {
     private var islandOffsetXDp by mutableFloatStateOf(0f)
     private var islandOffsetYDp by mutableFloatStateOf(0f)
     private var appOrder by mutableStateOf(emptyList<String>())
+    private var dockPackages by mutableStateOf(emptyList<String>())
+    private var dockConfigured by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,11 +138,25 @@ class MainActivity : ComponentActivity() {
         islandOffsetXDp = islandPrefs.getFloat("dynamic_island_x", 0f)
         islandOffsetYDp = islandPrefs.getFloat("dynamic_island_y", 0f)
         appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
+        dockPackages = islandPrefs.getString("dock_packages", "").orEmpty().split("|").filter { it.isNotBlank() }
+        dockConfigured = islandPrefs.getBoolean("dock_configured", false)
 
         setContent {
             var apps by remember { mutableStateOf(emptyList<LauncherApp>()) }
             LaunchedEffect(Unit) {
                 apps = withContext(Dispatchers.IO) { loadApps() }
+                if (!dockConfigured) {
+                    val defaults = apps.filter { app ->
+                        app.label.contains("phone", true) || app.label.contains("dialer", true) ||
+                        app.label.contains("message", true) || app.label.contains("sms", true) ||
+                        app.label.contains("camera", true)
+                    }.take(3).map { it.packageName }
+                    dockPackages = defaults
+                    dockConfigured = true
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("dock_packages", defaults.joinToString("|"))
+                        .putBoolean("dock_configured", true).apply()
+                }
             }
             WippixLauncher(
                 apps = apps,
@@ -146,6 +169,14 @@ class MainActivity : ComponentActivity() {
                 islandOffsetXDp = islandOffsetXDp,
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
+                dockPackages = dockPackages,
+                onDockPackagesChanged = { packages ->
+                    dockPackages = packages
+                    dockConfigured = true
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("dock_packages", packages.joinToString("|"))
+                        .putBoolean("dock_configured", true).apply()
+                },
                 onAppOrderChanged = { order ->
                     appOrder = order
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
@@ -438,6 +469,8 @@ private fun WippixLauncher(
     islandOffsetXDp: Float,
     islandOffsetYDp: Float,
     appOrder: List<String>,
+    dockPackages: List<String>,
+    onDockPackagesChanged: (List<String>) -> Unit,
     onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
     onIslandSizeChanged: (Float, Float) -> Unit,
@@ -450,6 +483,7 @@ private fun WippixLauncher(
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showDynamicIslandSettings by remember { mutableStateOf(false) }
+    var showDockSettings by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
@@ -472,7 +506,16 @@ private fun WippixLauncher(
                 onPositionChange = onIslandPositionChanged,
                 onBack = { showDynamicIslandSettings = false }
             )
+            showDockSettings -> DockSettingsScreen(
+                apps = apps,
+                selectedPackages = dockPackages,
+                onSelectionChanged = onDockPackagesChanged,
+                onBack = { showDockSettings = false }
+            )
             showSettings -> SettingsScreen(
+                apps = apps,
+                dockPackages = dockPackages,
+                onOpenDockSettings = { showDockSettings = true },
                 appVersion = appVersion,
                 updateState = updateState,
                 dynamicIslandEnabled = dynamicIslandEnabled,
@@ -494,6 +537,8 @@ private fun WippixLauncher(
                 islandOffsetXDp = islandOffsetXDp,
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
+                dockPackages = dockPackages,
+                onDockPackagesChanged = onDockPackagesChanged,
                 onAppOrderChanged = onAppOrderChanged
             )
         }
@@ -506,7 +551,9 @@ private fun IOSHomeScreen(
     onOpenSettings: () -> Unit, dynamicIslandEnabled: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
-    appOrder: List<String>, onAppOrderChanged: (List<String>) -> Unit
+    appOrder: List<String>, dockPackages: List<String>,
+    onDockPackagesChanged: (List<String>) -> Unit,
+    onAppOrderChanged: (List<String>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var page by remember { mutableIntStateOf(0) }
@@ -526,8 +573,10 @@ private fun IOSHomeScreen(
     val pageApps = orderedApps.drop(page * 16).take(16)
     val phone = apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) }
     val messages = apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) }
-    val browser = apps.firstOrNull { it.label.contains("chrome", true) || it.label.contains("browser", true) || it.label.contains("internet", true) }
     val camera = apps.firstOrNull { it.label.contains("camera", true) }
+    val defaultDockApps = listOfNotNull(phone, messages, camera).distinctBy { it.packageName }
+    val dockApps = (if (dockPackages.isEmpty()) defaultDockApps else dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } })
+        .take(5)
 
     fun finishMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
@@ -604,8 +653,10 @@ private fun IOSHomeScreen(
                 AnimatedContent(
                     targetState = page,
                     transitionSpec = {
-                        (slideInHorizontally(animationSpec = tween(280)) { fullWidth -> if (targetState > initialState) fullWidth else -fullWidth } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(animationSpec = tween(280)) { fullWidth -> if (targetState > initialState) -fullWidth else fullWidth } + fadeOut(tween(180)))
+                        (slideInHorizontally(animationSpec = tween(390, easing = FastOutSlowInEasing)) { fullWidth -> if (targetState > initialState) fullWidth / 3 else -fullWidth / 3 } +
+                            fadeIn(tween(300, easing = FastOutSlowInEasing)) + scaleIn(initialScale = 0.94f, animationSpec = tween(390, easing = FastOutSlowInEasing))) togetherWith
+                            (slideOutHorizontally(animationSpec = tween(390, easing = FastOutSlowInEasing)) { fullWidth -> if (targetState > initialState) -fullWidth / 3 else fullWidth / 3 } +
+                            fadeOut(tween(260, easing = FastOutSlowInEasing)) + scaleOut(targetScale = 0.97f, animationSpec = tween(390, easing = FastOutSlowInEasing)))
                     },
                     label = "home-page-swipe"
                 ) { visiblePage ->
@@ -659,14 +710,11 @@ private fun IOSHomeScreen(
             }
         }
 
-        Row(Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(27.dp))
+        Row(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(29.dp))
             .background(Brush.linearGradient(listOf(Color(0x72FFFFFF), Color(0x35FFFFFF), Color(0x58FFFFFF))))
-            .border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(27.dp)).padding(horizontal = 8.dp, vertical = 7.dp),
+            .border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 9.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IOSDockApp(phone, Icons.Default.Call, "Phone", onLaunch)
-            IOSDockApp(messages, Icons.Default.Sms, "Messages", onLaunch)
-            IOSDockApp(browser, Icons.Default.Language, "Browser", onLaunch)
-            IOSDockApp(camera, Icons.Default.PhotoCamera, "Camera", onLaunch)
+            dockApps.forEach { app -> IOSDockApp(app, onLaunch = onLaunch) }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
     }
@@ -740,17 +788,19 @@ private fun IOSAppIcon(
 }
 
 @Composable
-private fun IOSDockApp(app: LauncherApp?, fallback: ImageVector, label: String, onLaunch: (String) -> Unit) {
-    Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(Color(0x25FFFFFF))
-        .clickable(enabled = app != null) { app?.let { onLaunch(it.packageName) } },
-        contentAlignment = Alignment.Center) {
-        if (app != null) Image(bitmap = app.icon, contentDescription = label, modifier = Modifier.size(35.dp))
-        else Icon(fallback, contentDescription = label, tint = Color.White, modifier = Modifier.size(23.dp))
+private fun IOSDockApp(app: LauncherApp, onLaunch: (String) -> Unit) {
+    Box(Modifier.size(66.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x25FFFFFF))
+        .clickable { onLaunch(app.packageName) }, contentAlignment = Alignment.Center) {
+        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(51.dp),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit)
     }
 }
 
 @Composable
 private fun SettingsScreen(
+    apps: List<LauncherApp>,
+    dockPackages: List<String>,
+    onOpenDockSettings: () -> Unit,
     appVersion: String,
     updateState: UpdateUiState,
     dynamicIslandEnabled: Boolean,
@@ -774,7 +824,7 @@ private fun SettingsScreen(
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 21.dp),
+            .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(19.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -792,6 +842,19 @@ private fun SettingsScreen(
             Text("PERSONALISATION", color = Color(0xE8FFFFFF), fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
+                Row(Modifier.fillMaxWidth().clickable(onClick = onOpenDockSettings)
+                    .padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF3478F6)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Dock & Apps", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("${dockPackages.size} selected · Choose your dock apps", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = "Dock settings", tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp))
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 Row(
                     Modifier.fillMaxWidth().clickable(onClick = onOpenDynamicIsland)
                         .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -856,6 +919,59 @@ private fun SettingsScreen(
     }
 }
 
+
+@Composable
+private fun DockSettingsScreen(
+    apps: List<LauncherApp>,
+    selectedPackages: List<String>,
+    onSelectionChanged: (List<String>) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
+            Spacer(Modifier.width(13.dp))
+            Column {
+                Text("WIPPIX SETTINGS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Dock & Apps", color = Color.White, fontSize = 27.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+            }
+        }
+        Text("Choose up to five apps for your dock. The order here is the order they appear on your home screen.",
+            color = Color(0xEFFFFFFF), fontSize = 13.sp, lineHeight = 19.sp)
+        Text("${selectedPackages.size} OF 5 SELECTED", color = Color(0xDDEEF2F8),
+            fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        IOSSettingsGroup {
+            apps.forEachIndexed { index, app ->
+                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(39.dp))
+                    Text(app.label, color = Color.White, fontSize = 13.sp,
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Switch(
+                        checked = app.packageName in selectedPackages,
+                        onCheckedChange = { checked ->
+                            val updated = if (checked) {
+                                if (selectedPackages.size < 5) selectedPackages + app.packageName else selectedPackages
+                            } else selectedPackages.filterNot { it == app.packageName }
+                            onSelectionChanged(updated)
+                        },
+                        enabled = app.packageName in selectedPackages || selectedPackages.size < 5
+                    )
+                }
+            }
+        }
+        Text("Your selection is saved automatically. You can change it whenever you like.",
+            color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+    }
+}
+
 @Composable
 private fun DynamicIslandSettingsScreen(
     enabled: Boolean, islandWidthDp: Float, islandHeightDp: Float,
@@ -901,8 +1017,8 @@ private fun DynamicIslandSettingsScreen(
                 Text("Position · horizontal", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -8f..45f)
-                Text("Position and size are saved automatically. Keep the island clear of status icons and the camera cutout.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -80f..45f)
+                Text("Position and size are saved automatically. Move the island higher or lower to suit your camera cutout and status bar.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
             }
         }
         IOSSettingsGroup {
