@@ -52,6 +52,11 @@ jobs:
           fi
           echo "$WIPPIX_KEYSTORE_BASE64" | base64 --decode > app/wippix-ci.jks
 
+      - name: Install Wippix app icon
+        run: |
+          mkdir -p app/src/main/res/drawable-nodpi
+          curl --fail --location "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/Icon%20(1).png" -o app/src/main/res/drawable-nodpi/ic_launcher.png
+
       - name: Build debug APK
         env:
           WIPPIX_VERSION_CODE: ${{ github.run_number }}
