@@ -149,22 +149,26 @@ class MainActivity : ComponentActivity() {
             var apps by remember { mutableStateOf(emptyList<LauncherApp>()) }
             LaunchedEffect(Unit) {
                 apps = withContext(Dispatchers.IO) { loadApps() }
+                val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
                 if (!dockConfigured) {
-                    val defaults = apps.filter { app ->
-                        app.label.contains("phone", true) || app.label.contains("dialer", true) ||
-                        app.label.contains("message", true) || app.label.contains("sms", true) ||
-                        app.label.contains("camera", true)
-                    }.take(3).map { it.packageName } + apps.firstOrNull { app ->
-                        app.label.contains("browser", true) || app.label.contains("chrome", true) ||
-                        app.label.contains("internet", true) || app.label.contains("firefox", true) ||
-                        app.label.contains("opera", true) || app.label.contains("edge", true) ||
-                        app.label.contains("brave", true)
-                    }?.packageName?.let { listOf(it) }.orEmpty()
-                    dockPackages = defaults.distinct().take(4)
+                    val preferred = listOfNotNull(
+                        apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) },
+                        apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) },
+                        apps.firstOrNull { it.label.contains("browser", true) || it.label.contains("chrome", true) ||
+                            it.label.contains("internet", true) || it.label.contains("firefox", true) ||
+                            it.label.contains("opera", true) || it.label.contains("edge", true) || it.label.contains("brave", true) },
+                        apps.firstOrNull { it.label.contains("camera", true) }
+                    )
+                    dockPackages = (preferred + apps).distinctBy { it.packageName }.take(4).map { it.packageName }
                     dockConfigured = true
-                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
-                        .putString("dock_packages", dockPackages.joinToString("|"))
+                    prefs.edit().putString("dock_packages", dockPackages.joinToString("|"))
                         .putBoolean("dock_configured", true).apply()
+                } else if (!prefs.getBoolean("dock_four_slot_migrated", false)) {
+                    // Existing installs may have the old three-icon default. Fill the new fourth slot once.
+                    dockPackages = (dockPackages + apps.filterNot { it.packageName in dockPackages }
+                        .map { it.packageName }).take(4)
+                    prefs.edit().putString("dock_packages", dockPackages.joinToString("|"))
+                        .putBoolean("dock_four_slot_migrated", true).apply()
                 }
             }
             WippixLauncher(
