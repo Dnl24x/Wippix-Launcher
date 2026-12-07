@@ -888,31 +888,6 @@ private fun IOSHomeScreen(
             }
         }
 
-        if (page == 0) {
-            Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(29.dp))
-                .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x24FFFFFF), Color(0x42FFFFFF))))
-                .border(1.dp, Color(0x75FFFFFF), RoundedCornerShape(29.dp)).padding(horizontal = 21.dp, vertical = 13.dp)) {
-                Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    Text(dayText.uppercase(Locale.getDefault()), color = Color(0xEFFFFFFF), fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp)
-                    Text(timeText, color = Color.White, fontSize = 61.sp, lineHeight = 65.sp,
-                        fontWeight = FontWeight.Light, letterSpacing = (-3.5).sp)
-                    Text(dateText, color = Color(0xEFFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                Box(Modifier.align(Alignment.TopEnd).size(37.dp).clip(CircleShape)
-                    .background(Color(0x25FFFFFF)).border(1.dp, Color(0x45FFFFFF), CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light)
-                }
-            }
-            HomeWidgetsSection(
-                host = appWidgetHost,
-                widgetIds = homeWidgetIds,
-                editing = editing,
-                onAddWidget = onAddWidget,
-                onRemoveWidget = onRemoveWidget
-            )
-        }
 
         if (apps.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -927,34 +902,61 @@ private fun IOSHomeScreen(
                 beyondViewportPageCount = 0
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    modifier = Modifier.fillMaxSize().pointerInput(editing) {
-                        detectTapGestures(onLongPress = { if (!editing) editing = true })
-                    },
-                    userScrollEnabled = false,
-                    contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(visibleEntries, key = { it.app?.packageName ?: "folder:${it.folder!!.id}" },
-                        contentType = { if (it.folder != null) "home-folder" else "home-app" }) { entry ->
-                        val app = entry.app
-                        val folder = entry.folder
-                        if (folder != null) {
-                            val members = folder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
-                            IOSFolderIcon(folder, members, editing,
-                                onClick = { openedFolderId = folder.id },
-                                onPosition = { appBounds["folder:${folder.id}"] = it })
-                        } else if (app != null) {
-                            IOSAppIcon(
-                                app = app,
-                                editing = editing,
-                                onClick = { if (!editing) onLaunch(app.packageName) },
-                                onPosition = { appBounds[app.packageName] = it },
-                                onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
-                                onLongPress = { editing = true }
-                            )
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    // Keep first-page widgets INSIDE page zero. Placing them outside
+                    // the pager made the whole pager jump in size when currentPage changed.
+                    if (visiblePage == 0) {
+                        Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(29.dp))
+                            .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x24FFFFFF), Color(0x42FFFFFF))))
+                            .border(1.dp, Color(0x75FFFFFF), RoundedCornerShape(29.dp))
+                            .padding(horizontal = 21.dp, vertical = 13.dp)) {
+                            Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                                Text(dayText.uppercase(Locale.getDefault()), color = Color(0xEFFFFFFF), fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp)
+                                Text(timeText, color = Color.White, fontSize = 61.sp, lineHeight = 65.sp,
+                                    fontWeight = FontWeight.Light, letterSpacing = (-3.5).sp)
+                                Text(dateText, color = Color(0xEFFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+                            Box(Modifier.align(Alignment.TopEnd).size(37.dp).clip(CircleShape)
+                                .background(Color(0x25FFFFFF)).border(1.dp, Color(0x45FFFFFF), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light)
+                            }
+                        }
+                        HomeWidgetsSection(
+                            host = appWidgetHost, widgetIds = homeWidgetIds, editing = editing,
+                            onAddWidget = onAddWidget, onRemoveWidget = onRemoveWidget
+                        )
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(editing) {
+                            detectTapGestures(onLongPress = { if (!editing) editing = true })
+                        },
+                        userScrollEnabled = false,
+                        contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visibleEntries, key = { it.app?.packageName ?: "folder:${it.folder!!.id}" },
+                            contentType = { if (it.folder != null) "home-folder" else "home-app" }) { entry ->
+                            val app = entry.app
+                            val folder = entry.folder
+                            if (folder != null) {
+                                val members = folder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                                IOSFolderIcon(folder, members, editing,
+                                    onClick = { openedFolderId = folder.id },
+                                    onPosition = { appBounds["folder:${folder.id}"] = it })
+                            } else if (app != null) {
+                                IOSAppIcon(
+                                    app = app,
+                                    editing = editing,
+                                    onClick = { if (!editing) onLaunch(app.packageName) },
+                                    onPosition = { appBounds[app.packageName] = it },
+                                    onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
+                                    onLongPress = { editing = true }
+                                )
+                            }
                         }
                     }
                 }
@@ -1281,13 +1283,15 @@ private fun IOSAppIcon(
 ) {
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentOnMove by rememberUpdatedState(onMove)
+    val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     Column(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .pointerInput(app.packageName, editing) {
                 if (editing) {
-                    detectDragGestures(
+                    // Drag starts only after a deliberate long-press, not on an ordinary tap.
+                    detectDragGesturesAfterLongPress(
                         onDragStart = { dragDelta = Offset.Zero },
                         onDrag = { change, amount ->
                             dragDelta += amount
@@ -1299,6 +1303,11 @@ private fun IOSAppIcon(
                         },
                         onDragCancel = { dragDelta = Offset.Zero }
                     )
+                } else {
+                    detectTapGestures(
+                        onTap = { currentOnClick() },
+                        onLongPress = { currentOnLongPress() }
+                    )
                 }
             }
             .graphicsLayer {
@@ -1309,7 +1318,6 @@ private fun IOSAppIcon(
                 scaleY = if (dragging) 1.07f else 1f
             }
             .clip(RoundedCornerShape(17.dp))
-            .combinedClickable(onClick = onClick, onLongClick = currentOnLongPress)
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
