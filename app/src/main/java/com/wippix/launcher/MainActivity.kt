@@ -35,6 +35,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -422,10 +424,16 @@ class MainActivity : ComponentActivity() {
             try {
                 val release = withContext(Dispatchers.IO) { fetchLatestRelease() }
                 if (release.versionCode > getInstalledVersionCode()) {
+                    val cachedUpdate = withContext(Dispatchers.IO) {
+                        findCachedUpdate(release.versionCode)
+                    }
                     updateUi = UpdateUiState(
-                        message = "Wippix ${release.versionName} is available.",
+                        message = if (cachedUpdate != null)
+                            "Wippix ${release.versionName} is downloaded and ready to install."
+                        else "Wippix ${release.versionName} is available.",
                         updateAvailable = true,
-                        apkUrl = release.apkUrl
+                        apkUrl = release.apkUrl,
+                        downloadedFilePath = cachedUpdate?.absolutePath
                     )
                 } else {
                     updateUi = UpdateUiState(message = "You're already on the latest version.")
@@ -475,9 +483,11 @@ class MainActivity : ComponentActivity() {
     private fun downloadUpdate() {
         val url = updateUi.apkUrl ?: return
         lifecycleScope.launch {
-            updateUi = updateUi.copy(message = "Downloading update…", isBusy = true, downloadedFilePath = null)
+            updateUi = updateUi.copy(message = "Checking for an existing download…", isBusy = true)
             try {
-                val file = withContext(Dispatchers.IO) { downloadAndVerifyApk(url) }
+                val file = withContext(Dispatchers.IO) {
+                    findCachedUpdate(fetchLatestRelease().versionCode) ?: downloadAndVerifyApk(url)
+                }
                 updateUi = updateUi.copy(
                     message = "Download complete. Tap Install update to continue.",
                     isBusy = false,
@@ -492,6 +502,22 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun findCachedUpdate(expectedVersionCode: Long): File? = runCatching {
+        val cached = File(cacheDir, "updates/Wippix-Launcher.apk")
+        if (!cached.isFile || cached.length() <= 0L) return@runCatching null
+        val info = packageManager.getPackageArchiveInfo(cached.absolutePath, 0)
+            ?: run { cached.delete(); return@runCatching null }
+        val cachedVersion = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
+            else info.versionCode.toLong()
+        if (info.packageName == packageName && cachedVersion == expectedVersionCode &&
+            cachedVersion > getInstalledVersionCode()) cached
+        else {
+            cached.delete()
+            null
+        }
+    }.getOrNull()
 
     @Suppress("DEPRECATION")
     private fun downloadAndVerifyApk(url: String): File {
@@ -899,8 +925,11 @@ private fun IOSHomeScreen(
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
-                    modifier = Modifier.fillMaxSize(),
-                    userScrollEnabled = false,                    contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
+                    modifier = Modifier.fillMaxSize().pointerInput(editing) {
+                        detectTapGestures(onLongPress = { if (!editing) editing = true })
+                    },
+                    userScrollEnabled = false,
+                    contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -939,7 +968,11 @@ private fun IOSHomeScreen(
             }
         }
 
-        if (editing) {
+        AnimatedVisibility(
+            visible = editing,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 }
+        ) {
             Row(
                 Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(18.dp))
                     .background(Color(0x5CFFFFFF)).border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(18.dp))
@@ -963,6 +996,7 @@ private fun IOSHomeScreen(
                     Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
+        }
         }
 
         Row(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(29.dp))
@@ -1247,29 +1281,20 @@ private fun IOSAppIcon(
     Column(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
-            .pointerInput(app.packageName) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val longPress = awaitLongPressOrCancellation(down.id)
-                    if (longPress != null) {
-                        currentOnLongPress()
-                        var lastPosition = longPress.position
-                        var totalDrag = Offset.Zero
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            val delta = change.position - lastPosition
-                            if (delta != Offset.Zero) {
-                                totalDrag += delta
-                                dragDelta = totalDrag
-                                change.consume()
-                            }
-                            lastPosition = change.position
-                            if (!change.pressed) break
-                        }
-                        currentOnMove(totalDrag)
-                        dragDelta = Offset.Zero
-                    }
+            .pointerInput(app.packageName, editing) {
+                if (editing) {
+                    detectDragGestures(
+                        onDragStart = { dragDelta = Offset.Zero },
+                        onDrag = { change, amount ->
+                            dragDelta += amount
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            currentOnMove(dragDelta)
+                            dragDelta = Offset.Zero
+                        },
+                        onDragCancel = { dragDelta = Offset.Zero }
+                    )
                 }
             }
             .graphicsLayer {
@@ -1280,7 +1305,7 @@ private fun IOSAppIcon(
                 scaleY = if (dragging) 1.07f else 1f
             }
             .clip(RoundedCornerShape(17.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = currentOnLongPress)
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
