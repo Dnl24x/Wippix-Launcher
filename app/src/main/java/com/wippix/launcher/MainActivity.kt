@@ -204,7 +204,6 @@ class MainActivity : ComponentActivity() {
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 dockPackages = dockPackages,
-                homeFolders = homeFolders,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onWidgetHeightChanged = { height ->
                     homeWidgetHeightDp = height
@@ -614,6 +613,7 @@ private fun WippixLauncher(
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 dockPackages = dockPackages,
+                homeFolders = homeFolders,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onAppOrderChanged = onAppOrderChanged,
                 onDockPackagesChanged = onDockPackagesChanged,
