@@ -1219,7 +1219,6 @@ private fun IOSHomeScreen(
                     Text(openedFolder.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     IOSCircleButton(Icons.Default.Close, "Close folder") { openedFolderId = null }
                 }
-                val members = folderPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
                 androidx.compose.animation.AnimatedContent(
                     targetState = openedFolder.packages,
                     transitionSpec = {
@@ -1228,6 +1227,7 @@ private fun IOSHomeScreen(
                     },
                     label = "folder-content-transition"
                 ) { folderPackages ->
+                val members = folderPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
                 LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(members, key = { it.packageName }) { member ->
