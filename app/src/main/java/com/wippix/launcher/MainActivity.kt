@@ -523,67 +523,89 @@ private fun SettingsScreen(
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit
 ) {
+    val iosBlue = Color(0xFF0A84FF)
+    val iosGreen = Color(0xFF30D158)
+    val actionLabel = when {
+        updateState.isBusy -> "Checking…"
+        updateState.downloadedFilePath != null -> "Install Update"
+        updateState.updateAvailable -> "Download Update"
+        else -> "Check for Updates"
+    }
+    val action = when {
+        updateState.downloadedFilePath != null -> onInstallUpdate
+        updateState.updateAvailable -> onDownloadUpdate
+        else -> onCheckUpdates
+    }
+
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 14.dp),
+            Modifier.fillMaxWidth().padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassIconButton(Icons.Default.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("WIPPIX", color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp)
-                Text("Settings", color = MainText, fontSize = 31.sp, fontWeight = FontWeight.Light, letterSpacing = (-1).sp)
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .background(Color(0x35FFFFFF))
+                    .border(1.dp, Color(0x55FFFFFF), CircleShape)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.ChevronLeft, contentDescription = "Back", tint = MainText, modifier = Modifier.size(25.dp))
             }
+            Spacer(Modifier.width(14.dp))
+            Text("Settings", color = MainText, fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
         }
 
-        GlassPanel(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(18.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MainText, modifier = Modifier.size(20.dp))
-                    Text("SOFTWARE UPDATE", color = MainText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("GENERAL", color = MutedText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp)
+            GlassPanel(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 13.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsIcon(Icons.Default.SystemUpdate, Color(0xFF3478F6))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Software Update", color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("Installed version  $appVersion", color = MutedText, fontSize = 11.sp)
+                    }
+                    if (!updateState.updateAvailable && updateState.downloadedFilePath == null && !updateState.isBusy) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(iosGreen))
+                    }
                 }
-                Text("Keep Wippix up to date", color = MainText, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                Text("Installed version: $appVersion", color = MutedText, fontSize = 12.sp)
-                Text(
-                    updateState.message,
-                    color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFC2C2) else MutedText,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-                val actionLabel = when {
-                    updateState.isBusy -> "Please wait…"
-                    updateState.downloadedFilePath != null -> "Install update"
-                    updateState.updateAvailable -> "Download update"
-                    else -> "Check for updates"
-                }
+                Spacer(Modifier.height(13.dp))
                 Box(
-                    Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp))
-                        .background(if (updateState.isBusy) Color(0x365B6470) else Color(0xBFFFFFFF))
-                        .clickable(enabled = !updateState.isBusy) {
-                            when {
-                                updateState.downloadedFilePath != null -> onInstallUpdate()
-                                updateState.updateAvailable -> onDownloadUpdate()
-                                else -> onCheckUpdates()
-                            }
-                        },
+                    Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (updateState.isBusy) Color(0x445B6470) else iosBlue)
+                        .clickable(enabled = !updateState.isBusy, onClick = action),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         actionLabel,
-                        color = if (updateState.isBusy) MutedText else Color(0xFF17202B),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (updateState.message != "Check GitHub for the latest Wippix version.") {
+                    Text(
+                        updateState.message,
+                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                        color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFB4AB) else MutedText,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
                     )
                 }
                 if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
                     Text(
-                        "Updates are downloaded from the official Wippix GitHub releases. Android will ask you to confirm installation.",
+                        "Updates are delivered securely from Wippix on GitHub. Android will ask you to confirm before installing.",
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
                         color = MutedText,
                         fontSize = 10.sp,
                         lineHeight = 15.sp
@@ -592,17 +614,33 @@ private fun SettingsScreen(
             }
         }
 
-        GlassPanel(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(18.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("ABOUT", color = MainText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                Text("Wippix Launcher", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("An Android launcher by Dnl24x.", color = MutedText, fontSize = 12.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("ABOUT", color = MutedText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp)
+            GlassPanel(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsIcon(Icons.Default.Apps, Color(0xFF8E8E93))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Wippix Launcher", color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("Made by Dnl24x", color = MutedText, fontSize = 11.sp)
+                    }
+                    Text(appVersion, color = MutedText, fontSize = 11.sp)
+                }
             }
         }
         Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun SettingsIcon(icon: ImageVector, tint: Color) {
+    Box(
+        Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(tint),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
     }
 }
 
