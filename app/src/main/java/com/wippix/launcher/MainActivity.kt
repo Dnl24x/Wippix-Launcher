@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
     private var dockConfigured by mutableStateOf(false)
     private var homeWidgetHeightDp by mutableFloatStateOf(83f)
     private var homeFolders by mutableStateOf(emptyList<HomeFolder>())
+    private var homePageCount by mutableIntStateOf(1)
+    private var homePageAssignments by mutableStateOf(emptyMap<String, Int>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -156,6 +158,11 @@ class MainActivity : ComponentActivity() {
         dockPackages = islandPrefs.getString("dock_packages", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockConfigured = islandPrefs.getBoolean("dock_configured", false)
         homeWidgetHeightDp = islandPrefs.getFloat("home_widget_height", 83f)
+        homePageCount = islandPrefs.getInt("home_page_count", 1).coerceAtLeast(1)
+        homePageAssignments = runCatching {
+            val saved = JSONObject(islandPrefs.getString("home_page_assignments", "{}"))
+            saved.keys().asSequence().associateWith { saved.optInt(it, 0).coerceAtLeast(0) }
+        }.getOrDefault(emptyMap())
         homeFolders = runCatching {
             val saved = JSONArray(islandPrefs.getString("home_folders", "[]"))
             (0 until saved.length()).mapNotNull { index ->
@@ -205,6 +212,8 @@ class MainActivity : ComponentActivity() {
                 appOrder = appOrder,
                 dockPackages = dockPackages,
                 homeFolders = homeFolders,
+                homePageCount = homePageCount,
+                homePageAssignments = homePageAssignments,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onWidgetHeightChanged = { height ->
                     homeWidgetHeightDp = height
@@ -221,6 +230,19 @@ class MainActivity : ComponentActivity() {
                     }.toString()
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putString("home_folders", encoded).apply()
+                },
+                onHomePageCountChanged = { count ->
+                    homePageCount = count.coerceAtLeast(1)
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putInt("home_page_count", homePageCount).apply()
+                },
+                onHomePageAssignmentsChanged = { assignments ->
+                    homePageAssignments = assignments
+                    val encoded = JSONObject().apply {
+                        assignments.forEach { (key, value) -> put(key, value) }
+                    }.toString()
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("home_page_assignments", encoded).apply()
                 },
                 onDockPackagesChanged = { packages ->
                     dockPackages = packages
@@ -521,10 +543,14 @@ private fun WippixLauncher(
     appOrder: List<String>,
     dockPackages: List<String>,
     homeFolders: List<HomeFolder>,
+    homePageCount: Int,
+    homePageAssignments: Map<String, Int>,
     homeWidgetHeightDp: Float,
     onWidgetHeightChanged: (Float) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
     onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
+    onHomePageCountChanged: (Int) -> Unit,
+    onHomePageAssignmentsChanged: (Map<String, Int>) -> Unit,
     onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
     onIslandSizeChanged: (Float, Float) -> Unit,
@@ -614,10 +640,14 @@ private fun WippixLauncher(
                 appOrder = appOrder,
                 dockPackages = dockPackages,
                 homeFolders = homeFolders,
+                homePageCount = homePageCount,
+                homePageAssignments = homePageAssignments,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onAppOrderChanged = onAppOrderChanged,
                 onDockPackagesChanged = onDockPackagesChanged,
-                onHomeFoldersChanged = onHomeFoldersChanged
+                onHomeFoldersChanged = onHomeFoldersChanged,
+                onHomePageCountChanged = onHomePageCountChanged,
+                onHomePageAssignmentsChanged = onHomePageAssignmentsChanged
                     )
                 }
             }
@@ -631,13 +661,17 @@ private fun IOSHomeScreen(
     onOpenSettings: () -> Unit, dynamicIslandEnabled: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
-    appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>, homeWidgetHeightDp: Float,
+    appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>,
+    homePageCount: Int, homePageAssignments: Map<String, Int>, homeWidgetHeightDp: Float,
     onAppOrderChanged: (List<String>) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
-    onHomeFoldersChanged: (List<HomeFolder>) -> Unit
+    onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
+    onHomePageCountChanged: (Int) -> Unit,
+    onHomePageAssignmentsChanged: (Map<String, Int>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var editing by remember { mutableStateOf(false) }
+    var showPageManager by remember { mutableStateOf(false) }
     var openedFolderId by remember { mutableStateOf<String?>(null) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -662,11 +696,34 @@ private fun IOSHomeScreen(
     }
     val firstPageCapacity = 8
     val laterPageCapacity = 16
-    val pageCount = if (gridEntries.size <= firstPageCapacity) 1 else
-        1 + ((gridEntries.size - firstPageCapacity + laterPageCapacity - 1) / laterPageCapacity)
+    fun entryKey(entry: HomeGridEntry): String = entry.app?.packageName ?: "folder:${entry.folder!!.id}"
+    val effectivePageAssignments = remember(gridEntries, homePageAssignments) {
+        gridEntries.mapIndexed { index, entry ->
+            val key = entryKey(entry)
+            key to (homePageAssignments[key] ?: if (index < firstPageCapacity) 0
+                else 1 + ((index - firstPageCapacity) / laterPageCapacity))
+        }.toMap()
+    }
+    val entriesByPage = remember(gridEntries, effectivePageAssignments) {
+        gridEntries.groupBy { entry -> effectivePageAssignments[entryKey(entry)] ?: 0 }
+    }
+    val contentPageCount = maxOf(1, (effectivePageAssignments.values.maxOrNull() ?: 0) + 1)
+    val pageCount = maxOf(contentPageCount, homePageCount.coerceAtLeast(1))
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pageCount })
     val page = pagerState.currentPage
     val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(4)
+
+    fun moveAppToPage(packageName: String, destinationPage: Int) {
+        val target = gridEntries.firstOrNull { it.app?.packageName == packageName } ?: return
+        val currentPage = effectivePageAssignments[entryKey(target)] ?: 0
+        if (currentPage == destinationPage || destinationPage !in 0 until pageCount) return
+        val capacity = if (destinationPage == 0) firstPageCapacity else laterPageCapacity
+        val occupied = entriesByPage[destinationPage].orEmpty().count { it.app?.packageName != packageName }
+        if (occupied >= capacity) return
+        val updated = effectivePageAssignments.toMutableMap()
+        updated[packageName] = destinationPage
+        onHomePageAssignmentsChanged(updated)
+    }
 
     fun finishHomeAppMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
@@ -757,12 +814,7 @@ private fun IOSHomeScreen(
                 userScrollEnabled = !editing,
                 beyondViewportPageCount = 1
             ) { visiblePage ->
-                val visibleEntries = if (visiblePage == 0) {
-                    gridEntries.take(firstPageCapacity)
-                } else {
-                    gridEntries.drop(firstPageCapacity + (visiblePage - 1) * laterPageCapacity)
-                        .take(laterPageCapacity)
-                }
+                val visibleEntries = entriesByPage[visiblePage].orEmpty()
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     modifier = Modifier.fillMaxSize(),
@@ -815,6 +867,12 @@ private fun IOSHomeScreen(
                     Icon(Icons.Default.Settings, contentDescription = "Wippix Settings", tint = Color.White, modifier = Modifier.size(20.dp))
                     Text("Wippix Settings", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
+                Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
+                    .clickable { showPageManager = true }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Default.ViewCarousel, contentDescription = "Manage pages", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text("Pages", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
                 Box(Modifier.clip(CircleShape).background(Color(0xFF0A84FF)).clickable { editing = false }
                     .padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -852,6 +910,84 @@ private fun IOSHomeScreen(
             }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
+    }
+
+    if (showPageManager) {
+        Dialog(onDismissRequest = { showPageManager = false }) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 590.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(Brush.linearGradient(listOf(Color(0xF02B303A), Color(0xE0181B22))))
+                .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(26.dp))
+                .padding(17.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("YOUR SPACE", color = Color(0xCDEEF2F8), fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                        Text("Manage Pages", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IOSCircleButton(Icons.Default.Close, "Close page manager") { showPageManager = false }
+                }
+                Text("Add pages, then choose where each app belongs. Changes save automatically.",
+                    color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 17.sp)
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A84FF))
+                    .clickable { onHomePageCountChanged(pageCount + 1) }.padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        Text("Add Home Page", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text("PAGES", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                repeat(pageCount) { pageIndex ->
+                    val count = entriesByPage[pageIndex].orEmpty().size
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color(0x28FFFFFF))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Page ${pageIndex + 1}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("$count ${if (count == 1) "item" else "items"}", color = Color(0xCDEEF2F8), fontSize = 10.sp)
+                        }
+                        if (pageIndex == pageCount - 1 && pageCount > 1 && count == 0) {
+                            Text("Remove", color = Color(0xFFFFB4AB), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { onHomePageCountChanged(pageCount - 1) }.padding(7.dp))
+                        }
+                    }
+                }
+                Text("MOVE APPS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                gridEntries.forEach { entry ->
+                    val app = entry.app ?: return@forEach
+                    val currentPage = effectivePageAssignments[app.packageName] ?: 0
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color(0x22FFFFFF))
+                        .padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(32.dp))
+                            Text(app.label, color = Color.White, fontSize = 12.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text("Page ${currentPage + 1}", color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                        }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            repeat(pageCount) { destination ->
+                                val full = entriesByPage[destination].orEmpty().size >=
+                                    (if (destination == 0) firstPageCapacity else laterPageCapacity) && destination != currentPage
+                                Box(Modifier.clip(CircleShape)
+                                    .background(if (destination == currentPage) Color(0xFF0A84FF) else Color(0x35FFFFFF))
+                                    .border(1.dp, if (destination == currentPage) Color(0xFF80B8FF) else Color(0x40FFFFFF), CircleShape)
+                                    .clickable(enabled = !full) { moveAppToPage(app.packageName, destination) }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)) {
+                                    Text("${destination + 1}", color = if (full) Color(0x66FFFFFF) else Color.White,
+                                        fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("Pages have fixed icon capacity to keep the home screen from scrolling. Move apps off a page before removing it.",
+                    color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+            }
+        }
     }
 
     val openedFolder = homeFolders.firstOrNull { it.id == openedFolderId }
