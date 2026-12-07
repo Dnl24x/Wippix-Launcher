@@ -82,6 +82,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
+import androidx.compose.ui.window.Dialog
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -94,6 +96,14 @@ data class LauncherApp(
     val packageName: String,
     val icon: ImageBitmap
 )
+
+data class HomeFolder(
+    val id: String,
+    val name: String,
+    val packages: List<String>
+)
+
+data class HomeGridEntry(val app: LauncherApp? = null, val folder: HomeFolder? = null)
 
 data class UpdateUiState(
     val message: String = "Check GitHub for the latest Wippix version.",
@@ -121,6 +131,7 @@ class MainActivity : ComponentActivity() {
     private var dockPackages by mutableStateOf(emptyList<String>())
     private var dockConfigured by mutableStateOf(false)
     private var homeWidgetHeightDp by mutableFloatStateOf(83f)
+    private var homeFolders by mutableStateOf(emptyList<HomeFolder>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -145,6 +156,15 @@ class MainActivity : ComponentActivity() {
         dockPackages = islandPrefs.getString("dock_packages", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockConfigured = islandPrefs.getBoolean("dock_configured", false)
         homeWidgetHeightDp = islandPrefs.getFloat("home_widget_height", 83f)
+        homeFolders = runCatching {
+            val saved = JSONArray(islandPrefs.getString("home_folders", "[]"))
+            (0 until saved.length()).mapNotNull { index ->
+                val item = saved.optJSONObject(index) ?: return@mapNotNull null
+                val members = item.optJSONArray("packages") ?: JSONArray()
+                HomeFolder(item.optString("id"), item.optString("name", "Folder"),
+                    (0 until members.length()).map { members.optString(it) }.filter { it.isNotBlank() })
+            }.filter { it.id.isNotBlank() && it.packages.size >= 2 }
+        }.getOrDefault(emptyList())
 
         setContent {
             var apps by remember { mutableStateOf(emptyList<LauncherApp>()) }
@@ -184,11 +204,23 @@ class MainActivity : ComponentActivity() {
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
                 dockPackages = dockPackages,
+                homeFolders = homeFolders,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onWidgetHeightChanged = { height ->
                     homeWidgetHeightDp = height
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putFloat("home_widget_height", height).apply()
+                },
+                onHomeFoldersChanged = { folders ->
+                    homeFolders = folders
+                    val encoded = JSONArray().apply {
+                        folders.forEach { folder ->
+                            put(JSONObject().put("id", folder.id).put("name", folder.name)
+                                .put("packages", JSONArray(folder.packages)))
+                        }
+                    }.toString()
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("home_folders", encoded).apply()
                 },
                 onDockPackagesChanged = { packages ->
                     dockPackages = packages
@@ -488,9 +520,11 @@ private fun WippixLauncher(
     islandOffsetYDp: Float,
     appOrder: List<String>,
     dockPackages: List<String>,
+    homeFolders: List<HomeFolder>,
     homeWidgetHeightDp: Float,
     onWidgetHeightChanged: (Float) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
+    onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
     onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
     onIslandSizeChanged: (Float, Float) -> Unit,
@@ -535,6 +569,7 @@ private fun WippixLauncher(
             showSettings -> SettingsScreen(
                 apps = apps,
                 dockPackages = dockPackages,
+                homeFolders = homeFolders,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onWidgetHeightChanged = onWidgetHeightChanged,
                 onOpenDockSettings = { showDockSettings = true },
@@ -581,7 +616,8 @@ private fun WippixLauncher(
                 dockPackages = dockPackages,
                 homeWidgetHeightDp = homeWidgetHeightDp,
                 onAppOrderChanged = onAppOrderChanged,
-                onDockPackagesChanged = onDockPackagesChanged
+                onDockPackagesChanged = onDockPackagesChanged,
+                onHomeFoldersChanged = onHomeFoldersChanged
                     )
                 }
             }
@@ -595,12 +631,14 @@ private fun IOSHomeScreen(
     onOpenSettings: () -> Unit, dynamicIslandEnabled: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
-    appOrder: List<String>, dockPackages: List<String>, homeWidgetHeightDp: Float,
+    appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>, homeWidgetHeightDp: Float,
     onAppOrderChanged: (List<String>) -> Unit,
-    onDockPackagesChanged: (List<String>) -> Unit
+    onDockPackagesChanged: (List<String>) -> Unit,
+    onHomeFoldersChanged: (List<HomeFolder>) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var editing by remember { mutableStateOf(false) }
+    var openedFolderId by remember { mutableStateOf<String?>(null) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -616,10 +654,16 @@ private fun IOSHomeScreen(
     // Page zero reserves room for the clock and widgets, so it intentionally holds
     // fewer icons. Later pages use the full four-by-four grid. This prevents clipped
     // rows and avoids making the home screen vertically scroll.
+    val folderPackages = homeFolders.flatMap { it.packages }.toSet()
+    val gridEntries = remember(orderedApps, homeFolders) {
+        val foldersByAnchor = homeFolders.associateBy { it.id }
+        orderedApps.filter { it.packageName !in folderPackages || foldersByAnchor.containsKey(it.packageName) }
+            .map { app -> foldersByAnchor[app.packageName]?.let { HomeGridEntry(folder = it) } ?: HomeGridEntry(app = app) }
+    }
     val firstPageCapacity = 8
     val laterPageCapacity = 16
-    val pageCount = if (orderedApps.size <= firstPageCapacity) 1 else
-        1 + ((orderedApps.size - firstPageCapacity + laterPageCapacity - 1) / laterPageCapacity)
+    val pageCount = if (gridEntries.size <= firstPageCapacity) 1 else
+        1 + ((gridEntries.size - firstPageCapacity + laterPageCapacity - 1) / laterPageCapacity)
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pageCount })
     val page = pagerState.currentPage
     val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(4)
@@ -633,9 +677,26 @@ private fun IOSHomeScreen(
             }
             return
         }
-        val targetPackage = appBounds.entries.firstOrNull {
-            it.key != packageName && it.value.contains(dropPoint)
+        val folderTarget = appBounds.entries.firstOrNull {
+            it.key.startsWith("folder:") && it.value.contains(dropPoint)
+        }?.key?.removePrefix("folder:")
+        if (folderTarget != null) {
+            val folder = homeFolders.firstOrNull { it.id == folderTarget } ?: return
+            if (packageName !in folder.packages) {
+                onHomeFoldersChanged(homeFolders.map { if (it.id == folder.id) it.copy(packages = it.packages + packageName) else it })
+            }
+            return
+        }
+        val targetKey = appBounds.entries.firstOrNull {
+            it.key != packageName && !it.key.startsWith("dock:") && it.value.contains(dropPoint)
         }?.key ?: return
+        if (targetKey.startsWith("folder:")) return
+        val targetPackage = targetKey
+        if (targetPackage != packageName && targetPackage !in folderPackages) {
+            val folder = HomeFolder(targetPackage, "Folder", listOf(targetPackage, packageName).distinct())
+            onHomeFoldersChanged(homeFolders + folder)
+            return
+        }
         val reordered = orderedApps.toMutableList()
         val from = reordered.indexOfFirst { it.packageName == packageName }
         val to = reordered.indexOfFirst { it.packageName == targetPackage }
@@ -696,10 +757,10 @@ private fun IOSHomeScreen(
                 userScrollEnabled = !editing,
                 beyondViewportPageCount = 1
             ) { visiblePage ->
-                val visibleApps = if (visiblePage == 0) {
-                    orderedApps.take(firstPageCapacity)
+                val visibleEntries = if (visiblePage == 0) {
+                    gridEntries.take(firstPageCapacity)
                 } else {
-                    orderedApps.drop(firstPageCapacity + (visiblePage - 1) * laterPageCapacity)
+                    gridEntries.drop(firstPageCapacity + (visiblePage - 1) * laterPageCapacity)
                         .take(laterPageCapacity)
                 }
                 LazyVerticalGrid(
@@ -710,15 +771,25 @@ private fun IOSHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(visibleApps, key = { it.packageName }, contentType = { "home-app" }) { app ->
-                        IOSAppIcon(
-                            app = app,
-                            editing = editing,
-                            onClick = { if (!editing) onLaunch(app.packageName) },
-                            onPosition = { appBounds[app.packageName] = it },
-                            onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
-                            onLongPress = { editing = true }
-                        )
+                    items(visibleEntries, key = { it.app?.packageName ?: "folder:${it.folder!!.id}" },
+                        contentType = { if (it.folder != null) "home-folder" else "home-app" }) { entry ->
+                        val app = entry.app
+                        val folder = entry.folder
+                        if (folder != null) {
+                            val members = folder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                            IOSFolderIcon(folder, members, editing,
+                                onClick = { openedFolderId = folder.id },
+                                onPosition = { appBounds["folder:${folder.id}"] = it })
+                        } else if (app != null) {
+                            IOSAppIcon(
+                                app = app,
+                                editing = editing,
+                                onClick = { if (!editing) onLaunch(app.packageName) },
+                                onPosition = { appBounds[app.packageName] = it },
+                                onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
+                                onLongPress = { editing = true }
+                            )
+                        }
                     }
                 }
             }
@@ -781,6 +852,75 @@ private fun IOSHomeScreen(
             }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
+    }
+
+    val openedFolder = homeFolders.firstOrNull { it.id == openedFolderId }
+    if (openedFolder != null) {
+        Dialog(onDismissRequest = { openedFolderId = null }) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 460.dp).clip(RoundedCornerShape(28.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xF02B303A), Color(0xE0181B22))))
+                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(28.dp)).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(openedFolder.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    IOSCircleButton(Icons.Default.Close, "Close folder") { openedFolderId = null }
+                }
+                val members = openedFolder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(members, key = { it.packageName }) { member ->
+                        Column(Modifier.fillMaxWidth().clickable {
+                            openedFolderId = null
+                            onLaunch(member.packageName)
+                        }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Image(bitmap = member.icon, contentDescription = member.label, modifier = Modifier.size(48.dp))
+                            Text(member.label, color = Color.White, fontSize = 10.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                            if (editing) {
+                                Text("Remove", color = Color(0xFFFFB4AB), fontSize = 10.sp,
+                                    modifier = Modifier.clickable {
+                                        val updated = openedFolder.packages - member.packageName
+                                        val remaining = homeFolders.filterNot { it.id == openedFolder.id } +
+                                            if (updated.size >= 2) listOf(openedFolder.copy(packages = updated)) else emptyList()
+                                        onHomeFoldersChanged(remaining)
+                                        if (updated.size < 2) openedFolderId = null
+                                    })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IOSFolderIcon(
+    folder: HomeFolder,
+    apps: List<LauncherApp>,
+    editing: Boolean,
+    onClick: () -> Unit,
+    onPosition: (androidx.compose.ui.geometry.Rect) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().onGloballyPositioned { onPosition(it.boundsInRoot()) }
+        .clip(RoundedCornerShape(17.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(53.dp).clip(RoundedCornerShape(15.dp)).background(Color(0x55FFFFFF))
+            .border(1.dp, Color(0x65FFFFFF), RoundedCornerShape(15.dp)).padding(5.dp)) {
+            val preview = apps.take(4)
+            preview.forEachIndexed { index, app ->
+                val x = if (index % 2 == 0) 0.dp else 22.dp
+                val y = if (index < 2) 0.dp else 22.dp
+                Image(bitmap = app.icon, contentDescription = null,
+                    modifier = Modifier.offset(x = x, y = y).size(20.dp).clip(RoundedCornerShape(5.dp)))
+            }
+        }
+        Text(folder.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
