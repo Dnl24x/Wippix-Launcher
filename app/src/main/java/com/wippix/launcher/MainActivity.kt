@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -127,7 +129,23 @@ private fun WippixHome(
         SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(currentDate)
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF17202B))) {
+    var dragTotal by remember { mutableStateOf(0f) }
+
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFF17202B)).pointerInput(Unit) {
+            detectHorizontalDragGestures(
+                onDragEnd = {
+                    if (dragTotal < -80f) showAllApps = true
+                    if (dragTotal > 80f) showAllApps = false
+                    dragTotal = 0f
+                },
+                onHorizontalDrag = { change, amount ->
+                    dragTotal += amount
+                    change.consume()
+                }
+            )
+        }
+    ) {
         if (wallpaper != null) {
             Image(
                 bitmap = wallpaper,
@@ -154,35 +172,28 @@ private fun WippixHome(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 14.dp)) {
-                Text(date.replaceFirstChar { it.uppercase() }, color = Muted, fontSize = 13.sp)
-                Text("Wippix", color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Light)
-            }
+            if (!showAllApps) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 14.dp)) {
+                    Text(date.replaceFirstChar { it.uppercase() }, color = Muted, fontSize = 13.sp)
+                    Text("Wippix", color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Light)
+                }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                InfoWidget(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Cloud,
-                    title = "Weather",
-                    main = "Your weather",
-                    detail = "Add a weather provider"
-                )
-                InfoWidget(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Map,
-                    title = "Maps",
-                    main = "Explore",
-                    detail = "Your places, at a glance"
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InfoWidget(Modifier.weight(1f), Icons.Default.Cloud, "Weather", "Your weather", "Add a weather provider")
+                    InfoWidget(Modifier.weight(1f), Icons.Default.Map, "Maps", "Explore", "Your places, at a glance")
+                }
+            } else {
+                Text("App Library", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Light,
+                    modifier = Modifier.padding(top = 14.dp))
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(if (showAllApps) "All apps" else "Applications", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                Text(if (showAllApps) "Done" else "See all", color = Muted, fontSize = 13.sp,
+                Text(if (showAllApps) "All applications" else "Favourites", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Text(if (showAllApps) "Home  ›" else "Swipe for apps  ›", color = Muted, fontSize = 13.sp,
                     modifier = Modifier.clickable { showAllApps = !showAllApps }.padding(6.dp))
             }
 
-            val visibleApps = if (showAllApps) apps else apps.take(12)
+            val visibleApps = if (showAllApps) apps else apps.take(8)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.weight(1f),
