@@ -711,6 +711,10 @@ private fun IOSHomeScreen(
     val pageCount = maxOf(contentPageCount, homePageCount.coerceAtLeast(1))
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pageCount })
     val page = pagerState.currentPage
+    LaunchedEffect(page) {
+        appBounds.keys.filter { !it.startsWith("dock:") && !it.startsWith("page:") }
+            .forEach { appBounds.remove(it) }
+    }
     val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(4)
 
     fun moveAppToPage(packageName: String, destinationPage: Int) {
@@ -728,6 +732,13 @@ private fun IOSHomeScreen(
     fun finishHomeAppMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
         val dropPoint = source.center + delta
+        val pageTarget = appBounds.entries.firstOrNull {
+            it.key.startsWith("page:") && it.value.contains(dropPoint)
+        }?.key?.removePrefix("page:")?.toIntOrNull()
+        if (pageTarget != null) {
+            moveAppToPage(packageName, pageTarget)
+            return
+        }
         if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.contains(dropPoint)) {
             if (packageName !in dockPackages && dockPackages.size < 4) {
                 onDockPackagesChanged((dockPackages + packageName).take(4))
@@ -766,8 +777,7 @@ private fun IOSHomeScreen(
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 19.dp)
-            .pointerInput(editing) { detectTapGestures(onLongPress = { editing = true }) },
+            .padding(horizontal = 19.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         if (dynamicIslandEnabled) {
@@ -811,8 +821,8 @@ private fun IOSHomeScreen(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
-                userScrollEnabled = !editing,
-                beyondViewportPageCount = 1
+                userScrollEnabled = true,
+                beyondViewportPageCount = 0
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
                 LazyVerticalGrid(
@@ -849,8 +859,12 @@ private fun IOSHomeScreen(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             repeat(pageCount) { index ->
-                Box(Modifier.padding(horizontal = 4.dp).size(if (page == index) 7.dp else 5.dp).clip(CircleShape)
-                    .background(if (page == index) Color.White else Color(0x77FFFFFF)))
+                Box(Modifier.width(24.dp).height(30.dp)
+                    .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() },
+                    contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(if (page == index) 7.dp else 5.dp).clip(CircleShape)
+                        .background(if (page == index) Color.White else Color(0x77FFFFFF)))
+                }
             }
         }
 
@@ -1097,16 +1111,25 @@ private fun IOSAppIcon(
     onLongPress: () -> Unit = {}
 ) {
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+    val currentOnMove by rememberUpdatedState(onMove)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
     Column(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .pointerInput(app.packageName) {
                 detectDragGesturesAfterLongPress(
-                    onDragStart = { dragDelta = Offset.Zero; onLongPress() },
+                    onDragStart = { dragDelta = Offset.Zero; currentOnLongPress() },
                     onDrag = { change, amount -> dragDelta += amount; change.consume() },
-                    onDragEnd = { onMove(dragDelta); dragDelta = Offset.Zero },
+                    onDragEnd = { currentOnMove(dragDelta); dragDelta = Offset.Zero },
                     onDragCancel = { dragDelta = Offset.Zero }
                 )
+            }
+            .graphicsLayer {
+                translationX = dragDelta.x
+                translationY = dragDelta.y
+                val dragging = dragDelta != Offset.Zero
+                scaleX = if (dragging) 1.07f else 1f
+                scaleY = if (dragging) 1.07f else 1f
             }
             .clip(RoundedCornerShape(17.dp))
             .clickable(onClick = onClick)
