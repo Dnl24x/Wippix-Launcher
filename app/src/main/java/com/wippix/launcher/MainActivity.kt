@@ -46,6 +46,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
@@ -899,7 +900,7 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                beyondViewportPageCount = 0
+                beyondViewportPageCount = 1
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -928,34 +929,49 @@ private fun IOSHomeScreen(
                             onAddWidget = onAddWidget, onRemoveWidget = onRemoveWidget
                         )
                     }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(editing) {
+                    // A fixed grid avoids nested lazy-scroll gesture handling inside the pager.
+                    // Each page has a fixed number of rows, so horizontal swipes belong to the pager.
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().pointerInput(editing) {
                             detectTapGestures(onLongPress = { if (!editing) editing = true })
                         },
-                        userScrollEnabled = false,
-                        contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(visibleEntries, key = { it.app?.packageName ?: "folder:${it.folder!!.id}" },
-                            contentType = { if (it.folder != null) "home-folder" else "home-app" }) { entry ->
-                            val app = entry.app
-                            val folder = entry.folder
-                            if (folder != null) {
-                                val members = folder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
-                                IOSFolderIcon(folder, members, editing,
-                                    onClick = { openedFolderId = folder.id },
-                                    onPosition = { appBounds["folder:${folder.id}"] = it })
-                            } else if (app != null) {
-                                IOSAppIcon(
-                                    app = app,
-                                    editing = editing,
-                                    onClick = { if (!editing) onLaunch(app.packageName) },
-                                    onPosition = { appBounds[app.packageName] = it },
-                                    onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
-                                    onLongPress = { editing = true }
-                                )
+                        val rowCount = if (visiblePage == 0) 2 else 4
+                        repeat(rowCount) { rowIndex ->
+                            Row(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                repeat(4) { columnIndex ->
+                                    val entry = visibleEntries.getOrNull(rowIndex * 4 + columnIndex)
+                                    Box(
+                                        Modifier.weight(1f).fillMaxHeight(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (entry?.folder != null) {
+                                            val folder = entry.folder
+                                            val members = folder.packages.mapNotNull { pkg ->
+                                                apps.firstOrNull { it.packageName == pkg }
+                                            }
+                                            IOSFolderIcon(
+                                                folder, members, editing,
+                                                onClick = { openedFolderId = folder.id },
+                                                onPosition = { appBounds["folder:${folder.id}"] = it }
+                                            )
+                                        } else if (entry?.app != null) {
+                                            val app = entry.app
+                                            IOSAppIcon(
+                                                app = app,
+                                                editing = editing,
+                                                onClick = { if (!editing) onLaunch(app.packageName) },
+                                                onPosition = { appBounds[app.packageName] = it },
+                                                onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
+                                                onLongPress = { editing = true }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1271,7 +1287,6 @@ private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Uni
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IOSAppIcon(
     app: LauncherApp,
@@ -1285,29 +1300,41 @@ private fun IOSAppIcon(
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentEditing by rememberUpdatedState(editing)
     Column(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
-            .pointerInput(app.packageName, editing) {
-                if (editing) {
-                    // Drag starts only after a deliberate long-press, not on an ordinary tap.
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { dragDelta = Offset.Zero },
-                        onDrag = { change, amount ->
-                            dragDelta += amount
-                            change.consume()
-                        },
-                        onDragEnd = {
-                            currentOnMove(dragDelta)
-                            dragDelta = Offset.Zero
-                        },
-                        onDragCancel = { dragDelta = Offset.Zero }
-                    )
-                } else {
-                    detectTapGestures(
-                        onTap = { currentOnClick() },
-                        onLongPress = { currentOnLongPress() }
-                    )
+            .pointerInput(app.packageName) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val longPress = awaitLongPressOrCancellation(down.id)
+                    if (longPress == null) {
+                        val up = waitForUpOrCancellation()
+                        if (up != null && !currentEditing) currentOnClick()
+                    } else {
+                        // Enter edit mode and keep the same pointer gesture for dragging.
+                        currentOnLongPress()
+                        var previous = longPress.position
+                        var totalDelta = Offset.Zero
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                pressed = false
+                            } else {
+                                val delta = change.position - previous
+                                if (delta != Offset.Zero) {
+                                    totalDelta += delta
+                                    dragDelta = totalDelta
+                                    change.consume()
+                                }
+                                previous = change.position
+                            }
+                        }
+                        if (totalDelta != Offset.Zero) currentOnMove(totalDelta)
+                        dragDelta = Offset.Zero
+                    }
                 }
             }
             .graphicsLayer {
