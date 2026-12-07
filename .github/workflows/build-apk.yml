@@ -54,6 +54,7 @@ jobs:
 
       - name: Build debug APK
         env:
+          WIPPIX_VERSION_CODE: ${{ github.run_number }}
           WIPPIX_KEYSTORE_PASSWORD: ${{ secrets.WIPPIX_KEYSTORE_PASSWORD }}
           WIPPIX_KEY_ALIAS: ${{ secrets.WIPPIX_KEY_ALIAS }}
           WIPPIX_KEY_PASSWORD: ${{ secrets.WIPPIX_KEY_PASSWORD }}
