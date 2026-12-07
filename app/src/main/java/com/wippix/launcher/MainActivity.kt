@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -302,7 +303,18 @@ class MainActivity : ComponentActivity() {
                 onDownloadUpdate = ::downloadUpdate,
                 onInstallUpdate = ::installUpdate,
                 onLaunch = { packageName ->
-                    packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
+                    packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
+                        runCatching {
+                            startActivity(
+                                launchIntent,
+                                android.app.ActivityOptions.makeCustomAnimation(
+                                    this,
+                                    android.R.anim.fade_in,
+                                    android.R.anim.fade_out
+                                ).toBundle()
+                            )
+                        }
+                    }
                 }
             )
         }
@@ -1211,7 +1223,7 @@ private fun IOSHomeScreen(
                         Color(0xE6FFFFFF), Color(0x55FFFFFF), Color(0x88D7ECFF)
                     )), RoundedCornerShape(28.dp))
                     .padding(18.dp)
-                    .then(Modifier),
+                    .animateContentSize(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1794,8 +1806,11 @@ private fun DynamicIslandPill(widthDp: Float = 112f, heightDp: Float = 31f, modi
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color(0x48FFFFFF))
-        .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(22.dp)), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+        .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x25FFFFFF), Color(0x42D9ECFF))))
+        .border(1.dp, Brush.linearGradient(listOf(Color(0x9AFFFFFF), Color(0x35FFFFFF), Color(0x70CDE8FF))),
+            RoundedCornerShape(22.dp))
+        .animateContentSize(), content = content)
 }
 
 @Composable
