@@ -94,4 +94,5 @@ $('importFile').onchange=async e=>{try{let x=JSON.parse(await e.target.files[0].
 try{cfg={...defaults,...JSON.parse(localStorage.getItem('wippix-live-lab')||'{}')}}catch{}
 renderPanel();apply();
 </script>
+<!-- Live Lab deployment refresh -->
 </body></html>
