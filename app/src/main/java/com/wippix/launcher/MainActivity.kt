@@ -371,7 +371,7 @@ class MainActivity : ComponentActivity() {
                 val uri = data?.data
                 if (uri != null) {
                     runCatching {
-                        val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        val flags = (data?.flags ?: 0) and (Intent.FLAG_GRANT_READ_URI_PERMISSION or
                             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                         contentResolver.takePersistableUriPermission(uri, flags)
                     }
@@ -428,7 +428,17 @@ class MainActivity : ComponentActivity() {
         val savedUri = getSharedPreferences("wippix_settings", MODE_PRIVATE)
             .getString("custom_wallpaper_uri", null)?.let(Uri::parse)
         if (savedUri != null) {
-            val custom = contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it) }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 2048) sampleSize *= 2
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val custom = contentResolver.openInputStream(savedUri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
             if (custom != null) return custom.asImageBitmap()
         }
         val drawable = WallpaperManager.getInstance(this).drawable ?: return null
