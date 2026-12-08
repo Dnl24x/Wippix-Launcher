@@ -909,7 +909,21 @@ private fun IOSHomeScreen(
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 19.dp),
+            .padding(horizontal = 19.dp)
+            .pointerInput(onOpenLibrary) {
+                var verticalDistance = 0f
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, amount ->
+                        verticalDistance += amount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        if (verticalDistance < -72.dp.toPx()) onOpenLibrary()
+                        verticalDistance = 0f
+                    },
+                    onDragCancel = { verticalDistance = 0f }
+                )
+            },
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         if (dynamicIslandEnabled) {
@@ -1393,13 +1407,12 @@ private fun IOSAppIcon(
     onLongPress: () -> Unit = {}
 ) {
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
-    var pressed by remember(app.packageName) { mutableStateOf(false) }
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentEditing by rememberUpdatedState(editing)
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = when { dragDelta != Offset.Zero -> 1.07f; pressed -> 0.94f; else -> 1f },
+        targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
         animationSpec = androidx.compose.animation.core.spring(
             dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
             stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
@@ -1408,42 +1421,20 @@ private fun IOSAppIcon(
     )
     Column(
         Modifier.fillMaxWidth()
+            .clickable(enabled = !editing, onClick = { currentOnClick() })
             .pointerInput(app.packageName) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    val longPress = awaitLongPressOrCancellation(down.id)
-                    if (longPress == null) {
-                        pressed = false
-                        // A normal tap has already ended when the long-press detector returns null.
-                        // Waiting for another pointer-up here caused the first tap to be discarded.
-                        if (!currentEditing) currentOnClick()
-                    } else {
-                        pressed = false
-                        // Enter edit mode and keep the same pointer gesture for dragging.
-                        currentOnLongPress()
-                        var previous = longPress.position
-                        var totalDelta = Offset.Zero
-                        var pressed = true
-                        while (pressed) {
-                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || !change.pressed) {
-                                pressed = false
-                            } else {
-                                val delta = change.position - previous
-                                if (delta != Offset.Zero) {
-                                    totalDelta += delta
-                                    dragDelta = totalDelta
-                                    change.consume()
-                                }
-                                previous = change.position
-                            }
-                        }
-                        if (totalDelta != Offset.Zero) currentOnMove(totalDelta)
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { currentOnLongPress() },
+                    onDragEnd = {
+                        if (dragDelta != Offset.Zero) currentOnMove(dragDelta)
                         dragDelta = Offset.Zero
+                    },
+                    onDragCancel = { dragDelta = Offset.Zero },
+                    onDrag = { change, amount ->
+                        dragDelta += amount
+                        change.consume()
                     }
-                }
+                )
             }
             .graphicsLayer {
                 translationX = dragDelta.x
@@ -1478,11 +1469,10 @@ private fun IOSDockApp(
     onMove: (Offset) -> Unit
 ) {
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
-    var pressed by remember(app.packageName) { mutableStateOf(false) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = when { dragDelta != Offset.Zero -> 1.12f; pressed -> 0.94f; else -> 1f },
+        targetValue = if (dragDelta != Offset.Zero) 1.12f else 1f,
         animationSpec = androidx.compose.animation.core.spring(
             dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
             stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
@@ -1492,39 +1482,20 @@ private fun IOSDockApp(
     Box(
         Modifier.size(60.dp)
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
+            .clickable(onClick = { currentLaunch(app.packageName) })
             .pointerInput(app.packageName) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    val longPress = awaitLongPressOrCancellation(down.id)
-                    if (longPress == null) {
-                        pressed = false
-                        // The tap's pointer-up is what ended the long-press wait; launch now.
-                        currentLaunch(app.packageName)
-                    } else {
-                        pressed = false
-                        var previous = longPress.position
-                        var totalDelta = Offset.Zero
-                        var pressed = true
-                        while (pressed) {
-                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || !change.pressed) {
-                                pressed = false
-                            } else {
-                                val delta = change.position - previous
-                                if (delta != Offset.Zero) {
-                                    totalDelta += delta
-                                    dragDelta = totalDelta
-                                    change.consume()
-                                }
-                                previous = change.position
-                            }
-                        }
-                        if (totalDelta != Offset.Zero) currentMove(totalDelta)
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { },
+                    onDragEnd = {
+                        if (dragDelta != Offset.Zero) currentMove(dragDelta)
                         dragDelta = Offset.Zero
+                    },
+                    onDragCancel = { dragDelta = Offset.Zero },
+                    onDrag = { change, amount ->
+                        dragDelta += amount
+                        change.consume()
                     }
-                }
+                )
             }
             .graphicsLayer {
                 translationX = dragDelta.x
@@ -1743,13 +1714,24 @@ private fun DynamicIslandSettingsScreen(
     val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
-        // This is the island in its real launcher position, not a separate preview card.
+        // The square sample uses the same material values and rim treatment as Wippix Desktop.
+        Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            DesktopLiquidGlassSample()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("WIPPIX DESKTOP MATERIAL", color = Color(0xEFFFFFFF), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Text("Liquid Glass", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Clear surface · optical rim · cool reflections", color = Color(0xDDEEF2F8),
+                    fontSize = 10.sp, lineHeight = 14.sp)
+            }
+        }
         if (enabled) {
-            Box(Modifier.fillMaxWidth().height(46.dp), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.TopCenter) {
                 DynamicIslandPill(islandWidthDp, islandHeightDp, Modifier.offset(x = liveX, y = liveY))
             }
         } else {
-            Spacer(Modifier.height(46.dp))
+            Spacer(Modifier.height(38.dp))
         }
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
@@ -1806,11 +1788,54 @@ private fun DynamicIslandPill(widthDp: Float = 112f, heightDp: Float = 31f, modi
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-        .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x25FFFFFF), Color(0x42D9ECFF))))
-        .border(1.dp, Brush.linearGradient(listOf(Color(0x9AFFFFFF), Color(0x35FFFFFF), Color(0x70CDE8FF))),
-            RoundedCornerShape(22.dp))
+    Column(Modifier.fillMaxWidth()
+        .graphicsLayer {
+            shape = RoundedCornerShape(22.dp)
+            shadowElevation = 18.dp.toPx()
+            clip = true
+        }
+        .background(
+            Brush.linearGradient(
+                listOf(Color(0x4DFFFFFF), Color(0x08FFFFFF), Color(0x1C64AFFF))
+            )
+        )
+        .border(1.dp, Brush.linearGradient(
+            listOf(Color(0x66FFFFFF), Color(0x1AFFFFFF), Color(0x4DFFFFFF))
+        ), RoundedCornerShape(22.dp))
         .animateContentSize(), content = content)
+}
+
+@Composable
+private fun DesktopLiquidGlassSample() {
+    Box(
+        Modifier.size(88.dp)
+            .graphicsLayer {
+                shape = RoundedCornerShape(23.dp)
+                shadowElevation = 20.dp.toPx()
+                clip = true
+            }
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0x52FFFFFF), Color(0x12FFFFFF), Color.Transparent),
+                    radius = 150f
+                )
+            )
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0x26FFFFFF), Color(0x08FFFFFF), Color(0x1764AFFF))
+                )
+            )
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(Color(0x7AFFFFFF), Color(0x20FFFFFF), Color(0x55FFFFFF))),
+                RoundedCornerShape(23.dp)
+            )
+    ) {
+        Box(Modifier.fillMaxWidth().height(2.dp)
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xA6FFFFFF), Color.Transparent))))
+        Box(Modifier.align(Alignment.BottomEnd).size(34.dp)
+            .background(Brush.radialGradient(listOf(Color(0x2D9ACFFF), Color.Transparent))))
+    }
 }
 
 @Composable
