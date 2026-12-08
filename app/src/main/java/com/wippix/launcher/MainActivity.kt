@@ -4,6 +4,9 @@ import android.app.WallpaperManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -158,6 +161,14 @@ class MainActivity : ComponentActivity() {
     private var installedApps by mutableStateOf(emptyList<LauncherApp>())
     private var lastAppsRefreshAt = 0L
     private var updateUi by mutableStateOf(UpdateUiState())
+    private var islandNotificationTitle by mutableStateOf("")
+    private var islandNotificationText by mutableStateOf("")
+    private var notificationReceiverRegistered = false
+    private val notificationReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshIslandNotification()
+        }
+    }
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var islandWidthDp by mutableFloatStateOf(112f)
     private var islandHeightDp by mutableFloatStateOf(31f)
@@ -192,6 +203,8 @@ class MainActivity : ComponentActivity() {
         refreshWallpaper()
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
+        islandNotificationTitle = islandPrefs.getString("island_notification_title", "").orEmpty()
+        islandNotificationText = islandPrefs.getString("island_notification_text", "").orEmpty()
         islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 112f)
         islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 31f)
         islandOffsetXDp = islandPrefs.getFloat("dynamic_island_x", 0f)
@@ -224,6 +237,8 @@ class MainActivity : ComponentActivity() {
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
                 dynamicIslandEnabled = dynamicIslandEnabled,
+                islandNotificationTitle = islandNotificationTitle,
+                islandNotificationText = islandNotificationText,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
                 islandOffsetXDp = islandOffsetXDp,
@@ -283,6 +298,9 @@ class MainActivity : ComponentActivity() {
                     dynamicIslandEnabled = enabled
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putBoolean("dynamic_island_enabled", enabled).apply()
+                    if (!enabled) runCatching {
+                        stopService(Intent(this, WippixIslandOverlayService::class.java))
+                    }
                 },
                 onIslandSizeChanged = { width, height ->
                     islandWidthDp = width
@@ -303,6 +321,7 @@ class MainActivity : ComponentActivity() {
                 onInstallUpdate = ::installUpdate,
                 onPickWallpaper = ::pickWallpaper,
                 onResetWallpaper = ::resetWallpaper,
+                onApplyLockScreenWallpaper = ::applyLockScreenWallpaper,
                 onLaunch = { packageName ->
                     packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
                         runCatching {
@@ -324,18 +343,49 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         runCatching { appWidgetHost.startListening() }
+        if (!notificationReceiverRegistered) {
+            val filter = IntentFilter(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(notificationReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(notificationReceiver, filter)
+            }
+            notificationReceiverRegistered = true
+            refreshIslandNotification()
+        }
     }
 
     override fun onStop() {
         runCatching { appWidgetHost.stopListening() }
+        if (notificationReceiverRegistered) {
+            runCatching { unregisterReceiver(notificationReceiver) }
+            notificationReceiverRegistered = false
+        }
         super.onStop()
+    }
+
+    private fun refreshIslandNotification() {
+        val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        islandNotificationTitle = prefs.getString("island_notification_title", "").orEmpty()
+        islandNotificationText = prefs.getString("island_notification_text", "").orEmpty()
     }
 
     override fun onResume() {
         super.onResume()
+        runCatching { stopService(Intent(this, WippixIslandOverlayService::class.java)) }
         refreshWallpaper()
         requestHighRefreshRate()
         refreshInstalledApps()
+    }
+
+    override fun onPause() {
+        if (dynamicIslandEnabled && Settings.canDrawOverlays(this)) {
+            runCatching { startService(Intent(this, WippixIslandOverlayService::class.java)) }
+        } else {
+            runCatching { stopService(Intent(this, WippixIslandOverlayService::class.java)) }
+        }
+        super.onPause()
     }
 
     @Suppress("DEPRECATION")
@@ -361,6 +411,23 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
             .remove("custom_wallpaper_uri").apply()
         refreshWallpaper()
+    }
+
+    private fun applyLockScreenWallpaper() {
+        runCatching {
+            val savedUri = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+                .getString("custom_wallpaper_uri", null)?.let(Uri::parse)
+                ?: throw IllegalStateException("Choose a Wippix wallpaper first.")
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 4096) sampleSize *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = contentResolver.openInputStream(savedUri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            } ?: throw IllegalStateException("Couldn't read that image.")
+            WallpaperManager.getInstance(this).setBitmap(bitmap, null, true, WallpaperManager.FLAG_LOCK)
+        }
     }
 
     @Deprecated("Deprecated by Android, retained for widget and wallpaper picker results")
@@ -752,6 +819,8 @@ private fun WippixLauncher(
     updateState: UpdateUiState,
     appVersion: String,
     dynamicIslandEnabled: Boolean,
+    islandNotificationTitle: String,
+    islandNotificationText: String,
     islandWidthDp: Float,
     islandHeightDp: Float,
     islandOffsetXDp: Float,
@@ -780,6 +849,7 @@ private fun WippixLauncher(
     onInstallUpdate: () -> Unit,
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
+    onApplyLockScreenWallpaper: () -> Unit,
     onLaunch: (String) -> Unit
 ) {
     var showLibrary by remember { mutableStateOf(false) }
@@ -854,7 +924,8 @@ private fun WippixLauncher(
                     onDownloadUpdate = onDownloadUpdate,
                     onInstallUpdate = onInstallUpdate,
                     onPickWallpaper = onPickWallpaper,
-                    onResetWallpaper = onResetWallpaper
+                    onResetWallpaper = onResetWallpaper,
+                    onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
                 )
                 "library" -> AppLibrary(
                     apps, onLaunch,
@@ -874,6 +945,8 @@ private fun WippixLauncher(
                     onOpenSettings = { showSettings = true },
                     onOpenControlCentre = { showControlCentre = true },
                     dynamicIslandEnabled = dynamicIslandEnabled,
+                    islandNotificationTitle = islandNotificationTitle,
+                    islandNotificationText = islandNotificationText,
                     islandWidthDp = islandWidthDp,
                     islandHeightDp = islandHeightDp,
                     islandOffsetXDp = islandOffsetXDp,
@@ -904,6 +977,7 @@ private fun WippixLauncher(
 private fun IOSHomeScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, dynamicIslandEnabled: Boolean,
+    islandNotificationTitle: String, islandNotificationText: String,
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>,
@@ -1084,8 +1158,12 @@ private fun IOSHomeScreen(
     ) {
         if (dynamicIslandEnabled) {
             Box(Modifier.fillMaxWidth().height(46.dp), contentAlignment = Alignment.TopCenter) {
-                DynamicIslandPill(islandWidthDp, islandHeightDp,
-                    Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp))
+                DynamicIslandPill(
+                    islandWidthDp, islandHeightDp,
+                    Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp),
+                    activityTitle = islandNotificationTitle,
+                    activityText = islandNotificationText
+                )
             }
         }
 
@@ -1387,14 +1465,46 @@ private fun IOSHomeScreen(
 
     val openedFolder = homeFolders.firstOrNull { it.id == openedFolderId }
     if (openedFolder != null) {
+        var folderNameDraft by remember(openedFolder.id) { mutableStateOf(openedFolder.name) }
         Dialog(onDismissRequest = { openedFolderId = null }) {
             LiquidGlassPanel(Modifier.fillMaxWidth().heightIn(max = 460.dp).animateContentSize(), RoundedCornerShape(28.dp)) {
             Column(Modifier.fillMaxWidth().padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(openedFolder.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (editing) {
+                        BasicTextField(
+                            value = folderNameDraft,
+                            onValueChange = { folderNameDraft = it.take(24) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            textStyle = TextStyle(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                            cursorBrush = SolidColor(Color.White),
+                            decorationBox = { inner ->
+                                if (folderNameDraft.isBlank()) Text("Folder name", color = Color(0x99FFFFFF), fontSize = 20.sp)
+                                inner()
+                            }
+                        )
+                        Text("Save", color = Color(0xFF80B8FF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                val name = folderNameDraft.trim().ifBlank { "Folder" }
+                                onHomeFoldersChanged(homeFolders.map { if (it.id == openedFolder.id) it.copy(name = name) else it })
+                            }.padding(6.dp))
+                    } else {
+                        Text(openedFolder.name, color = Color.White, fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    }
                     IOSCircleButton(Icons.Default.Close, "Close folder") { openedFolderId = null }
+                }
+                if (editing) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+                        .background(Color(0x28FF453A)).clickable {
+                            onHomeFoldersChanged(homeFolders.filterNot { it.id == openedFolder.id })
+                            openedFolderId = null
+                        }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
+                        Text("Remove Folder · Keep Apps on Home Screen", color = Color(0xFFFFB4AB),
+                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 androidx.compose.animation.AnimatedContent(
                     targetState = openedFolder.packages,
@@ -1682,7 +1792,8 @@ private fun SettingsScreen(
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
     onPickWallpaper: () -> Unit,
-    onResetWallpaper: () -> Unit
+    onResetWallpaper: () -> Unit,
+    onApplyLockScreenWallpaper: () -> Unit
 ) {
     val actionLabel = when {
         updateState.isBusy -> "Checking for Updates…"
@@ -1782,6 +1893,26 @@ private fun SettingsScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("LOCK SCREEN", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                Row(Modifier.fillMaxWidth().clickable(onClick = onApplyLockScreenWallpaper)
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D9B70)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Apply Wippix Wallpaper", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Set your selected image as the Android lock-screen wallpaper", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0x99FFFFFF))
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("HOME SCREEN", color = Color(0xE8FFFFFF), fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
@@ -1863,16 +1994,19 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
             color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 18.sp)
         IOSSettingsGroup {
             IOSSettingsRow(Icons.Default.Wifi, Color(0xFF168BFF), "Wi-Fi & mobile network",
-                "Open Android connectivity controls")
+                "Open Android connectivity controls", onClick = {
+                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                    else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
+                })
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
             IOSSettingsRow(Icons.Default.Bluetooth, Color(0xFF167DFF), "Bluetooth",
-                "Open Bluetooth settings")
+                "Open Bluetooth settings", onClick = { openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS) })
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
             IOSSettingsRow(Icons.Default.Brightness6, Color(0xFFFFB02E), "Display & brightness",
-                "Adjust system brightness and display")
+                "Adjust system brightness and display", onClick = { openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS) })
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
             IOSSettingsRow(Icons.Default.VolumeUp, Color(0xFF8B7CFF), "Sound & vibration",
-                "Adjust system volume and sound")
+                "Adjust system volume and sound", onClick = { openSystemPanel(Settings.ACTION_SOUND_SETTINGS) })
         }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("QUICK ACTIONS", color = Color.White, fontSize = 10.sp,
@@ -1982,6 +2116,7 @@ private fun DynamicIslandSettingsScreen(
     onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit,
     onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
     val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -2046,22 +2181,81 @@ private fun DynamicIslandSettingsScreen(
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("ACTIVITIES", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
-                Text("Music, live notifications, charging and unlock animations need the live overlay integration. They are not active in this build yet.",
+                Text("Allow notification access to show supported notification and media activity inside the black Dynamic Island while Wippix is open. Notification content stays on this device.",
                     color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 18.sp)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0A84FF))
+                    .clickable {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    }.padding(horizontal = 13.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Icon(Icons.Default.NotificationsActive, contentDescription = null,
+                        tint = Color.White, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Notification Access Settings", color = Color.White,
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF252A35))
+                    .clickable {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")))
+                        }
+                    }.padding(horizontal = 13.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Icon(Icons.Default.Layers, contentDescription = null,
+                        tint = Color.White, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Allow Display Over Other Apps", color = Color.White,
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text("The overlay appears above other apps only after Android grants this special permission. It returns to the in-launcher island when Wippix is foregrounded.",
+                    color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
     }
 }
 
 @Composable
-private fun DynamicIslandPill(widthDp: Float = 112f, heightDp: Float = 31f, modifier: Modifier = Modifier) {
+private fun DynamicIslandPill(
+    widthDp: Float = 112f,
+    heightDp: Float = 31f,
+    modifier: Modifier = Modifier,
+    activityTitle: String = "",
+    activityText: String = ""
+) {
     val islandShape = RoundedCornerShape(50)
-    Box(modifier.width(widthDp.dp).height(heightDp.dp)
+    val active = activityTitle.isNotBlank()
+    val displayWidth by androidx.compose.animation.core.animateDpAsState(
+        if (active) maxOf(widthDp, 190f).dp else widthDp.dp, tween(260), label = "island-activity-width"
+    )
+    val displayHeight by androidx.compose.animation.core.animateDpAsState(
+        if (active) maxOf(heightDp, 43f).dp else heightDp.dp, tween(260), label = "island-activity-height"
+    )
+    Box(modifier.width(displayWidth).height(displayHeight)
         .graphicsLayer { shape = islandShape; shadowElevation = 7.dp.toPx(); clip = true }
         .background(Color.Black, islandShape)
         .border(1.dp, Color(0xFF292B30), islandShape)) {
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.68f).height(1.dp)
-            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0x553F4147), Color.Transparent))))
+        if (active) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF4CD964)))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                    Text(activityTitle, color = Color.White, fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (activityText.isNotBlank()) {
+                        Text(activityText, color = Color(0xFFD5D7DC), fontSize = 8.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        } else {
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.68f).height(1.dp)
+                .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0x553F4147), Color.Transparent))))
+        }
     }
 }
 
@@ -2105,9 +2299,10 @@ private val DesktopGlassShaderSource = """
         float bevelDepthPx = max(-d * resolution.y, 0.0);
         float bevelProfile = smoothstep(0.0, 4.0, bevelDepthPx)
             * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx)) * inside;
-        float2 refractOffset = -surfaceNormal * (0.018 * glassPower * bevelProfile);
+        float2 refractOffset = -surfaceNormal * (0.026 * glassPower * bevelProfile);
 
-        // CometOS-inspired layered flow, pane lensing and moving liquid ridges.
+        // CometOS-style optical edge: slight RGB dispersion makes the rim read as a lens,
+        // while the clear centre keeps the wallpaper sharp and colourful.
         float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
         float waveB = sin(aspectP.y * 13.0 - aspectP.x * 4.5 - time * 0.38);
         float waveC = sin((aspectP.x - aspectP.y) * 22.0 + time * 0.24);
@@ -2120,10 +2315,17 @@ private val DesktopGlassShaderSource = """
         float2 screenPixel = origin + p;
         float2 paneOffset = (aspectP * 0.0085 + liquidFlow) * resolution.y;
         half3 background = backdrop.eval(screenPixel + paneOffset).rgb;
-        half3 edgeRefracted = backdrop.eval(screenPixel + paneOffset + refractOffset * resolution.y).rgb;
+        float2 edgeOffset = refractOffset * resolution.y;
+        half3 edgeRefracted = half3(
+            backdrop.eval(screenPixel + paneOffset + edgeOffset * 1.12).r,
+            backdrop.eval(screenPixel + paneOffset + edgeOffset).g,
+            backdrop.eval(screenPixel + paneOffset + edgeOffset * 0.88).b
+        );
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
-        float bodyAmount = inside * 0.075;
-        color = mix(color, color * half3(0.84, 0.92, 1.045) + half3(0.014, 0.027, 0.048), bodyAmount);
+        half luminance = dot(color, half3(0.2126, 0.7152, 0.0722));
+        color = mix(half3(luminance), color, 1.22);
+        float bodyAmount = inside * 0.042;
+        color = mix(color, color * half3(0.91, 0.97, 1.035) + half3(0.008, 0.015, 0.026), bodyAmount);
 
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
@@ -2216,9 +2418,9 @@ private fun LiquidGlassPanel(
         }
         Box(Modifier.fillMaxSize().background(
             if (dockStyle) Brush.linearGradient(
-                listOf(Color(0x12FFFFFF), Color(0x0A101A28), Color(0x176FAFFF))
+                listOf(Color(0x0EFFFFFF), Color(0x06131D2B), Color(0x126FAFFF))
             ) else Brush.linearGradient(
-                listOf(Color(0x30101B29), Color(0x1C141F2D), Color(0x30101825))
+                listOf(Color(0x1AFFFFFF), Color(0x08141F2D), Color(0x15101825))
             )
         ))
         Box(Modifier.fillMaxSize()) { content() }
@@ -2302,8 +2504,15 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
 }
 
 @Composable
-private fun IOSSettingsRow(icon: ImageVector, tint: Color, title: String, subtitle: String) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+private fun IOSSettingsRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    onClick: (() -> Unit)? = null
+) {
+    val rowModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    Row(Modifier.fillMaxWidth().then(rowModifier).padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(31.dp).clip(RoundedCornerShape(8.dp)).background(tint), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
