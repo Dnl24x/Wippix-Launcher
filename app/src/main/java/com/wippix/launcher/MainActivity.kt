@@ -1514,7 +1514,7 @@ private fun IOSHomeScreen(
                     Text("Show date", color = Color.White, fontSize = 12.sp)
                     Switch(checked = showClockDate, onCheckedChange = { showClockDate = it; gridPrefs.edit().putBoolean("home_clock_show_date", it).apply() })
                 }
-                Divider(color = Color(0x30FFFFFF))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x30FFFFFF)))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Columns", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Text("$gridColumns", color = Color(0xDDEEF2F8), fontSize = 13.sp)
