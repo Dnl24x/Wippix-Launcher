@@ -1115,6 +1115,7 @@ private fun IOSHomeScreen(
     var dockCorner by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
+    var hiddenHomeApps by remember { mutableStateOf(gridPrefs.getString("home_hidden_apps", "").orEmpty().split("|").filter { it.isNotBlank() }.toSet()) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -1123,8 +1124,9 @@ private fun IOSHomeScreen(
     val timeText = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(date) }
     val dayText = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(date).replaceFirstChar { it.uppercase(Locale.getDefault()) } }
     val dateText = remember(now) { SimpleDateFormat("d MMMM", Locale.getDefault()).format(date) }
-    val orderedApps = remember(apps, appOrder) {
-        val byPackage = apps.associateBy { it.packageName }
+    val visibleHomeApps = remember(apps, hiddenHomeApps) { apps.filterNot { it.packageName in hiddenHomeApps } }
+    val orderedApps = remember(visibleHomeApps, appOrder) {
+        val byPackage = visibleHomeApps.associateBy { it.packageName }
         appOrder.mapNotNull { byPackage[it] } + apps.filterNot { it.packageName in appOrder }
     }
     // Page zero reserves room for the clock and widgets, so it intentionally holds
@@ -1361,7 +1363,15 @@ private fun IOSHomeScreen(
                                                 onClick = { if (!editing) onLaunch(app.packageName) },
                                                 onPosition = { appBounds[app.packageName] = it },
                                                 onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
-                                                onLongPress = { editing = true }
+                                                onLongPress = { editing = true },
+                                                onRemoveFromHome = { packageName ->
+                                                    hiddenHomeApps = hiddenHomeApps + packageName
+                                                    gridPrefs.edit().putString("home_hidden_apps", hiddenHomeApps.joinToString("|")).apply()
+                                                    onHomeFoldersChanged(homeFolders.mapNotNull { folder ->
+                                                        val remaining = folder.packages - packageName
+                                                        if (remaining.size >= 2) folder.copy(packages = remaining) else null
+                                                    })
+                                                }
                                             )
                                         }
                                     }
@@ -1784,7 +1794,8 @@ private fun IOSAppIcon(
     onClick: () -> Unit,
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onMove: (Offset) -> Unit = {},
-    onLongPress: () -> Unit = {}
+    onLongPress: () -> Unit = {},
+    onRemoveFromHome: (String) -> Unit = {}
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
     val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
@@ -1849,8 +1860,14 @@ private fun IOSAppIcon(
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                 colorFilter = iconColorFilter)
             if (editing) {
-                Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(CircleShape)
-                    .background(Color(0xFF0A84FF)).border(1.dp, Color.White, CircleShape))
+                Box(Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)
+                    .size(21.dp).shadow(2.dp, CircleShape).clip(CircleShape)
+                    .background(Color(0xFFFF453A)).border(1.2.dp, Color.White, CircleShape)
+                    .clickable { onRemoveFromHome(app.packageName) },
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Remove, contentDescription = "Remove ${app.label} from Home Screen",
+                        tint = Color.White, modifier = Modifier.size(14.dp))
+                }
             }
         }
         Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1,
