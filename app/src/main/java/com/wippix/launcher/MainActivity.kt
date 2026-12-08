@@ -1797,7 +1797,7 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                     openSystemPanel(Settings.ACTION_SETTINGS)
                 }
                 ControlCentreTile(Modifier.weight(1f), Icons.Default.BatteryChargingFull, "Battery") {
-                    openSystemPanel(Intent.ACTION_POWER_USAGE_SUMMARY.action ?: Settings.ACTION_SETTINGS)
+                    openSystemPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS)
                 }
             }
         }
