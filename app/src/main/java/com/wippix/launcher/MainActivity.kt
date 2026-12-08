@@ -1117,12 +1117,15 @@ private fun IOSHomeScreen(
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     var hiddenHomeApps by remember { mutableStateOf(gridPrefs.getString("home_hidden_apps", "").orEmpty().split("|").filter { it.isNotBlank() }.toSet()) }
+    var clock24Hour by remember { mutableStateOf(gridPrefs.getBoolean("home_clock_24h", true)) }
+    var showClockDay by remember { mutableStateOf(gridPrefs.getBoolean("home_clock_show_day", true)) }
+    var showClockDate by remember { mutableStateOf(gridPrefs.getBoolean("home_clock_show_date", true)) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     LaunchedEffect(Unit) { while (true) { delay(30_000L); now = System.currentTimeMillis() } }
     val date = remember(now) { Date(now) }
-    val timeText = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(date) }
+    val timeText = remember(now, clock24Hour) { SimpleDateFormat(if (clock24Hour) "HH:mm" else "h:mm", Locale.getDefault()).format(date) }
     val dayText = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(date).replaceFirstChar { it.uppercase(Locale.getDefault()) } }
     val dateText = remember(now) { SimpleDateFormat("d MMMM", Locale.getDefault()).format(date) }
     val visibleHomeApps = remember(apps, hiddenHomeApps) { apps.filterNot { it.packageName in hiddenHomeApps } }
@@ -1307,11 +1310,11 @@ private fun IOSHomeScreen(
                         LiquidGlassPanel(Modifier.fillMaxWidth().height(132.dp), RoundedCornerShape(29.dp)) {
                             Box(Modifier.fillMaxSize().padding(horizontal = 21.dp, vertical = 13.dp)) {
                             Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                                Text(dayText.uppercase(Locale.getDefault()), color = Color(0xEFFFFFFF), fontSize = 10.sp,
+                                if (showClockDay) Text(dayText.uppercase(Locale.getDefault()), color = Color(0xEFFFFFFF), fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp)
                                 Text(timeText, color = Color.White, fontSize = 61.sp, lineHeight = 65.sp,
                                     fontWeight = FontWeight.Light, letterSpacing = (-3.5).sp)
-                                Text(dateText, color = Color(0xEFFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                if (showClockDate) Text(dateText, color = Color(0xEFFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             }
                             Box(Modifier.align(Alignment.TopEnd).size(37.dp).clip(CircleShape)
                                 .background(Color(0x25FFFFFF)).border(1.dp, Color(0x45FFFFFF), CircleShape),
@@ -1492,6 +1495,26 @@ private fun IOSHomeScreen(
                 }
                 Text("Choose how many icons fit on each page. The first page keeps space for your clock and widgets.",
                     color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 17.sp)
+                Text("Clock format", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x20FFFFFF)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(true to "24-hour", false to "12-hour").forEach { (is24, label) ->
+                        Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (clock24Hour == is24) Color(0xFF0A84FF) else Color.Transparent).clickable {
+                            clock24Hour = is24
+                            gridPrefs.edit().putBoolean("home_clock_24h", is24).apply()
+                        }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show weekday", color = Color.White, fontSize = 12.sp)
+                    Switch(checked = showClockDay, onCheckedChange = { showClockDay = it; gridPrefs.edit().putBoolean("home_clock_show_day", it).apply() })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show date", color = Color.White, fontSize = 12.sp)
+                    Switch(checked = showClockDate, onCheckedChange = { showClockDate = it; gridPrefs.edit().putBoolean("home_clock_show_date", it).apply() })
+                }
+                Divider(color = Color(0x30FFFFFF))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Columns", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Text("$gridColumns", color = Color(0xDDEEF2F8), fontSize = 13.sp)
