@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
     private var homeWidgetIds by mutableStateOf(emptyList<Int>())
     private val appWidgetHostId = 1024
     private val requestPickWidget = 41
+    private val requestPickWallpaper = 42
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -299,6 +300,8 @@ class MainActivity : ComponentActivity() {
                 onCheckUpdates = ::checkForUpdates,
                 onDownloadUpdate = ::downloadUpdate,
                 onInstallUpdate = ::installUpdate,
+                onPickWallpaper = ::pickWallpaper,
+                onResetWallpaper = ::resetWallpaper,
                 onLaunch = { packageName ->
                     packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
                         runCatching {
@@ -344,9 +347,40 @@ class MainActivity : ComponentActivity() {
             .onFailure { appWidgetHost.deleteAppWidgetId(widgetId) }
     }
 
-    @Deprecated("Deprecated by Android, retained for the widget picker result")
+    private fun pickWallpaper() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        runCatching { startActivityForResult(intent, requestPickWallpaper) }
+    }
+
+    private fun resetWallpaper() {
+        getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+            .remove("custom_wallpaper_uri").apply()
+        refreshWallpaper()
+    }
+
+    @Deprecated("Deprecated by Android, retained for widget and wallpaper picker results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestPickWallpaper) {
+            if (resultCode == RESULT_OK) {
+                val uri = data?.data
+                if (uri != null) {
+                    runCatching {
+                        val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        contentResolver.takePersistableUriPermission(uri, flags)
+                    }
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("custom_wallpaper_uri", uri.toString()).apply()
+                    refreshWallpaper()
+                }
+            }
+            return
+        }
         if (requestCode != requestPickWidget) return
         val widgetId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
@@ -390,6 +424,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadCurrentWallpaper(): ImageBitmap? = runCatching {
+        val savedUri = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+            .getString("custom_wallpaper_uri", null)?.let(Uri::parse)
+        if (savedUri != null) {
+            val custom = contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it) }
+            if (custom != null) return custom.asImageBitmap()
+        }
         val drawable = WallpaperManager.getInstance(this).drawable ?: return null
         val metrics = resources.displayMetrics
         val sourceWidth = metrics.widthPixels.coerceAtLeast(1)
@@ -726,6 +766,8 @@ private fun WippixLauncher(
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onPickWallpaper: () -> Unit,
+    onResetWallpaper: () -> Unit,
     onLaunch: (String) -> Unit
 ) {
     var showLibrary by remember { mutableStateOf(false) }
@@ -797,7 +839,9 @@ private fun WippixLauncher(
                     onOpenDynamicIsland = { showDynamicIslandSettings = true },
                     onCheckUpdates = onCheckUpdates,
                     onDownloadUpdate = onDownloadUpdate,
-                    onInstallUpdate = onInstallUpdate
+                    onInstallUpdate = onInstallUpdate,
+                    onPickWallpaper = onPickWallpaper,
+                    onResetWallpaper = onResetWallpaper
                 )
                 "library" -> AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
                 else -> IOSHomeScreen(
@@ -1613,7 +1657,9 @@ private fun SettingsScreen(
     onOpenDynamicIsland: () -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit
+    onInstallUpdate: () -> Unit,
+    onPickWallpaper: () -> Unit,
+    onResetWallpaper: () -> Unit
 ) {
     val actionLabel = when {
         updateState.isBusy -> "Checking for Updates…"
@@ -1678,6 +1724,36 @@ private fun SettingsScreen(
                     }
                     Icon(Icons.Default.ChevronRight, contentDescription = "Dynamic Island settings",
                         tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("APPEARANCE", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                Row(Modifier.fillMaxWidth().clickable(onClick = onPickWallpaper)
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF7C5CFF)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Wallpaper, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Choose Wallpaper", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Use an image from your device", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0x99FFFFFF))
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Row(Modifier.fillMaxWidth().clickable(onClick = onResetWallpaper)
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, tint = Color(0xDDEEF2F8), modifier = Modifier.size(22.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Reset Wallpaper", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Return to your Android system wallpaper", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    }
                 }
             }
         }
