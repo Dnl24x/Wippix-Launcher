@@ -4,9 +4,15 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'lab/**'
+      - '.github/workflows/deploy-live-lab.yml'
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - 'lab/**'
+      - '.github/workflows/deploy-live-lab.yml'
   workflow_dispatch:
 
 permissions:
