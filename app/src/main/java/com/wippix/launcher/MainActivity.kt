@@ -49,6 +49,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -152,6 +154,8 @@ private data class LatestRelease(
 
 class MainActivity : ComponentActivity() {
     private var wallpaperImage by mutableStateOf<ImageBitmap?>(null)
+    private var installedApps by mutableStateOf(emptyList<LauncherApp>())
+    private var lastAppsRefreshAt = 0L
     private var updateUi by mutableStateOf(UpdateUiState())
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var islandWidthDp by mutableFloatStateOf(112f)
@@ -212,33 +216,8 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(emptyList())
 
         setContent {
-            var apps by remember { mutableStateOf(emptyList<LauncherApp>()) }
-            LaunchedEffect(Unit) {
-                apps = withContext(Dispatchers.IO) { loadApps() }
-                val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-                if (!dockConfigured) {
-                    val preferred = listOfNotNull(
-                        apps.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) },
-                        apps.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) },
-                        apps.firstOrNull { it.label.contains("browser", true) || it.label.contains("chrome", true) ||
-                            it.label.contains("internet", true) || it.label.contains("firefox", true) ||
-                            it.label.contains("opera", true) || it.label.contains("edge", true) || it.label.contains("brave", true) },
-                        apps.firstOrNull { it.label.contains("camera", true) }
-                    )
-                    dockPackages = (preferred + apps).distinctBy { it.packageName }.take(4).map { it.packageName }
-                    dockConfigured = true
-                    prefs.edit().putString("dock_packages", dockPackages.joinToString("|"))
-                        .putBoolean("dock_configured", true).apply()
-                } else if (!prefs.getBoolean("dock_four_slot_migrated", false)) {
-                    // Existing installs may have the old three-icon default. Fill the new fourth slot once.
-                    dockPackages = (dockPackages + apps.filterNot { it.packageName in dockPackages }
-                        .map { it.packageName }).take(4)
-                    prefs.edit().putString("dock_packages", dockPackages.joinToString("|"))
-                        .putBoolean("dock_four_slot_migrated", true).apply()
-                }
-            }
             WippixLauncher(
-                apps = apps,
+                apps = installedApps,
                 wallpaper = wallpaperImage,
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
@@ -352,6 +331,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshWallpaper()
         requestHighRefreshRate()
+        refreshInstalledApps()
     }
 
     @Suppress("DEPRECATION")
@@ -424,20 +404,70 @@ class MainActivity : ComponentActivity() {
         bitmap.asImageBitmap()
     }.getOrNull()
 
+    private fun refreshInstalledApps() {
+        val now = System.currentTimeMillis()
+        if (now - lastAppsRefreshAt < 5000L) return
+        lastAppsRefreshAt = now
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { loadApps() }
+            installedApps = loaded
+            if (loaded.isEmpty()) return@launch
+            val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+            if (!dockConfigured) {
+                val preferred = listOfNotNull(
+                    loaded.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) },
+                    loaded.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) },
+                    loaded.firstOrNull { it.label.contains("browser", true) || it.label.contains("chrome", true) ||
+                        it.label.contains("internet", true) || it.label.contains("firefox", true) ||
+                        it.label.contains("opera", true) || it.label.contains("edge", true) || it.label.contains("brave", true) },
+                    loaded.firstOrNull { it.label.contains("camera", true) }
+                )
+                dockPackages = (preferred + loaded).distinctBy { it.packageName }.take(4).map { it.packageName }
+                dockConfigured = true
+                prefs.edit().putString("dock_packages", dockPackages.joinToString("|"))
+                    .putBoolean("dock_configured", true)
+                    .putBoolean("dock_four_slot_migrated", true).apply()
+            } else if (!prefs.getBoolean("dock_four_slot_migrated", false)) {
+                dockPackages = (dockPackages + loaded.filterNot { it.packageName in dockPackages }
+                    .map { it.packageName }).take(4)
+                prefs.edit().putString("dock_packages", dockPackages.joinToString("|"))
+                    .putBoolean("dock_four_slot_migrated", true).apply()
+            } else {
+                val available = loaded.mapTo(HashSet()) { it.packageName }
+                val validDock = dockPackages.filter { it in available }.take(4)
+                if (validDock != dockPackages) {
+                    dockPackages = validDock
+                    prefs.edit().putString("dock_packages", dockPackages.joinToString("|")).apply()
+                }
+            }
+        }
+    }
+
     private fun loadApps(): List<LauncherApp> {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        @Suppress("DEPRECATION")
-        return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-            .mapNotNull { info ->
-                val activityInfo = info.activityInfo ?: return@mapNotNull null
-                val drawable = info.loadIcon(packageManager)
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launcherActivities = runCatching {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(launcherIntent, 0)
+        }.getOrDefault(emptyList())
+        // Fall back to installed packages with a real launch intent if the launcher query is incomplete.
+        val candidates = if (launcherActivities.isNotEmpty()) launcherActivities else {
+            packageManager.getInstalledApplications(PackageManager.GET_META_DATA).mapNotNull { appInfo ->
+                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
+                    ?: return@mapNotNull null
+                @Suppress("DEPRECATION")
+                packageManager.resolveActivity(launchIntent, 0)
+            }
+        }
+        return candidates.mapNotNull { info ->
+            val activityInfo = info.activityInfo ?: return@mapNotNull null
+            runCatching {
                 LauncherApp(
                     label = info.loadLabel(packageManager).toString(),
                     packageName = activityInfo.packageName,
-                    icon = drawable.toLauncherBitmap()
+                    icon = info.loadIcon(packageManager).toLauncherBitmap()
                 )
-            }
-            .distinctBy { it.packageName }
+            }.getOrNull()
+        }.distinctBy { it.packageName }
             .sortedBy { it.label.lowercase(Locale.getDefault()) }
     }
 
@@ -866,6 +896,25 @@ private fun IOSHomeScreen(
         onHomePageAssignmentsChanged(updated)
     }
 
+    fun finishDockAppMove(packageName: String, delta: Offset) {
+        val source = appBounds["dock:$packageName"] ?: return
+        val dropPoint = source.center + delta
+        if (dockBounds.contains(dropPoint)) {
+            val targetPackage = appBounds.entries.firstOrNull {
+                it.key.startsWith("dock:") && it.key != "dock:$packageName" && it.value.contains(dropPoint)
+            }?.key?.removePrefix("dock:")
+            val reordered = dockPackages.toMutableList()
+            val from = reordered.indexOf(packageName)
+            if (from < 0) return
+            reordered.removeAt(from)
+            val target = targetPackage?.let { reordered.indexOf(it) } ?: -1
+            if (target >= 0) reordered.add(target, packageName) else reordered.add(packageName)
+            if (reordered != dockPackages) onDockPackagesChanged(reordered.take(4))
+        } else if (homeGridBounds.contains(dropPoint)) {
+            onDockPackagesChanged(dockPackages.filterNot { it == packageName })
+        }
+    }
+
     fun finishHomeAppMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
         val dropPoint = source.center + delta
@@ -1008,7 +1057,7 @@ private fun IOSHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 repeat(gridColumns) { columnIndex ->
-                                    val entry = visibleEntries.getOrNull(rowIndex * 4 + columnIndex)
+                                    val entry = visibleEntries.getOrNull(rowIndex * gridColumns + columnIndex)
                                     Box(
                                         Modifier.weight(1f).fillMaxHeight(),
                                         contentAlignment = Alignment.Center
@@ -1088,34 +1137,31 @@ private fun IOSHomeScreen(
             }
         }
 
-        LiquidGlassPanel(Modifier.fillMaxWidth().height(82.dp)
-            .onGloballyPositioned { dockBounds = it.boundsInRoot() }, RoundedCornerShape(31.dp)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+        LiquidGlassPanel(Modifier.fillMaxWidth().height(84.dp)
+            .onGloballyPositioned { dockBounds = it.boundsInRoot() }, RoundedCornerShape(30.dp), dockStyle = true) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            repeat(4) { index ->
-                val app = dockApps.getOrNull(index)
-                if (app != null) {
-                    IOSDockApp(
-                        app = app,
-                        onLaunch = onLaunch,
-                        onPosition = { appBounds["dock:${app.packageName}"] = it },
-                        onMove = { delta ->
-                            val source = appBounds["dock:${app.packageName}"]
-                            if (source != null && homeGridBounds.contains(source.center + delta)) {
-                                onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
-                            }
+                repeat(4) { index ->
+                    val app = dockApps.getOrNull(index)
+                    if (app != null) {
+                        IOSDockApp(
+                            app = app,
+                            onLaunch = onLaunch,
+                            onPosition = { appBounds["dock:${app.packageName}"] = it },
+                            onMove = { delta -> finishDockAppMove(app.packageName, delta) }
+                        )
+                    } else {
+                        Box(Modifier.size(64.dp).clip(RoundedCornerShape(19.dp))
+                            .background(Color(0x18FFFFFF))
+                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(19.dp))
+                            .clickable(onClick = onOpenSettings),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Add, contentDescription = "Add dock app", tint = Color(0xBFFFFFFF),
+                                modifier = Modifier.size(23.dp))
                         }
-                    )
-                } else {
-                    Box(Modifier.size(60.dp).clip(RoundedCornerShape(18.dp))
-                        .background(Color(0x14FFFFFF)),
-                        contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Add, contentDescription = "Empty dock slot", tint = Color(0x99FFFFFF),
-                            modifier = Modifier.size(24.dp))
                     }
                 }
             }
-        }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
     }
@@ -1471,18 +1517,25 @@ private fun IOSDockApp(
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (dragDelta != Offset.Zero) 1.12f else 1f,
+        targetValue = when {
+            dragDelta != Offset.Zero -> 1.14f
+            pressed -> 0.92f
+            else -> 1f
+        },
         animationSpec = androidx.compose.animation.core.spring(
             dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
             stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
         ),
-        label = "dock-icon-drag-scale"
+        label = "dock-icon-press-and-drag-scale"
     )
     Box(
-        Modifier.size(60.dp)
+        Modifier.size(64.dp)
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
-            .clickable(onClick = { currentLaunch(app.packageName) })
+            .clickable(interactionSource = interactionSource, indication = null,
+                onClick = { currentLaunch(app.packageName) })
             .pointerInput(app.packageName) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { },
@@ -1500,13 +1553,13 @@ private fun IOSDockApp(
             .graphicsLayer {
                 translationX = dragDelta.x
                 translationY = dragDelta.y
-                val dragging = dragDelta != Offset.Zero
                 scaleX = animatedDragScale
                 scaleY = animatedDragScale
             },
         contentAlignment = Alignment.Center
     ) {
-        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(52.dp),
+        Image(bitmap = app.icon, contentDescription = app.label,
+            modifier = Modifier.size(55.dp).clip(RoundedCornerShape(15.dp)),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit)
     }
 }
@@ -1819,7 +1872,6 @@ private val DesktopGlassShaderSource = """
         float d = roundedBox(aspectP, halfSize, cornerRadius / resolution.y);
         float aa = max(fwidth(d) * 1.25, 0.0007);
         float inside = 1.0 - smoothstep(-aa, aa, d);
-
         float2 q = abs(aspectP) - halfSize + cornerRadius / resolution.y;
         float2 outsideCorner = max(q, float2(0.0));
         float2 sdfGradient;
@@ -1836,24 +1888,36 @@ private val DesktopGlassShaderSource = """
             * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx)) * inside;
         float2 refractOffset = -surfaceNormal * (0.018 * glassPower * bevelProfile);
 
+        // CometOS-inspired layered flow, pane lensing and moving liquid ridges.
+        float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
+        float waveB = sin(aspectP.y * 13.0 - aspectP.x * 4.5 - time * 0.38);
+        float waveC = sin((aspectP.x - aspectP.y) * 22.0 + time * 0.24);
+        float2 liquidFlow = float2(
+            sin(aspectP.y * 9.0 + aspectP.x * 4.0 + time * 0.32) * 0.0042
+                + sin(aspectP.y * 19.0 - aspectP.x * 6.0 - time * 0.22) * 0.0018,
+            cos(aspectP.x * 8.0 - aspectP.y * 3.0 - time * 0.28) * 0.0036
+                + cos(aspectP.x * 18.0 + aspectP.y * 5.0 + time * 0.19) * 0.0017
+        );
         float2 screenPixel = origin + p;
-        float flowX = sin(p.y / max(resolution.y, 1.0) * 7.0 + time) * 1.35 * glassPower;
-        float flowY = cos(p.x / max(resolution.x, 1.0) * 5.0 - time * 0.82) * 0.85 * glassPower;
-        half3 background = backdrop.eval(screenPixel + float2(flowX, flowY)).rgb;
-        half3 edgeRefracted = backdrop.eval(screenPixel + float2(flowX, flowY) + refractOffset * resolution.y).rgb;
+        float2 paneOffset = (aspectP * 0.0085 + liquidFlow) * resolution.y;
+        half3 background = backdrop.eval(screenPixel + paneOffset).rgb;
+        half3 edgeRefracted = backdrop.eval(screenPixel + paneOffset + refractOffset * resolution.y).rgb;
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
-
-        float bodyAmount = inside * 0.19;
-        color = mix(color, color * half3(0.80, 0.88, 0.98) + half3(0.025, 0.040, 0.062), bodyAmount);
+        float bodyAmount = inside * 0.075;
+        color = mix(color, color * half3(0.84, 0.92, 1.045) + half3(0.014, 0.027, 0.048), bodyAmount);
 
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
         color += half3(0.72, 0.84, 0.98) * reflection * inside * 0.15;
-        float liquidSweepY = 0.18 + 0.12 * sin(time * 0.72);
-        float liquidSweep = exp(-pow((aspectP.y - liquidSweepY) / 0.12, 2.0)) * inside;
-        color += half3(0.44, 0.64, 0.86) * liquidSweep * 0.075;
+        float paneSweep = exp(-pow((aspectP.x * 0.72 + aspectP.y * 0.48 + 0.20
+            + sin(time * 0.18) * 0.035) / 0.24, 2.0))
+            * exp(-pow((aspectP.y - 0.14) / 0.58, 2.0));
+        float liquidRidge = 1.0 - smoothstep(0.08, 0.72,
+            abs(waveA * 0.48 + waveB * 0.34 + waveC * 0.18));
+        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * 0.13;
+        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.065;
 
-        float rim = 1.0 - smoothstep(aa, aa + 0.0028, abs(d));
+        float rim = (1.0 - smoothstep(aa, aa + 0.0028, abs(d))) * inside;
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
         float upperHighlight = pow(facingLight, 7.0) * rim;
         float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
@@ -1869,6 +1933,7 @@ private val DesktopGlassShaderSource = """
 private fun LiquidGlassPanel(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
+    dockStyle: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -1892,7 +1957,7 @@ private fun LiquidGlassPanel(
             bitmapShader.setLocalMatrix(matrix)
             RuntimeShader(DesktopGlassShaderSource).apply {
                 setInputShader("backdrop", bitmapShader)
-                setFloatUniform("glassPower", 0.72f)
+                setFloatUniform("glassPower", if (dockStyle) 0.96f else 0.82f)
             }
         }.getOrNull()
     }
@@ -1906,7 +1971,11 @@ private fun LiquidGlassPanel(
         ), shape)
     ) {
         Box(Modifier.fillMaxSize().background(
-            Brush.linearGradient(listOf(Color(0x38FFFFFF), Color(0x0BFFFFFF), Color(0x226FAFFF)))
+            if (dockStyle) Brush.linearGradient(
+                listOf(Color(0x18FFFFFF), Color(0x08131D2B), Color(0x1B6FAFFF))
+            ) else Brush.linearGradient(
+                listOf(Color(0x32FFFFFF), Color(0x0BFFFFFF), Color(0x206FAFFF))
+            )
         ))
         androidx.compose.foundation.Canvas(
             Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
@@ -1927,7 +1996,11 @@ private fun LiquidGlassPanel(
             }
         }
         Box(Modifier.fillMaxSize().background(
-            Brush.linearGradient(listOf(Color(0x4A101B29), Color(0x30141F2D), Color(0x46101825)))
+            if (dockStyle) Brush.linearGradient(
+                listOf(Color(0x12FFFFFF), Color(0x0A101A28), Color(0x176FAFFF))
+            ) else Brush.linearGradient(
+                listOf(Color(0x30101B29), Color(0x1C141F2D), Color(0x30101825))
+            )
         ))
         Box(Modifier.fillMaxSize()) { content() }
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.72f).height(1.dp)
@@ -2028,8 +2101,6 @@ private fun IOSSettingsRow(icon: ImageVector, tint: Color, title: String, subtit
 private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
-    val categories = listOf("All", "Social", "Media", "Games", "Tools", "Other")
-
     fun categoryFor(app: LauncherApp): String {
         val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
         return when {
@@ -2044,10 +2115,17 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
         }
     }
 
-    val filteredApps = remember(apps, query, selectedCategory) {
+    val categoryCounts = apps.groupingBy { categoryFor(it) }.eachCount()
+    val categories = listOf("All") + listOf("Social", "Media", "Games", "Tools", "Other")
+        .filter { (categoryCounts[it] ?: 0) > 0 }
+    LaunchedEffect(categories) {
+        if (selectedCategory !in categories) selectedCategory = "All"
+    }
+    val searchQuery = query.trim()
+    val filteredApps = remember(apps, searchQuery, selectedCategory) {
         apps.filter { app ->
-            (query.isBlank() || app.label.contains(query.trim(), ignoreCase = true) ||
-                app.packageName.contains(query.trim(), ignoreCase = true)) &&
+            (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) ||
+                app.packageName.contains(searchQuery, ignoreCase = true)) &&
                 (selectedCategory == "All" || categoryFor(app) == selectedCategory)
         }
     }
@@ -2077,17 +2155,21 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
         }
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 5.dp)
+            .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             categories.forEach { category ->
                 val selected = selectedCategory == category
-                LiquidGlassPanel(Modifier.clickable { selectedCategory = category }
-                    .padding(horizontal = 15.dp, vertical = 8.dp), CircleShape) {
-                    Box(Modifier.fillMaxSize().background(if (selected) Color(0x332F8FFF) else Color.Transparent),
-                        contentAlignment = Alignment.Center) {
-                        Text(category, color = Color.White, fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                    }
+                Box(
+                    Modifier.clip(CircleShape)
+                        .background(if (selected) Color(0xD90A84FF) else Color(0x2AFFFFFF))
+                        .border(1.dp, if (selected) Color(0xAA9BCBFF) else Color(0x35FFFFFF), CircleShape)
+                        .clickable { selectedCategory = category }
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(category, color = Color.White, fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
         }
@@ -2101,10 +2183,25 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
 
         if (filteredApps.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(if (apps.isEmpty()) "Loading apps…" else "No apps found", color = Color.White, fontSize = 14.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Icon(Icons.Default.Apps, contentDescription = null,
+                        tint = Color(0xBFFFFFFF), modifier = Modifier.size(30.dp))
+                    Text(
+                        when {
+                            apps.isEmpty() -> "Finding your apps…"
+                            searchQuery.isNotBlank() -> "No apps match “${searchQuery}”"
+                            selectedCategory != "All" -> "No apps in this category"
+                            else -> "No launchable apps found"
+                        },
+                        color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center
+                    )
+                    if (apps.isEmpty()) Text("Your installed apps will appear here when loading finishes.",
+                        color = Color(0xBFFFFFFF), fontSize = 11.sp, textAlign = TextAlign.Center)
+                }
             }
         } else {
-            LazyVerticalGrid(columns = GridCells.Fixed(4), modifier = Modifier.weight(1f),
+            LazyVerticalGrid(columns = GridCells.Adaptive(70.dp), modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 items(filteredApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
