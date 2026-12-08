@@ -1794,6 +1794,16 @@ private fun IOSAppIcon(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentEditing by rememberUpdatedState(editing)
+    val wobbleTransition = rememberInfiniteTransition(label = "home-icon-wobble")
+    val wobbleAngle by wobbleTransition.animateFloat(
+        initialValue = -1.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(170, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "home-icon-wobble-angle"
+    )
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
         animationSpec = androidx.compose.animation.core.spring(
@@ -1824,6 +1834,7 @@ private fun IOSAppIcon(
                 translationY = dragDelta.y
                 scaleX = animatedDragScale
                 scaleY = animatedDragScale
+                rotationZ = if (editing) wobbleAngle else 0f
             }
             .clip(RoundedCornerShape(17.dp))
             .padding(vertical = 2.dp),
