@@ -125,7 +125,8 @@ import java.util.Locale
 data class LauncherApp(
     val label: String,
     val packageName: String,
-    val icon: ImageBitmap
+    val icon: ImageBitmap,
+    val category: Int = android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED
 )
 
 data class HomeFolder(
@@ -516,7 +517,8 @@ class MainActivity : ComponentActivity() {
                 LauncherApp(
                     label = info.loadLabel(packageManager).toString(),
                     packageName = activityInfo.packageName,
-                    icon = info.loadIcon(packageManager).toLauncherBitmap()
+                    icon = info.loadIcon(packageManager).toLauncherBitmap(),
+                    category = activityInfo.applicationInfo.category
                 )
             }.getOrNull()
         }.distinctBy { it.packageName }
@@ -843,7 +845,17 @@ private fun WippixLauncher(
                     onPickWallpaper = onPickWallpaper,
                     onResetWallpaper = onResetWallpaper
                 )
-                "library" -> AppLibrary(apps, onLaunch, onClose = { showLibrary = false })
+                "library" -> AppLibrary(
+                    apps, onLaunch,
+                    onAppInfo = { packageName ->
+                        runCatching {
+                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:$packageName")
+                            })
+                        }
+                    },
+                    onClose = { showLibrary = false }
+                )
                 else -> IOSHomeScreen(
                     apps = apps,
                     onLaunch = onLaunch,
@@ -2294,10 +2306,25 @@ private fun IOSSettingsRow(icon: ImageVector, tint: Color, title: String, subtit
 }
 
 @Composable
-private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onClose: () -> Unit) {
+private fun AppLibrary(
+    apps: List<LauncherApp>,
+    onLaunch: (String) -> Unit,
+    onAppInfo: (String) -> Unit,
+    onClose: () -> Unit
+) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     fun categoryFor(app: LauncherApp): String {
+        when (app.category) {
+            android.content.pm.ApplicationInfo.CATEGORY_GAME -> return "Games"
+            android.content.pm.ApplicationInfo.CATEGORY_AUDIO,
+            android.content.pm.ApplicationInfo.CATEGORY_VIDEO,
+            android.content.pm.ApplicationInfo.CATEGORY_IMAGE -> return "Media"
+            android.content.pm.ApplicationInfo.CATEGORY_SOCIAL -> return "Social"
+            android.content.pm.ApplicationInfo.CATEGORY_MAPS -> return "Navigation"
+            android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY,
+            android.content.pm.ApplicationInfo.CATEGORY_NEWS -> return "Productivity"
+        }
         val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
         return when {
             listOf("whatsapp", "telegram", "messenger", "discord", "instagram", "facebook",
@@ -2305,14 +2332,15 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
             listOf("youtube", "spotify", "music", "video", "netflix", "camera", "gallery",
                 "photos", "player", "podcast").any { it in key } -> "Media"
             listOf("game", "games", "minecraft", "roblox", "playgames", "pubg").any { it in key } -> "Games"
+            listOf("maps", "navigation", "waze").any { it in key } -> "Navigation"
             listOf("settings", "calculator", "clock", "calendar", "files", "filemanager",
-                "browser", "chrome", "maps", "weather", "mail", "gmail").any { it in key } -> "Tools"
+                "browser", "chrome", "weather", "mail", "gmail", "office", "docs").any { it in key } -> "Productivity"
             else -> "Other"
         }
     }
 
     val categoryCounts = apps.groupingBy { categoryFor(it) }.eachCount()
-    val categories = listOf("All") + listOf("Social", "Media", "Games", "Tools", "Other")
+    val categories = listOf("All") + listOf("Social", "Media", "Games", "Productivity", "Navigation", "Other")
         .filter { (categoryCounts[it] ?: 0) > 0 }
     LaunchedEffect(categories) {
         if (selectedCategory !in categories) selectedCategory = "All"
@@ -2401,7 +2429,11 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
                 contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 items(filteredApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
-                    IOSAppIcon(app, onClick = { onLaunch(app.packageName) })
+                    IOSAppIcon(
+                        app,
+                        onClick = { onLaunch(app.packageName) },
+                        onLongPress = { onAppInfo(app.packageName) }
+                    )
                 }
             }
         }
