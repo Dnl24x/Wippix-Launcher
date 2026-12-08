@@ -76,6 +76,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,6 +136,8 @@ data class UpdateUiState(
     val apkUrl: String? = null,
     val downloadedFilePath: String? = null
 )
+
+private val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
 
 private data class LatestRelease(
     val versionCode: Long,
@@ -699,6 +702,7 @@ private fun WippixLauncher(
             showLibrary -> "library"
             else -> "home"
         }
+        CompositionLocalProvider(LocalWippixWallpaper provides wallpaper) {
         AnimatedContent(
             targetState = activeScreen,
             transitionSpec = {
@@ -771,6 +775,7 @@ private fun WippixLauncher(
                     onHomePageAssignmentsChanged = onHomePageAssignmentsChanged
                 )
             }
+        }
         }
     }
 }
@@ -962,10 +967,8 @@ private fun IOSHomeScreen(
                     // Keep first-page widgets INSIDE page zero. Placing them outside
                     // the pager made the whole pager jump in size when currentPage changed.
                     if (visiblePage == 0) {
-                        Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(29.dp))
-                            .background(Brush.linearGradient(listOf(Color(0x65FFFFFF), Color(0x24FFFFFF), Color(0x42FFFFFF))))
-                            .border(1.dp, Color(0x75FFFFFF), RoundedCornerShape(29.dp))
-                            .padding(horizontal = 21.dp, vertical = 13.dp)) {
+                        LiquidGlassPanel(Modifier.fillMaxWidth().height(132.dp), RoundedCornerShape(29.dp)) {
+                            Box(Modifier.fillMaxSize().padding(horizontal = 21.dp, vertical = 13.dp)) {
                             Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                                 Text(dayText.uppercase(Locale.getDefault()), color = Color(0xEFFFFFFF), fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp)
@@ -978,6 +981,7 @@ private fun IOSHomeScreen(
                                 contentAlignment = Alignment.Center) {
                                 Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light)
                             }
+                        }
                         }
                         HomeWidgetsSection(
                             host = appWidgetHost, widgetIds = homeWidgetIds, editing = editing,
@@ -1081,12 +1085,10 @@ private fun IOSHomeScreen(
             }
         }
 
-        Row(Modifier.fillMaxWidth().height(82.dp).clip(RoundedCornerShape(31.dp))
-            .background(Brush.linearGradient(listOf(Color(0x8AFFFFFF), Color(0x35FFFFFF), Color(0x60FFFFFF))))
-            .border(1.dp, Color(0xA6FFFFFF), RoundedCornerShape(31.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .onGloballyPositioned { dockBounds = it.boundsInRoot() },
-            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        LiquidGlassPanel(Modifier.fillMaxWidth().height(82.dp)
+            .onGloballyPositioned { dockBounds = it.boundsInRoot() }, RoundedCornerShape(31.dp)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             repeat(4) { index ->
                 val app = dockApps.getOrNull(index)
                 if (app != null) {
@@ -1110,6 +1112,7 @@ private fun IOSHomeScreen(
                     }
                 }
             }
+        }
         }
         SwipeHandle(onSwipeUp = onOpenLibrary)
     }
@@ -1336,12 +1339,8 @@ private fun HomeWidgetsSection(
         widgetIds.forEach { widgetId ->
             val provider = remember(widgetId) { manager.getAppWidgetInfo(widgetId) }
             if (provider != null) {
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                        .background(Color(0x30FFFFFF))
-                        .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(22.dp))
-                        .padding(6.dp)
-                ) {
+                LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
+                    Box(Modifier.fillMaxWidth().padding(6.dp)) {
                     AndroidView(
                         factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
                         modifier = Modifier.fillMaxWidth()
@@ -1358,6 +1357,7 @@ private fun HomeWidgetsSection(
                                 tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                     }
+                }
                 }
             }
         }
@@ -1385,26 +1385,24 @@ private fun HomeWidgetsSection(
 private fun IOSMiniWidget(
     modifier: Modifier, eyebrow: String, title: String, subtitle: String, icon: ImageVector, heightDp: Float, onClick: () -> Unit
 ) {
-    Column(
-        modifier.height(heightDp.dp).clip(RoundedCornerShape(23.dp)).background(Color(0x42FFFFFF))
-            .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(23.dp)).clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
+    LiquidGlassPanel(modifier.height(heightDp.dp).clickable(onClick = onClick), RoundedCornerShape(23.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(subtitle, color = Color(0xDDEEF2F8), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         }
     }
 }
 
 @Composable
 private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(39.dp).clip(CircleShape).background(Color(0x45FFFFFF))
-        .border(1.dp, Color(0x70FFFFFF), CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center) {
+    LiquidGlassPanel(Modifier.size(39.dp).clickable(onClick = onClick), CircleShape) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(19.dp))
+        }
     }
 }
 
@@ -1793,27 +1791,14 @@ private fun DynamicIslandSettingsScreen(
 
 @Composable
 private fun DynamicIslandPill(widthDp: Float = 112f, heightDp: Float = 31f, modifier: Modifier = Modifier) {
-    Box(modifier.width(widthDp.dp).height(heightDp.dp).clip(RoundedCornerShape(50))
-        .background(Color(0xFF050506)).border(1.dp, Color(0xFF303136), RoundedCornerShape(50)))
+    LiquidGlassPanel(modifier.width(widthDp.dp).height(heightDp.dp), RoundedCornerShape(50)) {}
 }
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth()
-        .graphicsLayer {
-            shape = RoundedCornerShape(22.dp)
-            shadowElevation = 18.dp.toPx()
-            clip = true
-        }
-        .background(
-            Brush.linearGradient(
-                listOf(Color(0x4DFFFFFF), Color(0x08FFFFFF), Color(0x1C64AFFF))
-            )
-        )
-        .border(1.dp, Brush.linearGradient(
-            listOf(Color(0x66FFFFFF), Color(0x1AFFFFFF), Color(0x4DFFFFFF))
-        ), RoundedCornerShape(22.dp))
-        .animateContentSize(), content = content)
+    LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(), RoundedCornerShape(22.dp)) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
 }
 
 private val DesktopGlassShaderSource = """
@@ -1998,8 +1983,8 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
             IOSCircleButton(Icons.Default.Close, "Close App Library", onClose)
         }
 
-        Row(Modifier.fillMaxWidth().height(49.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x55FFFFFF))
-            .border(1.dp, Color(0x65FFFFFF), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp),
+        LiquidGlassPanel(Modifier.fillMaxWidth().height(49.dp), RoundedCornerShape(16.dp)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xDDEEF2F8), modifier = Modifier.size(18.dp))
             BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true,
@@ -2010,6 +1995,7 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
                 })
             if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White,
                 modifier = Modifier.size(18.dp).clickable { query = "" })
+        }
         }
 
         Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp).horizontalScroll(rememberScrollState()),
