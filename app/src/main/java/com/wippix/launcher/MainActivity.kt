@@ -10,6 +10,12 @@ import android.graphics.Canvas
 import android.graphics.BitmapFactory
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -50,6 +56,7 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +85,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
@@ -702,6 +712,7 @@ private fun WippixLauncher(
             when (screen) {
                 "island" -> DynamicIslandSettingsScreen(
                     enabled = dynamicIslandEnabled,
+                    wallpaper = wallpaper,
                     islandWidthDp = islandWidthDp,
                     islandHeightDp = islandHeightDp,
                     islandOffsetXDp = islandOffsetXDp,
@@ -1705,7 +1716,7 @@ private fun DockSettingsScreen(
 
 @Composable
 private fun DynamicIslandSettingsScreen(
-    enabled: Boolean, islandWidthDp: Float, islandHeightDp: Float,
+    enabled: Boolean, wallpaper: ImageBitmap?, islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit,
     onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
@@ -1717,7 +1728,7 @@ private fun DynamicIslandSettingsScreen(
         // The square sample uses the same material values and rim treatment as Wippix Desktop.
         Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            DesktopLiquidGlassSample()
+            DesktopLiquidGlassSample(wallpaper)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("WIPPIX DESKTOP MATERIAL", color = Color(0xEFFFFFFF), fontSize = 9.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
@@ -1805,8 +1816,89 @@ private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
         .animateContentSize(), content = content)
 }
 
+private val DesktopGlassShaderSource = """
+    uniform shader backdrop;
+    uniform float2 resolution;
+    uniform float2 origin;
+    uniform float cornerRadius;
+    uniform float glassPower;
+
+    float roundedBox(float2 p, float2 halfSize, float radius) {
+        float2 q = abs(p) - halfSize + radius;
+        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    }
+
+    half4 main(float2 p) {
+        float2 aspectP = (p - resolution * 0.5) / resolution.y;
+        float2 halfSize = float2(resolution.x * 0.5 / resolution.y, 0.5);
+        float d = roundedBox(aspectP, halfSize, cornerRadius / resolution.y);
+        float aa = max(fwidth(d) * 1.25, 0.0007);
+        float inside = 1.0 - smoothstep(-aa, aa, d);
+
+        float2 q = abs(aspectP) - halfSize + cornerRadius / resolution.y;
+        float2 outsideCorner = max(q, float2(0.0));
+        float2 sdfGradient;
+        if (length(outsideCorner) > 0.00001) {
+            sdfGradient = normalize(outsideCorner) * sign(aspectP);
+        } else if (q.x > q.y) {
+            sdfGradient = float2(sign(aspectP.x), 0.0);
+        } else {
+            sdfGradient = float2(0.0, sign(aspectP.y));
+        }
+        float2 surfaceNormal = normalize(sdfGradient + float2(0.000001));
+        float bevelDepthPx = max(-d * resolution.y, 0.0);
+        float bevelProfile = smoothstep(0.0, 4.0, bevelDepthPx)
+            * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx)) * inside;
+        float2 refractOffset = -surfaceNormal * (0.018 * glassPower * bevelProfile);
+
+        float2 screenPixel = origin + p;
+        half3 background = backdrop.eval(screenPixel).rgb;
+        half3 edgeRefracted = backdrop.eval(screenPixel + refractOffset * resolution.y).rgb;
+        half3 color = mix(background, edgeRefracted, inside * bevelProfile);
+
+        float bodyAmount = inside * 0.055;
+        color = mix(color, color * half3(0.84, 0.92, 1.045) + half3(0.014, 0.027, 0.048), bodyAmount);
+
+        float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
+        float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
+        color += half3(0.62, 0.76, 0.88) * reflection * inside * 0.085;
+
+        float rim = 1.0 - smoothstep(aa, aa + 0.0028, abs(d));
+        float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
+        float upperHighlight = pow(facingLight, 7.0) * rim;
+        float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
+        color += half3(0.82, 0.94, 1.0) * upperHighlight * 0.34;
+        color -= half3(0.10, 0.15, 0.20) * lowerShade * 0.13;
+        float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
+        color += half3(0.30, 0.43, 0.53) * innerBevel * 0.075;
+        return half4(clamp(color, half3(0.0), half3(1.0)), 1.0);
+    }
+""".trimIndent()
+
 @Composable
-private fun DesktopLiquidGlassSample() {
+private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
+    val context = LocalContext.current
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val shader = remember(wallpaper) {
+        if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
+        else runCatching {
+            val bitmap = wallpaper.asAndroidBitmap()
+            val metrics = context.resources.displayMetrics
+            val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val matrix = Matrix().apply {
+                setScale(
+                    bitmap.width / metrics.widthPixels.toFloat().coerceAtLeast(1f),
+                    bitmap.height / metrics.heightPixels.toFloat().coerceAtLeast(1f)
+                )
+            }
+            bitmapShader.setLocalMatrix(matrix)
+            RuntimeShader(DesktopGlassShaderSource).apply {
+                setInputShader("backdrop", bitmapShader)
+                setFloatUniform("glassPower", 0.64f)
+            }
+        }.getOrNull()
+    }
+
     Box(
         Modifier.size(88.dp)
             .graphicsLayer {
@@ -1831,10 +1923,25 @@ private fun DesktopLiquidGlassSample() {
                 RoundedCornerShape(23.dp)
             )
     ) {
+        androidx.compose.foundation.Canvas(
+            Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
+        ) {
+            val current = shader
+            if (current != null && Build.VERSION.SDK_INT >= 33) {
+                val radius = 23.dp.toPx()
+                current.setFloatUniform("resolution", size.width, size.height)
+                current.setFloatUniform("origin", origin.x, origin.y)
+                current.setFloatUniform("cornerRadius", radius)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRoundRect(
+                        RectF(0f, 0f, size.width, size.height), radius, radius, paint
+                    )
+                }
+            }
+        }
         Box(Modifier.fillMaxWidth().height(2.dp)
             .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xA6FFFFFF), Color.Transparent))))
-        Box(Modifier.align(Alignment.BottomEnd).size(34.dp)
-            .background(Brush.radialGradient(listOf(Color(0x2D9ACFFF), Color.Transparent))))
     }
 }
 
