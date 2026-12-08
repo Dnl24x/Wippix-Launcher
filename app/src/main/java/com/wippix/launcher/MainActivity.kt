@@ -152,6 +152,28 @@ data class UpdateUiState(
 private val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
 private val LocalWippixIconAppearance = compositionLocalOf { "Keep Current Icons" }
 
+private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graphics.ColorFilter? {
+    val tint = when (appearance) {
+        "Light Icons" -> Color.White
+        "Dark Icons" -> Color(0xFF17191F)
+        "Tinted · Blue" -> Color(0xFF7CA7FF)
+        "Tinted · Violet" -> Color(0xFFB69AFF)
+        "Tinted · Mint" -> Color(0xFF75E0C0)
+        "Tinted · Rose" -> Color(0xFFFF9AB5)
+        else -> return null
+    }
+    val r = tint.red
+    val g = tint.green
+    val b = tint.blue
+    val matrix = androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+        0.299f * r, 0.587f * r, 0.114f * r, 0f, 0f,
+        0.299f * g, 0.587f * g, 0.114f * g, 0f, 0f,
+        0.299f * b, 0.587f * b, 0.114f * b, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f
+    ))
+    return androidx.compose.ui.graphics.ColorFilter.colorMatrix(matrix)
+}
+
 private data class LatestRelease(
     val versionCode: Long,
     val versionName: String,
@@ -1526,7 +1548,8 @@ private fun IOSHomeScreen(
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color(0x22FFFFFF))
                         .padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(32.dp))
+                            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(32.dp),
+                                colorFilter = wippixIconColorFilter(LocalWippixIconAppearance.current))
                             Text(app.label, color = Color.White, fontSize = 12.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text("Page ${currentPage + 1}", color = Color(0xDDEEF2F8), fontSize = 10.sp)
@@ -1656,7 +1679,8 @@ private fun IOSFolderIcon(
                 val x = if (index % 2 == 0) 0.dp else 22.dp
                 val y = if (index < 2) 0.dp else 22.dp
                 Image(bitmap = app.icon, contentDescription = null,
-                    modifier = Modifier.offset(x = x, y = y).size(20.dp).clip(RoundedCornerShape(5.dp)))
+                    modifier = Modifier.offset(x = x, y = y).size(20.dp).clip(RoundedCornerShape(5.dp)),
+                    colorFilter = wippixIconColorFilter(LocalWippixIconAppearance.current))
             }
         }
         Text(folder.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
@@ -1757,7 +1781,8 @@ private fun IOSAppIcon(
     onLongPress: () -> Unit = {}
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
-    val iOSInspiredIcons = iconAppearance == "Wippix iOS-inspired appearance"
+    val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
+    val iconColorFilter = wippixIconColorFilter(iconAppearance)
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
@@ -1805,7 +1830,8 @@ private fun IOSAppIcon(
                 modifier = Modifier.size(53.dp).clip(
                     if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(7.dp)
                 ),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                colorFilter = iconColorFilter)
             if (editing) {
                 Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(CircleShape)
                     .background(Color(0xFF0A84FF)).border(1.dp, Color.White, CircleShape))
@@ -1824,7 +1850,8 @@ private fun IOSDockApp(
     onMove: (Offset) -> Unit
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
-    val iOSInspiredIcons = iconAppearance == "Wippix iOS-inspired appearance"
+    val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
+    val iconColorFilter = wippixIconColorFilter(iconAppearance)
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
@@ -1873,7 +1900,8 @@ private fun IOSDockApp(
             modifier = Modifier.size(55.dp).clip(
                 if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(10.dp)
             ),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            colorFilter = iconColorFilter)
     }
 }
 
@@ -1998,10 +2026,36 @@ private fun SettingsScreen(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text("App icon appearance", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    listOf("Keep Current Icons", "Wippix iOS-inspired appearance").forEach { option ->
+                    Text("Choose a launcher-wide icon treatment. Tinted styles preserve the icon's shading while applying a single colour.",
+                        color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
+                    listOf(
+                        "Keep Current Icons",
+                        "Wippix iOS-inspired appearance",
+                        "Light Icons",
+                        "Dark Icons",
+                        "Tinted · Blue",
+                        "Tinted · Violet",
+                        "Tinted · Mint",
+                        "Tinted · Rose"
+                    ).forEach { option ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .clickable { onIconAppearanceChanged(option) }
                             .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(27.dp).clip(RoundedCornerShape(8.dp))
+                                .background(when (option) {
+                                    "Light Icons" -> Color(0xFFECEFF4)
+                                    "Dark Icons" -> Color(0xFF343943)
+                                    "Tinted · Blue" -> Color(0xFF7CA7FF)
+                                    "Tinted · Violet" -> Color(0xFFB69AFF)
+                                    "Tinted · Mint" -> Color(0xFF75E0C0)
+                                    "Tinted · Rose" -> Color(0xFFFF9AB5)
+                                    else -> Color(0x33FFFFFF)
+                                }), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Apps, contentDescription = null,
+                                    tint = if (option == "Dark Icons") Color.White else Color(0xFF20232A),
+                                    modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Text(option, color = Color(0xDDEEF2F8), fontSize = 12.sp,
                                 modifier = Modifier.weight(1f))
                             Text(if (iconAppearance == option) "✓" else "○",
@@ -2417,7 +2471,8 @@ private fun DockSettingsScreen(
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(39.dp))
+                    Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(39.dp),
+                        colorFilter = wippixIconColorFilter(LocalWippixIconAppearance.current))
                     Text(app.label, color = Color.White, fontSize = 13.sp,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Switch(
