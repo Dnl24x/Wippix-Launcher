@@ -19,6 +19,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -177,7 +178,7 @@ class MainActivity : ComponentActivity() {
     private var appOrder by mutableStateOf(emptyList<String>())
     private var dockPackages by mutableStateOf(emptyList<String>())
     private var dockConfigured by mutableStateOf(false)
-    private var homeWidgetHeightDp by mutableFloatStateOf(83f)
+    private var homeWidgetHeightDp by mutableFloatStateOf(120f)
     private var homeFolders by mutableStateOf(emptyList<HomeFolder>())
     private var homePageCount by mutableIntStateOf(1)
     private var homePageAssignments by mutableStateOf(emptyMap<String, Int>())
@@ -212,7 +213,7 @@ class MainActivity : ComponentActivity() {
         appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockPackages = islandPrefs.getString("dock_packages", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockConfigured = islandPrefs.getBoolean("dock_configured", false)
-        homeWidgetHeightDp = islandPrefs.getFloat("home_widget_height", 83f)
+        homeWidgetHeightDp = islandPrefs.getFloat("home_widget_height", 120f).coerceIn(100f, 230f)
         homeWidgetIds = islandPrefs.getString("home_widget_ids", "").orEmpty()
             .split(",").mapNotNull { it.toIntOrNull() }
         homePageCount = islandPrefs.getInt("home_page_count", 1).coerceAtLeast(1)
@@ -1593,7 +1594,7 @@ private fun HomeWidgetsSection(
                     AndroidView(
                         factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
                         modifier = Modifier.fillMaxWidth()
-                            .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(320).dp)
+                            .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(230).dp)
                     )
                     if (editing) {
                         Box(
@@ -1795,6 +1796,7 @@ private fun SettingsScreen(
     onResetWallpaper: () -> Unit,
     onApplyLockScreenWallpaper: () -> Unit
 ) {
+    val context = LocalContext.current
     val actionLabel = when {
         updateState.isBusy -> "Checking for Updates…"
         updateState.downloadedFilePath != null -> "Install Update"
@@ -1921,7 +1923,7 @@ private fun SettingsScreen(
                         Text("Widget size", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text("${homeWidgetHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                     }
-                    Slider(value = homeWidgetHeightDp.coerceIn(100f, 320f), onValueChange = onWidgetHeightChanged, valueRange = 100f..320f)
+                    Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f)
                     Text("Set the preferred height for Android widgets on your first page. Each widget keeps its provider's minimum size.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
                 }
             }
@@ -1931,6 +1933,18 @@ private fun SettingsScreen(
             Text("SYSTEM", color = Color(0xE8FFFFFF), fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
+                IOSSettingsRow(Icons.Default.Home, Color(0xFF0A84FF),
+                    "Default Home App", "Choose Wippix as your Android launcher",
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                    })
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                IOSSettingsRow(Icons.Default.Apps, Color(0xFF8E8E93),
+                    "Manage Installed Apps", "${apps.size} launchable apps · Android app settings",
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) }
+                    })
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 IOSSettingsRow(Icons.Default.SystemUpdate, Color(0xFF3478F6),
                     "Software Update", "Version $appVersion")
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
@@ -1972,6 +1986,21 @@ private fun SettingsScreen(
 @Composable
 private fun ControlCentreScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    val maxMusicVolume = remember(audioManager) {
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    }
+    var musicVolume by remember(audioManager) {
+        mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat())
+    }
+    val canWriteBrightness = Settings.System.canWrite(context)
+    var brightness by remember(context) {
+        mutableFloatStateOf(runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS).toFloat()
+        }.getOrDefault(128f).coerceIn(0f, 255f))
+    }
     fun openSystemPanel(action: String) {
         runCatching { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
@@ -2007,6 +2036,57 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
             IOSSettingsRow(Icons.Default.VolumeUp, Color(0xFF8B7CFF), "Sound & vibration",
                 "Adjust system volume and sound", onClick = { openSystemPanel(Settings.ACTION_SOUND_SETTINGS) })
+        }
+        IOSSettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Brightness6, contentDescription = null, tint = Color.White,
+                        modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Brightness", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    Text("${(brightness / 255f * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                }
+                Slider(
+                    value = brightness,
+                    onValueChange = { value ->
+                        brightness = value
+                        if (canWriteBrightness) {
+                            runCatching { Settings.System.putInt(context.contentResolver,
+                                Settings.System.SCREEN_BRIGHTNESS, value.toInt()) }
+                        }
+                    },
+                    valueRange = 0f..255f,
+                    enabled = canWriteBrightness
+                )
+                if (!canWriteBrightness) {
+                    Text("Allow Wippix to modify system settings to control brightness.",
+                        color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0A84FF)).clickable {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")))
+                            }
+                        }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
+                        Text("Allow Brightness Control", color = Color.White, fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = Color.White,
+                        modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Media Volume", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    Text("${musicVolume.toInt()}/$maxMusicVolume", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                }
+                Slider(value = musicVolume, onValueChange = { value ->
+                    musicVolume = value
+                    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0) }
+                }, valueRange = 0f..maxMusicVolume.toFloat())
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("QUICK ACTIONS", color = Color.White, fontSize = 10.sp,
