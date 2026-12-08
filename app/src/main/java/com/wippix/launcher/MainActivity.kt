@@ -998,7 +998,7 @@ private fun IOSHomeScreen(
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = 19.dp)
-            .pointerInput(onOpenLibrary) {
+            .pointerInput(onOpenLibrary, onOpenControlCentre) {
                 var verticalDistance = 0f
                 detectVerticalDragGestures(
                     onVerticalDrag = { change, amount ->
@@ -1007,6 +1007,7 @@ private fun IOSHomeScreen(
                     },
                     onDragEnd = {
                         if (verticalDistance < -72.dp.toPx()) onOpenLibrary()
+                        else if (verticalDistance > 72.dp.toPx()) onOpenControlCentre()
                         verticalDistance = 0f
                     },
                     onDragCancel = { verticalDistance = 0f }
@@ -1057,6 +1058,7 @@ private fun IOSHomeScreen(
                         }
                         HomeWidgetsSection(
                             host = appWidgetHost, widgetIds = homeWidgetIds, editing = editing,
+                            widgetHeightDp = homeWidgetHeightDp,
                             onAddWidget = onAddWidget, onRemoveWidget = onRemoveWidget
                         )
                     }
@@ -1399,6 +1401,7 @@ private fun HomeWidgetsSection(
     host: AppWidgetHost,
     widgetIds: List<Int>,
     editing: Boolean,
+    widgetHeightDp: Float,
     onAddWidget: () -> Unit,
     onRemoveWidget: (Int) -> Unit
 ) {
@@ -1413,7 +1416,7 @@ private fun HomeWidgetsSection(
                     AndroidView(
                         factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
                         modifier = Modifier.fillMaxWidth()
-                            .height(provider.minHeight.coerceAtLeast(100).coerceAtMost(230).dp)
+                            .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(320).dp)
                     )
                     if (editing) {
                         Box(
@@ -1688,8 +1691,8 @@ private fun SettingsScreen(
                         Text("Widget size", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text("${homeWidgetHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                     }
-                    Slider(value = homeWidgetHeightDp, onValueChange = onWidgetHeightChanged, valueRange = 65f..145f)
-                    Text("Resize the two first-page widgets. Your choice is saved automatically.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+                    Slider(value = homeWidgetHeightDp.coerceIn(100f, 320f), onValueChange = onWidgetHeightChanged, valueRange = 100f..320f)
+                    Text("Set the preferred height for Android widgets on your first page. Each widget keeps its provider's minimum size.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
                 }
             }
         }
