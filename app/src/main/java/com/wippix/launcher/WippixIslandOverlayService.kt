@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
@@ -36,6 +37,8 @@ class WippixIslandOverlayService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var receiverRegistered = false
     private var expanded = false
+    private var idleWidthDp = IDLE_WIDTH
+    private var idleHeightDp = IDLE_HEIGHT
     private var currentPackage = ""
     private var currentTitle = ""
     private var currentMessage = ""
@@ -151,10 +154,36 @@ class WippixIslandOverlayService : Service() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         root.addView(compactDot, FrameLayout.LayoutParams(dp(7), dp(7), Gravity.CENTER))
-        root.setOnClickListener { openCurrentApp() }
+        var touchStartY = 0f
+        root.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchStartY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val deltaY = event.rawY - touchStartY
+                    if (kotlin.math.abs(deltaY) > dp(24)) {
+                        if (deltaY < 0f) collapseIsland() else if (!expanded) expandIsland()
+                    } else if (!expanded) {
+                        if (currentTitle.isNotBlank() || chargingText.isNotBlank()) expandIsland()
+                    } else {
+                        openCurrentApp()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
         island = root
+        val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        idleWidthDp = islandPrefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat())
+            .toInt().coerceIn(88, 150)
+        idleHeightDp = islandPrefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat())
+            .toInt().coerceIn(23, 40)
         params = WindowManager.LayoutParams(
-            dp(IDLE_WIDTH), dp(IDLE_HEIGHT),
+            dp(idleWidthDp), dp(idleHeightDp),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -162,7 +191,8 @@ class WippixIslandOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(5)
+            x = dp(islandPrefs.getFloat("dynamic_island_x", 0f).toInt())
+            y = dp(5 + islandPrefs.getFloat("dynamic_island_y", 0f).toInt())
         }
         runCatching { windowManager.addView(root, params) }.onFailure { stopSelf() }
     }
@@ -249,7 +279,7 @@ class WippixIslandOverlayService : Service() {
             row.visibility = View.GONE
             compactDot.visibility = View.VISIBLE
         }.start()
-        animateSize(target.width, dp(IDLE_WIDTH), target.height, dp(IDLE_HEIGHT), 360L)
+        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 360L)
     }
 
     private fun animateSize(fromW: Int, toW: Int, fromH: Int, toH: Int, duration: Long, end: (() -> Unit)? = null) {

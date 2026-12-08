@@ -150,6 +150,7 @@ data class UpdateUiState(
 )
 
 private val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
+private val LocalWippixIconAppearance = compositionLocalOf { "Keep Current Icons" }
 
 private data class LatestRelease(
     val versionCode: Long,
@@ -171,6 +172,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var dynamicIslandEnabled by mutableStateOf(false)
+    private var setupRequired by mutableStateOf(false)
+    private var iconAppearance by mutableStateOf("Keep Current Icons")
     private var islandWidthDp by mutableFloatStateOf(112f)
     private var islandHeightDp by mutableFloatStateOf(31f)
     private var islandOffsetXDp by mutableFloatStateOf(0f)
@@ -203,6 +206,8 @@ class MainActivity : ComponentActivity() {
 
         refreshWallpaper()
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        setupRequired = islandPrefs.getString("setup_completed_version", "") != "0.3.0"
+        iconAppearance = islandPrefs.getString("icon_appearance_choice", "Keep Current Icons") ?: "Keep Current Icons"
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
         islandNotificationTitle = islandPrefs.getString("island_notification_title", "").orEmpty()
         islandNotificationText = islandPrefs.getString("island_notification_text", "").orEmpty()
@@ -237,6 +242,21 @@ class MainActivity : ComponentActivity() {
                 wallpaper = wallpaperImage,
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
+                setupRequired = setupRequired,
+                onSetupFinished = { iconChoice ->
+                    islandPrefs.edit()
+                        .putString("setup_completed_version", "0.3.0")
+                        .putString("icon_appearance_choice", iconChoice)
+                        .apply()
+                    iconAppearance = iconChoice
+                    setupRequired = false
+                },
+                onChooseBuiltinWallpaper = ::applyBuiltinWallpaper,
+                iconAppearance = iconAppearance,
+                onIconAppearanceChanged = { appearance ->
+                    iconAppearance = appearance
+                    islandPrefs.edit().putString("icon_appearance_choice", appearance).apply()
+                },
                 dynamicIslandEnabled = dynamicIslandEnabled,
                 islandNotificationTitle = islandNotificationTitle,
                 islandNotificationText = islandNotificationText,
@@ -399,6 +419,30 @@ class MainActivity : ComponentActivity() {
             .onFailure { appWidgetHost.deleteAppWidgetId(widgetId) }
     }
 
+    private fun applyBuiltinWallpaper() {
+        runCatching {
+            val width = 1080
+            val height = 2400
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f, 0f, width.toFloat(), height.toFloat(),
+                    intArrayOf(0xFF8CC8E8.toInt(), 0xFF425F91.toInt(), 0xFF171D35.toInt()),
+                    null, Shader.TileMode.CLAMP
+                )
+            }
+            Canvas(bitmap).drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            val file = File(filesDir, "wippix-aurora-wallpaper.png")
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                .putString("custom_wallpaper_path", file.absolutePath)
+                .remove("custom_wallpaper_uri")
+                .apply()
+            refreshWallpaper()
+        }
+    }
+
     private fun pickWallpaper() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -410,22 +454,27 @@ class MainActivity : ComponentActivity() {
 
     private fun resetWallpaper() {
         getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
-            .remove("custom_wallpaper_uri").apply()
+            .remove("custom_wallpaper_uri")
+            .remove("custom_wallpaper_path")
+            .apply()
         refreshWallpaper()
     }
 
     private fun applyLockScreenWallpaper() {
         runCatching {
-            val savedUri = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-                .getString("custom_wallpaper_uri", null)?.let(Uri::parse)
-                ?: throw IllegalStateException("Choose a Wippix wallpaper first.")
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            var sampleSize = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 4096) sampleSize *= 2
-            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = contentResolver.openInputStream(savedUri)?.use {
-                BitmapFactory.decodeStream(it, null, options)
+            val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+            val savedPath = prefs.getString("custom_wallpaper_path", null)
+            val bitmap = if (!savedPath.isNullOrBlank()) {
+                BitmapFactory.decodeFile(savedPath)
+            } else {
+                val savedUri = prefs.getString("custom_wallpaper_uri", null)?.let(Uri::parse)
+                    ?: throw IllegalStateException("Choose a Wippix wallpaper first.")
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sampleSize = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 4096) sampleSize *= 2
+                val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it, null, options) }
             } ?: throw IllegalStateException("Couldn't read that image.")
             WallpaperManager.getInstance(this).setBitmap(bitmap, null, true, WallpaperManager.FLAG_LOCK)
         }
@@ -444,7 +493,9 @@ class MainActivity : ComponentActivity() {
                         contentResolver.takePersistableUriPermission(uri, flags)
                     }
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
-                        .putString("custom_wallpaper_uri", uri.toString()).apply()
+                        .putString("custom_wallpaper_uri", uri.toString())
+                        .remove("custom_wallpaper_path")
+                        .apply()
                     refreshWallpaper()
                 }
             }
@@ -493,8 +544,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadCurrentWallpaper(): ImageBitmap? = runCatching {
-        val savedUri = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-            .getString("custom_wallpaper_uri", null)?.let(Uri::parse)
+        val wallpaperPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        val savedPath = wallpaperPrefs.getString("custom_wallpaper_path", null)
+        if (!savedPath.isNullOrBlank()) {
+            val local = BitmapFactory.decodeFile(savedPath)
+            if (local != null) return local.asImageBitmap()
+        }
+        val savedUri = wallpaperPrefs.getString("custom_wallpaper_uri", null)?.let(Uri::parse)
         if (savedUri != null) {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(savedUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -819,6 +875,11 @@ private fun WippixLauncher(
     wallpaper: ImageBitmap?,
     updateState: UpdateUiState,
     appVersion: String,
+    setupRequired: Boolean,
+    onSetupFinished: (String) -> Unit,
+    onChooseBuiltinWallpaper: () -> Unit,
+    iconAppearance: String,
+    onIconAppearanceChanged: (String) -> Unit,
     dynamicIslandEnabled: Boolean,
     islandNotificationTitle: String,
     islandNotificationText: String,
@@ -857,8 +918,12 @@ private fun WippixLauncher(
     var showSettings by remember { mutableStateOf(false) }
     var showDynamicIslandSettings by remember { mutableStateOf(false) }
     var showDockSettings by remember { mutableStateOf(false) }
+    var showLockScreenSettings by remember { mutableStateOf(false) }
     var showControlCentre by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val animationPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var reduceMotionSetting by remember { mutableStateOf(animationPrefs.getBoolean("reduce_motion", false)) }
+    var animationSpeedSetting by remember { mutableFloatStateOf(animationPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
 
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
@@ -873,18 +938,26 @@ private fun WippixLauncher(
             showDynamicIslandSettings -> "island"
             showControlCentre -> "control-centre"
             showDockSettings -> "dock-settings"
+            showLockScreenSettings -> "lock-screen"
             showSettings -> "settings"
             showLibrary -> "library"
             else -> "home"
         }
-        CompositionLocalProvider(LocalWippixWallpaper provides wallpaper) {
+        CompositionLocalProvider(
+            LocalWippixWallpaper provides wallpaper,
+            LocalWippixIconAppearance provides iconAppearance
+        ) {
         AnimatedContent(
             targetState = activeScreen,
             transitionSpec = {
-                (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.965f, animationSpec = tween(260, easing = FastOutSlowInEasing))) togetherWith
-                    (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                        scaleOut(targetScale = 0.985f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
+                if (reduceMotionSetting) {
+                    fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                } else {
+                    (fadeIn(tween((210 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.965f, animationSpec = tween((260 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing))) togetherWith
+                        (fadeOut(tween((150 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.985f, animationSpec = tween((180 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)))
+                }
             },
             label = "liquid-glass-screen-transitions"
         ) { screen ->
@@ -910,12 +983,23 @@ private fun WippixLauncher(
                     onSelectionChanged = onDockPackagesChanged,
                     onBack = { showDockSettings = false }
                 )
+                "lock-screen" -> LockScreenCustomizer(
+                    wallpaper = wallpaper,
+                    onBack = { showLockScreenSettings = false }
+                )
                 "settings" -> SettingsScreen(
                     apps = apps,
                     dockPackages = dockPackages,
                     homeWidgetHeightDp = homeWidgetHeightDp,
                     onWidgetHeightChanged = onWidgetHeightChanged,
                     onOpenDockSettings = { showDockSettings = true },
+                    onOpenLockScreenSettings = { showLockScreenSettings = true },
+                    iconAppearance = iconAppearance,
+                    onIconAppearanceChanged = onIconAppearanceChanged,
+                    onMotionSettingsChanged = { reduce, speed ->
+                        reduceMotionSetting = reduce
+                        animationSpeedSetting = speed
+                    },
                     appVersion = appVersion,
                     updateState = updateState,
                     dynamicIslandEnabled = dynamicIslandEnabled,
@@ -970,6 +1054,13 @@ private fun WippixLauncher(
                 )
             }
         }
+        }
+        if (setupRequired) {
+            SetupWizardOverlay(
+                onPickWallpaper = onPickWallpaper,
+                onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
+                onFinished = onSetupFinished
+            )
         }
     }
 }
@@ -1665,6 +1756,8 @@ private fun IOSAppIcon(
     onMove: (Offset) -> Unit = {},
     onLongPress: () -> Unit = {}
 ) {
+    val iconAppearance = LocalWippixIconAppearance.current
+    val iOSInspiredIcons = iconAppearance == "Wippix iOS-inspired appearance"
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
@@ -1708,7 +1801,10 @@ private fun IOSAppIcon(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
-            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(53.dp),
+            Image(bitmap = app.icon, contentDescription = app.label,
+                modifier = Modifier.size(53.dp).clip(
+                    if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(7.dp)
+                ),
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit)
             if (editing) {
                 Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(CircleShape)
@@ -1727,6 +1823,8 @@ private fun IOSDockApp(
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
     onMove: (Offset) -> Unit
 ) {
+    val iconAppearance = LocalWippixIconAppearance.current
+    val iOSInspiredIcons = iconAppearance == "Wippix iOS-inspired appearance"
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
@@ -1772,7 +1870,9 @@ private fun IOSDockApp(
         contentAlignment = Alignment.Center
     ) {
         Image(bitmap = app.icon, contentDescription = app.label,
-            modifier = Modifier.size(55.dp).clip(RoundedCornerShape(15.dp)),
+            modifier = Modifier.size(55.dp).clip(
+                if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(10.dp)
+            ),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit)
     }
 }
@@ -1784,6 +1884,10 @@ private fun SettingsScreen(
     homeWidgetHeightDp: Float,
     onWidgetHeightChanged: (Float) -> Unit,
     onOpenDockSettings: () -> Unit,
+    onOpenLockScreenSettings: () -> Unit,
+    iconAppearance: String,
+    onIconAppearanceChanged: (String) -> Unit,
+    onMotionSettingsChanged: (Boolean, Float) -> Unit,
     appVersion: String,
     updateState: UpdateUiState,
     dynamicIslandEnabled: Boolean,
@@ -1797,6 +1901,18 @@ private fun SettingsScreen(
     onApplyLockScreenWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
+    val settingsPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var reduceMotion by remember { mutableStateOf(settingsPrefs.getBoolean("reduce_motion", false)) }
+    var animationSpeed by remember { mutableFloatStateOf(settingsPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    val notificationGroups = remember(showDiagnostics) {
+        val history = runCatching { JSONArray(settingsPrefs.getString("notification_history", "[]")) }
+            .getOrDefault(JSONArray())
+        val items = (0 until history.length()).mapNotNull { history.optJSONObject(it) }
+        items.groupBy { it.optString("app").ifBlank { "Other" } }
+            .toList()
+            .sortedByDescending { (_, group) -> group.maxOfOrNull { it.optLong("posted_at") } ?: 0L }
+    }
     val actionLabel = when {
         updateState.isBusy -> "Checking for Updates…"
         updateState.downloadedFilePath != null -> "Install Update"
@@ -1822,6 +1938,17 @@ private fun SettingsScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
                 Text("Settings", color = Color.White, fontSize = 30.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)            }
+        }
+
+        LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp)) {
+            Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("WIPPIX LAUNCHER", color = Color(0xFFB9D9FF), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.1.sp)
+                Text("Wippix Settings", color = Color.White, fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+                Text("Version " + appVersion + "  ·  TEST · WORK IN PROGRESS · ALPHA STAGE",
+                    color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1868,6 +1995,22 @@ private fun SettingsScreen(
             Text("APPEARANCE", color = Color(0xE8FFFFFF), fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("App icon appearance", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    listOf("Keep Current Icons", "Wippix iOS-inspired appearance").forEach { option ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .clickable { onIconAppearanceChanged(option) }
+                            .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(option, color = Color(0xDDEEF2F8), fontSize = 12.sp,
+                                modifier = Modifier.weight(1f))
+                            Text(if (iconAppearance == option) "✓" else "○",
+                                color = if (iconAppearance == option) Color(0xFF8FC5FF) else Color(0x88FFFFFF),
+                                fontSize = 14.sp)
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onPickWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1898,6 +2041,10 @@ private fun SettingsScreen(
             Text("LOCK SCREEN", color = Color(0xE8FFFFFF), fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
+                IOSSettingsRow(Icons.Default.Lock, Color(0xFF3478F6),
+                    "Customise Lock Screen", "Clock styles, stretch, glass and companion widgets",
+                    onClick = onOpenLockScreenSettings)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onApplyLockScreenWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1926,6 +2073,108 @@ private fun SettingsScreen(
                     Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f)
                     Text("Set the preferred height for Android widgets on your first page. Each widget keeps its provider's minimum size.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
                 }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("ANIMATIONS & MOTION", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Reduce Motion", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Reduce decorative movement and transitions", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    }
+                    Switch(checked = reduceMotion, onCheckedChange = {
+                        reduceMotion = it
+                        settingsPrefs.edit().putBoolean("reduce_motion", it).apply()
+                        onMotionSettingsChanged(reduceMotion, animationSpeed)
+                    })
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Animation Speed", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text((animationSpeed * 100).toInt().toString() + "%", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    }
+                    Slider(value = animationSpeed, onValueChange = {
+                        animationSpeed = it
+                        settingsPrefs.edit().putFloat("animation_speed", it).apply()
+                        onMotionSettingsChanged(reduceMotion, animationSpeed)
+                    }, valueRange = 0.5f..1.5f)
+                    Text("Saved as a preference; individual existing transitions still need to be wired to it.",
+                        color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("ACCOUNT", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                IOSSettingsRow(Icons.Default.AccountCircle, Color(0xFF5865F2),
+                    "Discord", "Optional sign-in · Backend integration not configured")
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("DIAGNOSTICS", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                IOSSettingsRow(Icons.Default.Info, Color(0xFF30A46C),
+                    "Wippix Logs", if (showDiagnostics) "Hide local diagnostics" else "View launcher information",
+                    onClick = { showDiagnostics = !showDiagnostics })
+                if (showDiagnostics) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Launcher version: " + appVersion, color = Color.White, fontSize = 11.sp)
+                        Text("Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")",
+                            color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text("Launchable apps: " + apps.size, color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text("Overlay permission: " + if (Settings.canDrawOverlays(context)) "Granted" else "Not granted",
+                            color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                        val notificationCount = notificationGroups.sumOf { it.second.size }
+                        Text("Notifications · $notificationCount active · grouped by app",
+                            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        if (notificationGroups.isEmpty()) {
+                            Text("No active notifications have been captured.",
+                                color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                        }
+                        notificationGroups.forEach { (appName, group) ->
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+                                    .background(Color(0x22FFFFFF)).padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(appName, color = Color.White, fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Text(group.size.toString(), color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                                }
+                                group.sortedByDescending { it.optLong("posted_at") }.take(4).forEach { item ->
+                                    Text(item.optString("title").ifBlank { appName },
+                                        color = Color(0xF0FFFFFF), fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium, maxLines = 1)
+                                    val message = item.optString("text")
+                                    if (message.isNotBlank()) {
+                                        Text(message, color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                                            lineHeight = 14.sp, maxLines = 2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                IOSSettingsRow(Icons.Default.BugReport, Color(0xFFFF9F0A),
+                    "Report a Bug", "Open the Wippix issue tracker",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/Dnl24x/Wippix-Launcher/issues/new")))
+                        }
+                    })
             }
         }
 

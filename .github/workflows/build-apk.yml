@@ -94,8 +94,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.0-build-${{ github.run_number }}
-          name: Wippix Launcher 0.2.0 (build ${{ github.run_number }})
+          tag_name: v0.3.0-build-${{ github.run_number }}
+          name: Wippix Launcher 0.3.0 (build ${{ github.run_number }})
           body: |
             Automated Wippix Launcher update.
             Build: ${{ github.run_number }}
