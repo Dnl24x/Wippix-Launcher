@@ -1111,6 +1111,10 @@ private fun IOSHomeScreen(
     var showGridSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val gridPrefs = remember(context) { context.getSharedPreferences("wippix_settings", android.content.Context.MODE_PRIVATE) }
+    var dockIconSize by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_icon_size", 55f).coerceIn(42f, 58f)) }
+    var dockSpacing by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_spacing", 5f).coerceIn(0f, 10f)) }
+    var dockOpacity by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_opacity", 0.92f).coerceIn(0.55f, 1f)) }
+    var dockCorner by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
@@ -1424,13 +1428,15 @@ private fun IOSHomeScreen(
         Box(Modifier.fillMaxWidth().height(96.dp)
             .onGloballyPositioned { dockBounds = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
             // A floating, inset dock with a brighter optical rim and a soft inner glow.
-            Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(88.dp)) {
-                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(34.dp), dockStyle = true) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(88.dp)
+                .graphicsLayer { alpha = dockOpacity }) {
+                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true) {
                     Box(Modifier.fillMaxSize()) {
                         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.78f).height(22.dp)
                             .background(Brush.verticalGradient(listOf(Color(0x24FFFFFF), Color.Transparent))))
-                        Row(Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically) {
                             repeat(4) { index ->
                                 val app = dockApps.getOrNull(index)
                                 if (app != null) {
@@ -1438,10 +1444,11 @@ private fun IOSHomeScreen(
                                         app = app,
                                         onLaunch = onLaunch,
                                         onPosition = { appBounds["dock:${app.packageName}"] = it },
-                                        onMove = { delta -> finishDockAppMove(app.packageName, delta) }
+                                        onMove = { delta -> finishDockAppMove(app.packageName, delta) },
+                                        iconSize = dockIconSize
                                     )
                                 } else {
-                                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(21.dp))
+                                    Box(Modifier.size((dockIconSize + 13f).dp).clip(RoundedCornerShape((dockCorner * 0.62f).dp))
                                         .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x12FFFFFF))))
                                         .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(21.dp))
                                         .clickable(onClick = onOpenSettings),
@@ -1847,7 +1854,8 @@ private fun IOSDockApp(
     app: LauncherApp,
     onLaunch: (String) -> Unit,
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
-    onMove: (Offset) -> Unit
+    onMove: (Offset) -> Unit,
+    iconSize: Float = 55f
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
     val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
@@ -1870,7 +1878,7 @@ private fun IOSDockApp(
         label = "dock-icon-press-and-drag-scale"
     )
     Box(
-        Modifier.size(68.dp)
+        Modifier.size((iconSize + 13f).dp)
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .clickable(interactionSource = interactionSource, indication = null,
                 onClick = { currentLaunch(app.packageName) })
@@ -1897,7 +1905,7 @@ private fun IOSDockApp(
         contentAlignment = Alignment.Center
     ) {
         Image(bitmap = app.icon, contentDescription = app.label,
-            modifier = Modifier.size(55.dp).clip(
+            modifier = Modifier.size(iconSize.dp).clip(
                 if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(10.dp)
             ),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
@@ -2447,6 +2455,13 @@ private fun DockSettingsScreen(
     onSelectionChanged: (List<String>) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val dockPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var iconSize by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_icon_size", 55f).coerceIn(42f, 58f)) }
+    var spacing by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_spacing", 5f).coerceIn(0f, 10f)) }
+    var opacity by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_opacity", 0.92f).coerceIn(0.55f, 1f)) }
+    var corner by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
+    fun saveDock(key: String, value: Float) { dockPrefs.edit().putFloat(key, value).apply() }
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
@@ -2462,8 +2477,58 @@ private fun DockSettingsScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
-        Text("Choose up to four apps for your dock. Apps appear in the order you select them.",
+        Text("Tune the Liquid Glass dock, then choose up to four apps. Your changes save instantly.",
             color = Color(0xEFFFFFFF), fontSize = 13.sp, lineHeight = 19.sp)
+        IOSSettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("DOCK APPEARANCE", color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Icon size", color = Color.White, fontSize = 13.sp)
+                    Text("${iconSize.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                }
+                Slider(value = iconSize, onValueChange = { iconSize = it; saveDock("dock_icon_size", it) },
+                    valueRange = 42f..58f)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Icon spacing", color = Color.White, fontSize = 13.sp)
+                    Text("${spacing.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                }
+                Slider(value = spacing, onValueChange = { spacing = it; saveDock("dock_spacing", it) },
+                    valueRange = 0f..10f)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Glass opacity", color = Color.White, fontSize = 13.sp)
+                    Text("${(opacity * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                }
+                Slider(value = opacity, onValueChange = { opacity = it; saveDock("dock_opacity", it) },
+                    valueRange = 0.55f..1f)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Corner roundness", color = Color.White, fontSize = 13.sp)
+                    Text("${corner.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                }
+                Slider(value = corner, onValueChange = { corner = it; saveDock("dock_corner", it) },
+                    valueRange = 22f..40f)
+                Box(Modifier.fillMaxWidth().height(66.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(58.dp).graphicsLayer { alpha = opacity }) {
+                        LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(corner.dp), dockStyle = true) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                repeat(4) {
+                                    Box(Modifier.size((iconSize * 0.72f).dp).clip(RoundedCornerShape(12.dp))
+                                        .background(Brush.linearGradient(listOf(Color(0x70FFFFFF), Color(0x25FFFFFF)))),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Apps, contentDescription = null, tint = Color.White,
+                                            modifier = Modifier.size((iconSize * 0.36f).dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("Live appearance preview", color = Color(0xBDEEF2F8), fontSize = 10.sp)
+            }
+        }
         Text("${selectedPackages.size} OF 4 SELECTED", color = Color(0xDDEEF2F8),
             fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
         IOSSettingsGroup {
