@@ -1,29 +1,54 @@
 package com.wippix.launcher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Displays the Wippix Dynamic Island above other apps when the launcher is not
- * in the foreground. Requires the user to explicitly grant overlay permission.
+ * Animated Dynamic Island-style overlay. Notifications expand the black capsule
+ * with the source app icon and content, then return it to its compact idle state.
+ * The overlay is opt-in and never displays Wippix's own launcher notification.
  */
 class WippixIslandOverlayService : Service() {
     private lateinit var windowManager: WindowManager
-    private var pill: TextView? = null
+    private var island: FrameLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var receiverRegistered = false
+    private var expanded = false
+    private var currentPackage = ""
+    private var currentTitle = ""
+    private var currentMessage = ""
     private var chargingText = ""
+    private var collapseRunnable: Runnable? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var widthAnimator: ValueAnimator? = null
+    private var heightAnimator: ValueAnimator? = null
+    private lateinit var appIcon: ImageView
+    private lateinit var appName: TextView
+    private lateinit var titleText: TextView
+    private lateinit var messageText: TextView
+    private lateinit var compactDot: View
 
     private val updates = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -35,7 +60,7 @@ class WippixIslandOverlayService : Service() {
                     status == android.os.BatteryManager.BATTERY_STATUS_FULL
                 chargingText = if (charging && level >= 0) "Charging · ${(level * 100) / scale}%" else ""
             }
-            refreshPill()
+            refreshIsland(intent?.action == WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
         }
     }
 
@@ -46,48 +71,7 @@ class WippixIslandOverlayService : Service() {
             return
         }
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val view = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setTextColor(android.graphics.Color.WHITE)
-            textSize = 10f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(13), dp(3), dp(13), dp(3))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(40).toFloat()
-                setColor(android.graphics.Color.BLACK)
-                setStroke(dp(1), android.graphics.Color.rgb(38, 40, 45))
-            }
-            elevation = dp(8).toFloat()
-        }
-        view.setOnClickListener {
-            val sourcePackage = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-                .getString("island_notification_package", null)
-            if (!sourcePackage.isNullOrBlank()) {
-                runCatching {
-                    packageManager.getLaunchIntentForPackage(sourcePackage)?.let { launchIntent ->
-                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(launchIntent)
-                    }
-                }
-            }
-        }
-        pill = view
-        params = WindowManager.LayoutParams(
-            dp(112),
-            dp(31),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(5)
-        }
-        runCatching { windowManager.addView(view, params) }.onFailure { stopSelf() }
+        createIsland()
         val filter = IntentFilter().apply {
             addAction(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -99,45 +83,233 @@ class WippixIslandOverlayService : Service() {
             registerReceiver(updates, filter)
         }
         receiverRegistered = true
-        refreshPill()
+        refreshIsland(false)
+    }
+
+    private fun createIsland() {
+        val root = FrameLayout(this).apply {
+            background = capsuleBackground()
+            clipToOutline = true
+            elevation = dp(12).toFloat()
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+        }
+        compactDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(32, 32, 36))
+            }
+            visibility = View.GONE
+        }
+        val expandedRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(9), dp(15), dp(9))
+            visibility = View.GONE
+            alpha = 0f
+        }
+        appIcon = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(9).toFloat()
+                setColor(Color.rgb(48, 48, 52))
+            }
+            clipToOutline = true
+        }
+        expandedRow.addView(appIcon, LinearLayout.LayoutParams(dp(34), dp(34)))
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+        }
+        appName = TextView(this).apply {
+            setTextColor(Color.rgb(170, 170, 176))
+            textSize = 10f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+        }
+        titleText = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-semibold", Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        messageText = TextView(this).apply {
+            setTextColor(Color.rgb(205, 205, 210))
+            textSize = 11f
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        labels.addView(appName)
+        labels.addView(titleText)
+        labels.addView(messageText)
+        expandedRow.addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(expandedRow, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        root.addView(compactDot, FrameLayout.LayoutParams(dp(7), dp(7), Gravity.CENTER))
+        root.setOnClickListener { openCurrentApp() }
+        island = root
+        params = WindowManager.LayoutParams(
+            dp(IDLE_WIDTH), dp(IDLE_HEIGHT),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(5)
+        }
+        runCatching { windowManager.addView(root, params) }.onFailure { stopSelf() }
+    }
+
+    private fun capsuleBackground() = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(40).toFloat()
+        setColor(Color.BLACK)
+        setStroke(dp(1), Color.rgb(27, 28, 32))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        refreshPill()
+        refreshIsland(false)
         return START_STICKY
     }
 
-    private fun refreshPill() {
-        val view = pill ?: return
+    private fun refreshIsland(fromNotification: Boolean) {
+        val root = island ?: return
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-        val enabled = prefs.getBoolean("dynamic_island_enabled", true)
-        if (!enabled) {
+        if (!prefs.getBoolean("dynamic_island_enabled", true)) {
             stopSelf()
             return
         }
-        val title = prefs.getString("island_notification_title", "").orEmpty()
-        val message = prefs.getString("island_notification_text", "").orEmpty()
-        val active = title.isNotBlank() || chargingText.isNotBlank()
-        view.text = when {
-            title.isNotBlank() && message.isNotBlank() -> "$title  ·  $message"
-            title.isNotBlank() -> title
-            chargingText.isNotBlank() -> chargingText
-            else -> ""
+        currentTitle = prefs.getString("island_notification_title", "").orEmpty()
+        currentMessage = prefs.getString("island_notification_text", "").orEmpty()
+        currentPackage = prefs.getString("island_notification_package", "").orEmpty()
+        val hasNotification = currentTitle.isNotBlank() && currentPackage.isNotBlank()
+        val shouldExpand = hasNotification || chargingText.isNotBlank()
+
+        if (hasNotification) {
+            appName.text = prefs.getString("island_notification_app", "").orEmpty()
+            titleText.text = currentTitle
+            messageText.text = currentMessage
+            messageText.visibility = if (currentMessage.isBlank()) View.GONE else View.VISIBLE
+            appIcon.setImageDrawable(runCatching {
+                packageManager.getApplicationIcon(currentPackage)
+            }.getOrNull())
+        } else if (chargingText.isNotBlank()) {
+            appName.text = "BATTERY"
+            titleText.text = chargingText
+            messageText.text = ""
+            messageText.visibility = View.GONE
+            appIcon.setImageResource(android.R.drawable.ic_lock_idle_charging)
         }
+
+        if (fromNotification && hasNotification) {
+            expandIsland()
+        } else if (shouldExpand && !expanded) {
+            expandIsland()
+        } else if (!shouldExpand && expanded) {
+            collapseIsland()
+        }
+        compactDot.visibility = if (expanded) View.GONE else View.VISIBLE
+    }
+
+    private fun expandIsland() {
+        val root = island ?: return
         val target = params ?: return
-        target.width = dp(if (active) 190 else 112)
-        target.height = dp(if (active) 43 else 31)
-        runCatching { windowManager.updateViewLayout(view, target) }
+        collapseRunnable?.let(handler::removeCallbacks)
+        expanded = true
+        compactDot.visibility = View.GONE
+        val row = root.getChildAt(0)
+        row.visibility = View.VISIBLE
+        val startWidth = target.width
+        val startHeight = target.height
+        animateSize(startWidth, dp(EXPANDED_WIDTH), startHeight, dp(EXPANDED_HEIGHT), 430L) {
+            row.animate().alpha(1f).setDuration(180).start()
+        }
+        root.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
+        if (currentTitle.isNotBlank()) {
+            collapseRunnable = Runnable { collapseIsland() }.also { handler.postDelayed(it, NOTIFICATION_DISPLAY_MS) }
+        }
+    }
+
+    private fun collapseIsland() {
+        val root = island ?: return
+        val target = params ?: return
+        collapseRunnable?.let(handler::removeCallbacks)
+        collapseRunnable = null
+        if (!expanded) return
+        expanded = false
+        val row = root.getChildAt(0)
+        row.animate().alpha(0f).setDuration(110).withEndAction {
+            row.visibility = View.GONE
+            compactDot.visibility = View.VISIBLE
+        }.start()
+        animateSize(target.width, dp(IDLE_WIDTH), target.height, dp(IDLE_HEIGHT), 360L)
+    }
+
+    private fun animateSize(fromW: Int, toW: Int, fromH: Int, toH: Int, duration: Long, end: (() -> Unit)? = null) {
+        val target = params ?: return
+        widthAnimator?.cancel()
+        heightAnimator?.cancel()
+        val width = ValueAnimator.ofInt(fromW, toW).apply {
+            this.duration = duration
+            interpolator = OvershootInterpolator(0.82f)
+            addUpdateListener {
+                target.width = it.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(island, target) }
+            }
+        }
+        val height = ValueAnimator.ofInt(fromH, toH).apply {
+            this.duration = duration
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            addUpdateListener {
+                target.height = it.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(island, target) }
+            }
+        }
+        widthAnimator = width
+        heightAnimator = height
+        width.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) { end?.invoke() }
+        })
+        width.start()
+        height.start()
+    }
+
+    private fun openCurrentApp() {
+        if (currentPackage.isBlank()) return
+        runCatching {
+            packageManager.getLaunchIntentForPackage(currentPackage)?.let { launchIntent ->
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launchIntent)
+            }
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        collapseRunnable?.let(handler::removeCallbacks)
+        widthAnimator?.cancel()
+        heightAnimator?.cancel()
         if (receiverRegistered) runCatching { unregisterReceiver(updates) }
-        pill?.let { view -> runCatching { windowManager.removeView(view) } }
-        pill = null
+        island?.let { view -> runCatching { windowManager.removeView(view) } }
+        island = null
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        private const val IDLE_WIDTH = 112
+        private const val IDLE_HEIGHT = 31
+        private const val EXPANDED_WIDTH = 326
+        private const val EXPANDED_HEIGHT = 88
+        private const val NOTIFICATION_DISPLAY_MS = 4800L
+    }
 }
