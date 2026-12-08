@@ -777,6 +777,7 @@ private fun WippixLauncher(
     var showDynamicIslandSettings by remember { mutableStateOf(false) }
     var showDockSettings by remember { mutableStateOf(false) }
     var showControlCentre by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
@@ -849,7 +850,7 @@ private fun WippixLauncher(
                     apps, onLaunch,
                     onAppInfo = { packageName ->
                         runCatching {
-                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                                 data = Uri.parse("package:$packageName")
                             })
                         }
