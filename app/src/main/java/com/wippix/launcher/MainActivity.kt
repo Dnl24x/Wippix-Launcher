@@ -38,6 +38,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1707,7 +1712,8 @@ private fun DynamicIslandSettingsScreen(
 ) {
     val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
     val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 21.dp),
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
         // The square sample uses the same material values and rim treatment as Wippix Desktop.
         Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -1777,7 +1783,14 @@ private fun DynamicIslandSettingsScreen(
 
 @Composable
 private fun DynamicIslandPill(widthDp: Float = 112f, heightDp: Float = 31f, modifier: Modifier = Modifier) {
-    LiquidGlassPanel(modifier.width(widthDp.dp).height(heightDp.dp), RoundedCornerShape(50)) {}
+    val islandShape = RoundedCornerShape(50)
+    Box(modifier.width(widthDp.dp).height(heightDp.dp)
+        .graphicsLayer { shape = islandShape; shadowElevation = 7.dp.toPx(); clip = true }
+        .background(Color.Black, islandShape)
+        .border(1.dp, Color(0xFF292B30), islandShape)) {
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.68f).height(1.dp)
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0x553F4147), Color.Transparent))))
+    }
 }
 
 @Composable
@@ -1793,6 +1806,7 @@ private val DesktopGlassShaderSource = """
     uniform float2 origin;
     uniform float cornerRadius;
     uniform float glassPower;
+    uniform float time;
 
     float roundedBox(float2 p, float2 halfSize, float radius) {
         float2 q = abs(p) - halfSize + radius;
@@ -1823,16 +1837,21 @@ private val DesktopGlassShaderSource = """
         float2 refractOffset = -surfaceNormal * (0.018 * glassPower * bevelProfile);
 
         float2 screenPixel = origin + p;
-        half3 background = backdrop.eval(screenPixel).rgb;
-        half3 edgeRefracted = backdrop.eval(screenPixel + refractOffset * resolution.y).rgb;
+        float flowX = sin(p.y / max(resolution.y, 1.0) * 7.0 + time) * 1.35 * glassPower;
+        float flowY = cos(p.x / max(resolution.x, 1.0) * 5.0 - time * 0.82) * 0.85 * glassPower;
+        half3 background = backdrop.eval(screenPixel + float2(flowX, flowY)).rgb;
+        half3 edgeRefracted = backdrop.eval(screenPixel + float2(flowX, flowY) + refractOffset * resolution.y).rgb;
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
 
-        float bodyAmount = inside * 0.055;
-        color = mix(color, color * half3(0.84, 0.92, 1.045) + half3(0.014, 0.027, 0.048), bodyAmount);
+        float bodyAmount = inside * 0.19;
+        color = mix(color, color * half3(0.80, 0.88, 0.98) + half3(0.025, 0.040, 0.062), bodyAmount);
 
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
-        color += half3(0.62, 0.76, 0.88) * reflection * inside * 0.085;
+        color += half3(0.72, 0.84, 0.98) * reflection * inside * 0.15;
+        float liquidSweepY = 0.18 + 0.12 * sin(time * 0.72);
+        float liquidSweep = exp(-pow((aspectP.y - liquidSweepY) / 0.12, 2.0)) * inside;
+        color += half3(0.44, 0.64, 0.86) * liquidSweep * 0.075;
 
         float rim = 1.0 - smoothstep(aa, aa + 0.0028, abs(d));
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
@@ -1855,6 +1874,9 @@ private fun LiquidGlassPanel(
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
     var origin by remember { mutableStateOf(Offset.Zero) }
+    val liquidTransition = rememberInfiniteTransition(label = "liquid-glass-flow")
+    val liquidTime by liquidTransition.animateFloat(0f, 6.28318f,
+        infiniteRepeatable(tween(7200, easing = LinearEasing), repeatMode = RepeatMode.Restart), label = "liquid-glass-time")
     val shader = remember(wallpaper) {
         if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
         else runCatching {
@@ -1895,6 +1917,7 @@ private fun LiquidGlassPanel(
                 current.setFloatUniform("resolution", size.width, size.height)
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
+                current.setFloatUniform("time", liquidTime)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
@@ -1903,6 +1926,9 @@ private fun LiquidGlassPanel(
                 }
             }
         }
+        Box(Modifier.fillMaxSize().background(
+            Brush.linearGradient(listOf(Color(0x4A101B29), Color(0x30141F2D), Color(0x46101825)))
+        ))
         Box(Modifier.fillMaxSize()) { content() }
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.72f).height(1.dp)
             .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xCCFFFFFF), Color.Transparent))))
@@ -1913,6 +1939,9 @@ private fun LiquidGlassPanel(
 private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
     val context = LocalContext.current
     var origin by remember { mutableStateOf(Offset.Zero) }
+    val liquidTransition = rememberInfiniteTransition(label = "liquid-preview-flow")
+    val liquidTime by liquidTransition.animateFloat(0f, 6.28318f,
+        infiniteRepeatable(tween(7200, easing = LinearEasing), repeatMode = RepeatMode.Restart), label = "liquid-preview-time")
     val shader = remember(wallpaper) {
         if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
         else runCatching {
@@ -1966,6 +1995,7 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
                 current.setFloatUniform("resolution", size.width, size.height)
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
+                current.setFloatUniform("time", liquidTime)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
