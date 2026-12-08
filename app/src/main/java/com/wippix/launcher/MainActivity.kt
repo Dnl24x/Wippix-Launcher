@@ -1115,6 +1115,7 @@ private fun IOSHomeScreen(
     var dockSpacing by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_spacing", 5f).coerceIn(0f, 10f)) }
     var dockOpacity by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_opacity", 0.92f).coerceIn(0.55f, 1f)) }
     var dockCorner by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
+    var dockTouchX by remember { mutableFloatStateOf(Float.NaN) }
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
@@ -1426,7 +1427,24 @@ private fun IOSHomeScreen(
         }
 
         Box(Modifier.fillMaxWidth().height(96.dp)
-            .onGloballyPositioned { dockBounds = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
+            .onGloballyPositioned { dockBounds = it.boundsInRoot() }
+            .pointerInput(Unit) {
+                androidx.compose.foundation.gestures.awaitEachGesture {
+                    val down = androidx.compose.foundation.gestures.awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                    )
+                    dockTouchX = dockBounds.left + down.position.x
+                    do {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull()
+                        if (change != null && change.pressed) {
+                            dockTouchX = dockBounds.left + change.position.x
+                        }
+                    } while (event.changes.any { it.pressed })
+                    dockTouchX = Float.NaN
+                }
+            }, contentAlignment = Alignment.Center) {
             // A floating, inset dock with a brighter optical rim and a soft inner glow.
             Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(88.dp)
                 .graphicsLayer { alpha = dockOpacity }) {
@@ -1445,7 +1463,13 @@ private fun IOSHomeScreen(
                                         onLaunch = onLaunch,
                                         onPosition = { appBounds["dock:${app.packageName}"] = it },
                                         onMove = { delta -> finishDockAppMove(app.packageName, delta) },
-                                        iconSize = dockIconSize
+                                        iconSize = dockIconSize,
+                                        magnification = appBounds["dock:${app.packageName}"]?.let { bounds ->
+                                            if (dockTouchX.isNaN()) 1f else {
+                                                val distance = kotlin.math.abs(dockTouchX - bounds.center.x)
+                                                1f + 0.30f * (1f - (distance / 112f).coerceIn(0f, 1f))
+                                            }
+                                        } ?: 1f
                                     )
                                 } else {
                                     Box(Modifier.size((dockIconSize + 13f).dp).clip(RoundedCornerShape((dockCorner * 0.62f).dp))
@@ -1824,8 +1848,9 @@ private fun IOSAppIcon(
                 translationX = dragDelta.x
                 translationY = dragDelta.y
                 val dragging = dragDelta != Offset.Zero
-                scaleX = animatedDragScale
-                scaleY = animatedDragScale
+                scaleX = animatedDragScale * animatedMagnification
+                scaleY = animatedDragScale * animatedMagnification
+                translationY = dragDelta.y - ((animatedMagnification - 1f) * 17.dp.toPx())
             }
             .clip(RoundedCornerShape(17.dp))
             .padding(vertical = 2.dp),
@@ -1855,7 +1880,8 @@ private fun IOSDockApp(
     onLaunch: (String) -> Unit,
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
     onMove: (Offset) -> Unit,
-    iconSize: Float = 55f
+    iconSize: Float = 55f,
+    magnification: Float = 1f
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
     val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
@@ -1865,6 +1891,14 @@ private fun IOSDockApp(
     val currentMove by rememberUpdatedState(onMove)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val animatedMagnification by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = magnification,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessLow
+        ),
+        label = "dock-touch-magnification"
+    )
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = when {
             dragDelta != Offset.Zero -> 1.18f
