@@ -1054,13 +1054,10 @@ private fun IOSHomeScreen(
             enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 }
         ) {
-            Row(
-                Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(18.dp))
-                    .background(Color(0x5CFFFFFF)).border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 12.dp),
+            LiquidGlassPanel(Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(18.dp)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+                horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.weight(1f).clickable(onClick = onOpenSettings), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Icon(Icons.Default.Settings, contentDescription = "Wippix Settings", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -1082,6 +1079,7 @@ private fun IOSHomeScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
             }
         }
 
@@ -1119,12 +1117,9 @@ private fun IOSHomeScreen(
 
     if (showGridSettings) {
         Dialog(onDismissRequest = { showGridSettings = false }) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xF02B303A), Color(0xE0181B22))))
-                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(26.dp)).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(15.dp)
-            ) {
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(26.dp)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(15.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1158,16 +1153,14 @@ private fun IOSHomeScreen(
                     Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
+            }
         }
     }
 
     if (showPageManager) {
         Dialog(onDismissRequest = { showPageManager = false }) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 590.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(Brush.linearGradient(listOf(Color(0xF02B303A), Color(0xE0181B22))))
-                .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(26.dp))
-                .padding(17.dp).verticalScroll(rememberScrollState()),
+            LiquidGlassPanel(Modifier.fillMaxWidth().heightIn(max = 590.dp), RoundedCornerShape(26.dp)) {
+            Column(Modifier.fillMaxWidth().padding(17.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1236,24 +1229,16 @@ private fun IOSHomeScreen(
                 Text("Pages have fixed icon capacity to keep the home screen from scrolling. Move apps off a page before removing it.",
                     color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
             }
+            }
         }
     }
 
     val openedFolder = homeFolders.firstOrNull { it.id == openedFolderId }
     if (openedFolder != null) {
         Dialog(onDismissRequest = { openedFolderId = null }) {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 460.dp).clip(RoundedCornerShape(28.dp))
-                    .background(Brush.linearGradient(listOf(
-                        Color(0xDFFFFFFF), Color(0x42FFFFFF), Color(0x24B8D9FF), Color(0xC91A202B)
-                    )))
-                    .border(1.dp, Brush.linearGradient(listOf(
-                        Color(0xE6FFFFFF), Color(0x55FFFFFF), Color(0x88D7ECFF)
-                    )), RoundedCornerShape(28.dp))
-                    .padding(18.dp)
-                    .animateContentSize(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+            LiquidGlassPanel(Modifier.fillMaxWidth().heightIn(max = 460.dp).animateContentSize(), RoundedCornerShape(28.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(openedFolder.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -1293,6 +1278,7 @@ private fun IOSHomeScreen(
                     }
                 }
                 }
+            }
             }
         }
     }
@@ -1861,6 +1847,69 @@ private val DesktopGlassShaderSource = """
 """.trimIndent()
 
 @Composable
+private fun LiquidGlassPanel(
+    modifier: Modifier = Modifier,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val wallpaper = LocalWippixWallpaper.current
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val shader = remember(wallpaper) {
+        if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
+        else runCatching {
+            val bitmap = wallpaper.asAndroidBitmap()
+            val metrics = context.resources.displayMetrics
+            val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val matrix = Matrix().apply {
+                setScale(
+                    bitmap.width / metrics.widthPixels.toFloat().coerceAtLeast(1f),
+                    bitmap.height / metrics.heightPixels.toFloat().coerceAtLeast(1f)
+                )
+            }
+            bitmapShader.setLocalMatrix(matrix)
+            RuntimeShader(DesktopGlassShaderSource).apply {
+                setInputShader("backdrop", bitmapShader)
+                setFloatUniform("glassPower", 0.72f)
+            }
+        }.getOrNull()
+    }
+    Box(
+        modifier.clip(shape).graphicsLayer {
+            this.shape = shape
+            shadowElevation = 16.dp.toPx()
+            clip = true
+        }.border(1.dp, Brush.linearGradient(
+            listOf(Color(0xA6FFFFFF), Color(0x24FFFFFF), Color(0x72D7EEFF), Color(0x55FFFFFF))
+        ), shape)
+    ) {
+        Box(Modifier.fillMaxSize().background(
+            Brush.linearGradient(listOf(Color(0x38FFFFFF), Color(0x0BFFFFFF), Color(0x226FAFFF)))
+        ))
+        androidx.compose.foundation.Canvas(
+            Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
+        ) {
+            val current = shader
+            if (current != null && Build.VERSION.SDK_INT >= 33) {
+                val radius = minOf(size.width, size.height) * 0.24f
+                current.setFloatUniform("resolution", size.width, size.height)
+                current.setFloatUniform("origin", origin.x, origin.y)
+                current.setFloatUniform("cornerRadius", radius)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRoundRect(
+                        RectF(0f, 0f, size.width, size.height), radius, radius, paint
+                    )
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize()) { content() }
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.72f).height(1.dp)
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xCCFFFFFF), Color.Transparent))))
+    }
+}
+
+@Composable
 private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
     val context = LocalContext.current
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -2002,13 +2051,13 @@ private fun AppLibrary(apps: List<LauncherApp>, onLaunch: (String) -> Unit, onCl
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             categories.forEach { category ->
                 val selected = selectedCategory == category
-                Box(Modifier.clip(CircleShape)
-                    .background(if (selected) Color(0xFF0A84FF) else Color(0x45FFFFFF))
-                    .border(1.dp, if (selected) Color(0xFF80B8FF) else Color(0x50FFFFFF), CircleShape)
-                    .clickable { selectedCategory = category }
-                    .padding(horizontal = 15.dp, vertical = 8.dp)) {
-                    Text(category, color = Color.White, fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                LiquidGlassPanel(Modifier.clickable { selectedCategory = category }
+                    .padding(horizontal = 15.dp, vertical = 8.dp), CircleShape) {
+                    Box(Modifier.fillMaxSize().background(if (selected) Color(0x332F8FFF) else Color.Transparent),
+                        contentAlignment = Alignment.Center) {
+                        Text(category, color = Color.White, fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                    }
                 }
             }
         }
