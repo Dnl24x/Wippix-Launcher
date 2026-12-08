@@ -1177,6 +1177,16 @@ private fun IOSHomeScreen(
         onHomePageAssignmentsChanged(updated)
     }
 
+    fun removeEmptyPage(pageIndex: Int) {
+        if (pageIndex <= 0 || pageIndex >= pageCount) return
+        if (entriesByPage[pageIndex].orEmpty().isNotEmpty()) return
+        val updated = effectivePageAssignments.mapValues { (_, assignedPage) ->
+            if (assignedPage > pageIndex) assignedPage - 1 else assignedPage
+        }
+        onHomePageAssignmentsChanged(updated)
+        onHomePageCountChanged((pageCount - 1).coerceAtLeast(1))
+    }
+
     fun finishDockAppMove(packageName: String, delta: Offset) {
         val source = appBounds["dock:$packageName"] ?: return
         val dropPoint = source.center + delta
@@ -1575,9 +1585,9 @@ private fun IOSHomeScreen(
                             Text("Page ${pageIndex + 1}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Text("$count ${if (count == 1) "item" else "items"}", color = Color(0xCDEEF2F8), fontSize = 10.sp)
                         }
-                        if (pageIndex == pageCount - 1 && pageCount > 1 && count == 0) {
+                        if (pageIndex > 0 && count == 0) {
                             Text("Remove", color = Color(0xFFFFB4AB), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { onHomePageCountChanged(pageCount - 1) }.padding(7.dp))
+                                modifier = Modifier.clickable { removeEmptyPage(pageIndex) }.padding(7.dp))
                         }
                     }
                 }
