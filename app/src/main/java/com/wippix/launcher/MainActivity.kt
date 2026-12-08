@@ -450,15 +450,27 @@ class MainActivity : ComponentActivity() {
             packageManager.queryIntentActivities(launcherIntent, 0)
         }.getOrDefault(emptyList())
         // Fall back to installed packages with a real launch intent if the launcher query is incomplete.
-        val candidates = if (launcherActivities.isNotEmpty()) launcherActivities else {
-            packageManager.getInstalledApplications(PackageManager.GET_META_DATA).mapNotNull { appInfo ->
+        // Always merge both sources. Some Android/ColorOS builds return a partial
+        // launcher query even when it is non-empty, which silently hides apps.
+        val candidates = LinkedHashMap<String, android.content.pm.ResolveInfo>()
+        launcherActivities.forEach { info ->
+            val packageName = info.activityInfo?.packageName ?: return@forEach
+            candidates.putIfAbsent(packageName, info)
+        }
+        runCatching {
+            packageManager.getInstalledApplications(PackageManager.GET_META_DATA).forEach { appInfo ->
+                if (candidates.containsKey(appInfo.packageName)) return@forEach
                 val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
-                    ?: return@mapNotNull null
+                    ?: return@forEach
                 @Suppress("DEPRECATION")
-                packageManager.resolveActivity(launchIntent, 0)
+                val resolved = packageManager.resolveActivity(launchIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                    ?: return@forEach
+                if (resolved.activityInfo?.packageName == appInfo.packageName) {
+                    candidates[appInfo.packageName] = resolved
+                }
             }
         }
-        return candidates.mapNotNull { info ->
+        return candidates.values.mapNotNull { info ->
             val activityInfo = info.activityInfo ?: return@mapNotNull null
             runCatching {
                 LauncherApp(
@@ -468,7 +480,7 @@ class MainActivity : ComponentActivity() {
                 )
             }.getOrNull()
         }.distinctBy { it.packageName }
-            .sortedBy { it.label.lowercase(Locale.getDefault()) }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
     }
 
     @Suppress("DEPRECATION")
@@ -720,6 +732,7 @@ private fun WippixLauncher(
     var showSettings by remember { mutableStateOf(false) }
     var showDynamicIslandSettings by remember { mutableStateOf(false) }
     var showDockSettings by remember { mutableStateOf(false) }
+    var showControlCentre by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
@@ -732,6 +745,7 @@ private fun WippixLauncher(
 
         val activeScreen = when {
             showDynamicIslandSettings -> "island"
+            showControlCentre -> "control-centre"
             showDockSettings -> "dock-settings"
             showSettings -> "settings"
             showLibrary -> "library"
@@ -761,6 +775,9 @@ private fun WippixLauncher(
                     onPositionChange = onIslandPositionChanged,
                     onBack = { showDynamicIslandSettings = false }
                 )
+                "control-centre" -> ControlCentreScreen(
+                    onBack = { showControlCentre = false }
+                )
                 "dock-settings" -> DockSettingsScreen(
                     apps = apps,
                     selectedPackages = dockPackages,
@@ -788,6 +805,7 @@ private fun WippixLauncher(
                     onLaunch = onLaunch,
                     onOpenLibrary = { showLibrary = true },
                     onOpenSettings = { showSettings = true },
+                    onOpenControlCentre = { showControlCentre = true },
                     dynamicIslandEnabled = dynamicIslandEnabled,
                     islandWidthDp = islandWidthDp,
                     islandHeightDp = islandHeightDp,
@@ -818,7 +836,7 @@ private fun WippixLauncher(
 @Composable
 private fun IOSHomeScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
-    onOpenSettings: () -> Unit, dynamicIslandEnabled: Boolean,
+    onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, dynamicIslandEnabled: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>,
@@ -1118,6 +1136,11 @@ private fun IOSHomeScreen(
                     Text("Wippix Settings", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
+                    .clickable(onClick = onOpenControlCentre).padding(horizontal = 9.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Tune, contentDescription = "Control Centre", tint = Color.White, modifier = Modifier.size(17.dp))
+                }
+                Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
                     .clickable { showGridSettings = true }.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.GridView, contentDescription = "Customize grid", tint = Color.White, modifier = Modifier.size(16.dp))
@@ -1137,27 +1160,36 @@ private fun IOSHomeScreen(
             }
         }
 
-        LiquidGlassPanel(Modifier.fillMaxWidth().height(84.dp)
-            .onGloballyPositioned { dockBounds = it.boundsInRoot() }, RoundedCornerShape(30.dp), dockStyle = true) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                repeat(4) { index ->
-                    val app = dockApps.getOrNull(index)
-                    if (app != null) {
-                        IOSDockApp(
-                            app = app,
-                            onLaunch = onLaunch,
-                            onPosition = { appBounds["dock:${app.packageName}"] = it },
-                            onMove = { delta -> finishDockAppMove(app.packageName, delta) }
-                        )
-                    } else {
-                        Box(Modifier.size(64.dp).clip(RoundedCornerShape(19.dp))
-                            .background(Color(0x18FFFFFF))
-                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(19.dp))
-                            .clickable(onClick = onOpenSettings),
-                            contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Add, contentDescription = "Add dock app", tint = Color(0xBFFFFFFF),
-                                modifier = Modifier.size(23.dp))
+        Box(Modifier.fillMaxWidth().height(96.dp)
+            .onGloballyPositioned { dockBounds = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
+            // A floating, inset dock with a brighter optical rim and a soft inner glow.
+            Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(88.dp)) {
+                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(34.dp), dockStyle = true) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.78f).height(22.dp)
+                            .background(Brush.verticalGradient(listOf(Color(0x24FFFFFF), Color.Transparent))))
+                        Row(Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                            repeat(4) { index ->
+                                val app = dockApps.getOrNull(index)
+                                if (app != null) {
+                                    IOSDockApp(
+                                        app = app,
+                                        onLaunch = onLaunch,
+                                        onPosition = { appBounds["dock:${app.packageName}"] = it },
+                                        onMove = { delta -> finishDockAppMove(app.packageName, delta) }
+                                    )
+                                } else {
+                                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(21.dp))
+                                        .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x12FFFFFF))))
+                                        .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(21.dp))
+                                        .clickable(onClick = onOpenSettings),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Add, contentDescription = "Add dock app", tint = Color(0xDFFFFFFF),
+                                            modifier = Modifier.size(23.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1521,8 +1553,8 @@ private fun IOSDockApp(
     val pressed by interactionSource.collectIsPressedAsState()
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = when {
-            dragDelta != Offset.Zero -> 1.14f
-            pressed -> 0.92f
+            dragDelta != Offset.Zero -> 1.18f
+            pressed -> 0.94f
             else -> 1f
         },
         animationSpec = androidx.compose.animation.core.spring(
@@ -1532,7 +1564,7 @@ private fun IOSDockApp(
         label = "dock-icon-press-and-drag-scale"
     )
     Box(
-        Modifier.size(64.dp)
+        Modifier.size(68.dp)
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .clickable(interactionSource = interactionSource, indication = null,
                 onClick = { currentLaunch(app.packageName) })
@@ -1703,6 +1735,91 @@ private fun SettingsScreen(
     }
 }
 
+
+@Composable
+private fun ControlCentreScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    fun openSystemPanel(action: String) {
+        runCatching { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
+        verticalArrangement = Arrangement.spacedBy(17.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
+            Spacer(Modifier.width(13.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Control Centre", color = Color.White, fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+            }
+        }
+        Text("Quick access to Android controls. System settings remain managed by Android.",
+            color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 18.sp)
+        IOSSettingsGroup {
+            IOSSettingsRow(Icons.Default.Wifi, Color(0xFF168BFF), "Wi-Fi & mobile network",
+                "Open Android connectivity controls")
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+            IOSSettingsRow(Icons.Default.Bluetooth, Color(0xFF167DFF), "Bluetooth",
+                "Open Bluetooth settings")
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+            IOSSettingsRow(Icons.Default.Brightness6, Color(0xFFFFB02E), "Display & brightness",
+                "Adjust system brightness and display")
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+            IOSSettingsRow(Icons.Default.VolumeUp, Color(0xFF8B7CFF), "Sound & vibration",
+                "Adjust system volume and sound")
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("QUICK ACTIONS", color = Color.White, fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ControlCentreTile(Modifier.weight(1f), Icons.Default.Wifi, "Connectivity") {
+                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                    else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
+                }
+                ControlCentreTile(Modifier.weight(1f), Icons.Default.Bluetooth, "Bluetooth") {
+                    openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ControlCentreTile(Modifier.weight(1f), Icons.Default.Brightness6, "Display") {
+                    openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
+                }
+                ControlCentreTile(Modifier.weight(1f), Icons.Default.VolumeUp, "Sound") {
+                    openSystemPanel(Settings.ACTION_SOUND_SETTINGS)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ControlCentreTile(Modifier.weight(1f), Icons.Default.Settings, "System settings") {
+                    openSystemPanel(Settings.ACTION_SETTINGS)
+                }
+                ControlCentreTile(Modifier.weight(1f), Icons.Default.BatteryChargingFull, "Battery") {
+                    openSystemPanel(Intent.ACTION_POWER_USAGE_SUMMARY.action ?: Settings.ACTION_SETTINGS)
+                }
+            }
+        }
+        Text("Some controls open Android's native panel because Android does not allow ordinary launcher apps to change every system toggle directly.",
+            color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+    }
+}
+
+@Composable
+private fun ControlCentreTile(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    LiquidGlassPanel(modifier.height(94.dp).clickable(onClick = onClick), RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxSize().padding(13.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
 
 @Composable
 private fun DockSettingsScreen(
