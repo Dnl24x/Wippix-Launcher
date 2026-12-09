@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -519,21 +521,24 @@ private fun DrawnHello(modifier: Modifier = Modifier) {
             partial,
             true
         )
-        drawContext.transform.translate(left, top)
-        drawContext.transform.scale(scale, scale, pivot = Offset.Zero)
-        drawPath(
-            partial,
-            brush = Brush.linearGradient(
-                listOf(Color(0xFFFFFFFF), Color(0xFFB8D9FF), Color(0xFFE7D9FF)),
-                start = Offset(15f, 10f),
-                end = Offset(330f, 120f)
-            ),
-            style = Stroke(
-                width = 5.4f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
+        withTransform({
+            translate(left, top)
+            scale(scale, scale, pivot = Offset.Zero)
+        }) {
+            drawPath(
+                partial,
+                brush = Brush.linearGradient(
+                    listOf(Color(0xFFFFFFFF), Color(0xFFB8D9FF), Color(0xFFE7D9FF)),
+                    start = Offset(15f, 10f),
+                    end = Offset(330f, 120f)
+                ),
+                style = Stroke(
+                    width = 5.4f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
             )
-        )
+        }
     }
 }
 
@@ -548,21 +553,11 @@ private fun SetupOption(label: String, selected: Boolean, onClick: () -> Unit) {
                 if (selected) Color(0xAA9CCBFF) else Color(0x25FFFFFF),
                 RoundedCornerShape(17.dp)
             )
-            .padding(horizontal = 16.dp, vertical = 16.dp)
-            .pointerInput(selected) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.changes.any { it.pressed }) {
-                            // Click handling is supplied by the outer clickable modifier below.
-                        }
-                    }
-                }
-            },
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        androidx.compose.foundation.clickable(onClick = onClick)
         Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Text(
             if (selected) "✓" else "○",
@@ -588,14 +583,7 @@ private fun SetupSegment(
                 if (selected) Color.White else Color(0x30FFFFFF),
                 CircleShape
             )
-            .pointerInput(selected) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.changes.any { it.pressed }) onClick()
-                    }
-                }
-            },
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -636,15 +624,7 @@ private fun SetupToggleRow(
 @Composable
 private fun SetupTextAction(label: String, onClick: () -> Unit) {
     Box(
-        Modifier.height(48.dp).clip(CircleShape)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.changes.any { it.pressed }) onClick()
-                    }
-                }
-            },
+        Modifier.height(48.dp).clip(CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = Color(0xFFB8D9FF), fontSize = 14.sp, fontWeight = FontWeight.Medium)
