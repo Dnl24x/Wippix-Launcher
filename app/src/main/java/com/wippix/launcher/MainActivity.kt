@@ -1121,10 +1121,12 @@ private fun WippixLauncher(
                 if (reduceMotionSetting) {
                     fadeIn(tween(1)) togetherWith fadeOut(tween(1))
                 } else {
-                    (fadeIn(tween((210 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
-                        scaleIn(initialScale = 0.965f, animationSpec = tween((260 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing))) togetherWith
-                        (fadeOut(tween((150 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
-                            scaleOut(targetScale = 0.985f, animationSpec = tween((180 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)))
+                    (fadeIn(tween((190 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.975f, animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.88f, stiffness = 430f / animationSpeedSetting
+                        ))) togetherWith
+                        (fadeOut(tween((145 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.99f, animationSpec = tween((170 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)))
                 }
             },
             label = "liquid-glass-screen-transitions"
@@ -1340,6 +1342,14 @@ private fun IOSHomeScreen(
     val contentPageCount = maxOf(1, (effectivePageAssignments.values.maxOrNull() ?: 0) + 1)
     val pageCount = maxOf(contentPageCount, homePageCount.coerceAtLeast(1))
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pageCount })
+    val homePagerFling = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
+        state = pagerState,
+        pagerSnapDistance = androidx.compose.foundation.pager.PagerSnapDistance.atMost(1),
+        snapAnimationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 0.88f,
+            stiffness = 420f
+        )
+    )
     val page = pagerState.currentPage
     LaunchedEffect(page) {
         appBounds.keys.filter { !it.startsWith("dock:") && !it.startsWith("page:") }
@@ -1522,10 +1532,22 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                beyondViewportPageCount = 1
+                beyondViewportPageCount = 1,
+                flingBehavior = homePagerFling
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                val pageOffset = (pagerState.currentPage - visiblePage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(-1f, 1f)
+                val pageDistance = if (pageOffset < 0f) -pageOffset else pageOffset
+                Column(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = 1f - pageDistance * 0.12f
+                        scaleX = 1f - pageDistance * 0.035f
+                        scaleY = 1f - pageDistance * 0.025f
+                        translationY = pageDistance * 7.dp.toPx()
+                    },
+                    verticalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
                     // Keep first-page widgets INSIDE page zero. Placing them outside
                     // the pager made the whole pager jump in size when currentPage changed.
                     if (visiblePage == 0) {
@@ -1625,12 +1647,14 @@ private fun IOSHomeScreen(
                     val active = page == index
                     val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
                         targetValue = if (active) 13.dp else 5.dp,
-                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.82f, stiffness = 520f
+                        ),
                         label = "home-page-indicator-width"
                     )
                     val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
                         targetValue = if (active) 1f else 0.48f,
-                        animationSpec = tween(durationMillis = 220),
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                         label = "home-page-indicator-alpha"
                     )
                     Box(
@@ -2145,8 +2169,21 @@ private fun SmartWidgetCard(
             AnimatedContent(
                 targetState = selected,
                 transitionSpec = {
-                    (fadeIn(tween(180)) + slideInVertically(tween(210)) { it / 3 }) togetherWith
-                        (fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 4 })
+                    val movingForward = widgets.indexOf(targetState) >= widgets.indexOf(initialState)
+                    val incomingOffset: (Int) -> Int = { height -> if (movingForward) height / 3 else -height / 3 }
+                    val outgoingOffset: (Int) -> Int = { height -> if (movingForward) -height / 4 else height / 4 }
+                    (fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                        slideInVertically(
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = 0.9f, stiffness = 460f
+                            ),
+                            initialOffsetY = incomingOffset
+                        )) togetherWith
+                        (fadeOut(tween(125, easing = FastOutSlowInEasing)) +
+                            slideOutVertically(
+                                animationSpec = tween(155, easing = FastOutSlowInEasing),
+                                targetOffsetY = outgoingOffset
+                            ))
                 },
                 label = "smart-widget-content"
             ) { item ->
@@ -2237,6 +2274,15 @@ private fun IOSAppIcon(
     val context = LocalContext.current
     val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+    val pressInteraction = remember { MutableInteractionSource() }
+    val pressed by pressInteraction.collectIsPressedAsState()
+    val iconPressScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.91f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 0.72f, stiffness = 620f
+        ),
+        label = "home-icon-press-scale"
+    )
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
@@ -2261,7 +2307,12 @@ private fun IOSAppIcon(
     )
     Column(
         Modifier.fillMaxWidth()
-            .clickable(enabled = !editing, onClick = { currentOnClick() })
+            .clickable(
+                enabled = !editing,
+                interactionSource = pressInteraction,
+                indication = null,
+                onClick = { currentOnClick() }
+            )
             .pointerInput(app.packageName) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { currentOnLongPress() },
@@ -2279,8 +2330,8 @@ private fun IOSAppIcon(
             .graphicsLayer {
                 translationX = dragDelta.x
                 translationY = dragDelta.y
-                scaleX = animatedDragScale
-                scaleY = animatedDragScale
+                scaleX = animatedDragScale * iconPressScale
+                scaleY = animatedDragScale * iconPressScale
                 rotationZ = if (editing) wobbleAngle else 0f
             }
             .clip(RoundedCornerShape(17.dp))
