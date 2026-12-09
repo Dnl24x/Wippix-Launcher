@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.widget.Toast
 import org.json.JSONArray
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
