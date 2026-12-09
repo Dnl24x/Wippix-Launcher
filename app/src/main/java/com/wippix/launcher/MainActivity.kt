@@ -3056,7 +3056,11 @@ private fun WippixUpdateExperience(
                     "Keep Wippix open while the update is prepared.",
                 color = Color(0xFF8290AD), fontSize = 10.sp, textAlign = TextAlign.Center
             )
-            if (updateState.downloadedFilePath != null && !updateState.isBusy) {
+            AnimatedVisibility(
+                visible = updateState.downloadedFilePath != null && !updateState.isBusy,
+                enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.94f, animationSpec = tween(320, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160))
+            ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LiquidGlassPanel(
                         Modifier.weight(1f).height(52.dp).clip(CircleShape).clickable(onClick = onDone),
