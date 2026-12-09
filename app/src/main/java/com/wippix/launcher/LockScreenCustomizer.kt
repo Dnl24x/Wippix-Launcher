@@ -9,7 +9,14 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import org.json.JSONArray
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -111,7 +118,7 @@ internal fun LockScreenCustomizer(
                     text = item.optString("text"),
                     packageName = item.optString("package")
                 )
-            }.takeLast(4).reversed()
+            }.takeLast(30).reversed()
             delay(1500)
         }
     }
@@ -388,28 +395,40 @@ private fun LockScreenFace(
                 }
             }
             if (showNotifications) {
+                val notificationGroups = notifications.groupBy { item ->
+                    item.packageName.ifBlank { item.app }
+                }.values.toList()
+                var expandedGroups by remember { mutableStateOf(emptySet<String>()) }
                 Column(
                     Modifier.fillMaxWidth().padding(top = if (fullScreen) 18.dp else 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (notifications.isEmpty()) {
                         LockNotificationCard("No notifications", "New notifications will appear here", fullScreen)
-                    } else when (notificationStyle) {
-                        "Count" -> LockNotificationCard(
+                    } else if (notificationStyle == "Count") {
+                        LockNotificationCard(
                             "${notifications.size} notifications",
-                            notifications.first().app + " · " + notifications.first().title,
+                            "From ${notificationGroups.size} apps",
                             fullScreen
                         )
-                        "List" -> notifications.take(4).forEach { item ->
-                            LockNotificationCard(item.app + " · " + item.title, item.text, fullScreen)
-                        }
-                        else -> {
-                            notifications.take(2).forEach { item ->
-                                LockNotificationCard(item.app + " · " + item.title, item.text, fullScreen)
-                            }
-                            if (notifications.size > 2) {
-                                LockNotificationCard("+ ${notifications.size - 2} more", "More notifications", fullScreen)
-                            }
+                    } else {
+                        notificationGroups.forEach { group ->
+                            val appName = group.first().app
+                            val groupKey = group.first().packageName.ifBlank { appName }
+                            LockNotificationGroupCard(
+                                appName = appName,
+                                notifications = group,
+                                expanded = groupKey in expandedGroups,
+                                stacked = notificationStyle == "Stack",
+                                fullScreen = fullScreen,
+                                onToggle = {
+                                    expandedGroups = if (groupKey in expandedGroups) {
+                                        expandedGroups - groupKey
+                                    } else {
+                                        expandedGroups + groupKey
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -465,6 +484,103 @@ private fun LockNotificationCard(title: String, message: String, fullScreen: Boo
             Text(title, color = Color.White, fontSize = if (fullScreen) 12.sp else 10.sp,
                 fontWeight = FontWeight.SemiBold)
             Text(message, color = Color(0xE6FFFFFF), fontSize = if (fullScreen) 11.sp else 9.sp)
+        }
+    }
+}
+
+@Composable
+private fun LockNotificationGroupCard(
+    appName: String,
+    notifications: List<LockNotificationItem>,
+    expanded: Boolean,
+    stacked: Boolean,
+    fullScreen: Boolean,
+    onToggle: () -> Unit
+) {
+    val shape = RoundedCornerShape(if (fullScreen) 21.dp else 17.dp)
+    Box(Modifier.fillMaxWidth().padding(bottom = if (stacked && notifications.size > 1) 4.dp else 0.dp)) {
+        if (stacked && notifications.size > 1) {
+            LiquidGlassPanel(
+                Modifier.fillMaxWidth().padding(horizontal = 5.dp).offset(y = 5.dp)
+                    .height(if (fullScreen) 66.dp else 54.dp),
+                RoundedCornerShape(if (fullScreen) 19.dp else 15.dp),
+                dockStyle = true
+            ) { }
+            LiquidGlassPanel(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp).offset(y = 2.dp)
+                    .height(if (fullScreen) 66.dp else 54.dp),
+                RoundedCornerShape(if (fullScreen) 20.dp else 16.dp),
+                dockStyle = true
+            ) { }
+        }
+        LiquidGlassPanel(
+            Modifier.fillMaxWidth().animateContentSize(animationSpec = tween(260)),
+            shape,
+            dockStyle = true
+        ) {
+            Column(Modifier.fillMaxWidth().padding(
+                horizontal = if (fullScreen) 16.dp else 13.dp,
+                vertical = if (fullScreen) 12.dp else 9.dp
+            )) {
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onToggle),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        Modifier.size(if (fullScreen) 27.dp else 23.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x33FFFFFF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(appName.take(1).uppercase(), color = Color.White,
+                            fontSize = if (fullScreen) 13.sp else 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(appName, color = Color.White, fontSize = if (fullScreen) 12.sp else 10.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                        maxLines = 1)
+                    if (notifications.size > 1) {
+                        Text(notifications.size.toString(), color = Color(0xDFFFFFFF),
+                            fontSize = if (fullScreen) 11.sp else 9.sp)
+                    }
+                    Text(if (expanded) "⌃" else "⌄", color = Color(0xEFFFFFFF),
+                        fontSize = if (fullScreen) 17.sp else 15.sp)
+                }
+                val latest = notifications.first()
+                Column(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(latest.title, color = Color.White,
+                        fontSize = if (fullScreen) 12.sp else 10.sp,
+                        fontWeight = FontWeight.Medium, maxLines = if (expanded) 2 else 1)
+                    if (latest.text.isNotBlank()) {
+                        Text(latest.text, color = Color(0xE6FFFFFF),
+                            fontSize = if (fullScreen) 11.sp else 9.sp,
+                            maxLines = if (expanded) 3 else 2)
+                    }
+                }
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(130))
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        notifications.drop(1).forEach { item ->
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(item.title, color = Color.White,
+                                    fontSize = if (fullScreen) 11.sp else 9.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 2)
+                                if (item.text.isNotBlank()) {
+                                    Text(item.text, color = Color(0xDFFFFFFF),
+                                        fontSize = if (fullScreen) 10.sp else 8.sp, maxLines = 3)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
