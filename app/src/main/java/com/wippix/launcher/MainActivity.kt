@@ -1206,6 +1206,17 @@ private fun IOSHomeScreen(
         }
     }
 
+    fun finishHomeFolderMove(folderId: String, delta: Offset) {
+        val source = appBounds["folder:$folderId"] ?: return
+        val dropPoint = source.center + delta
+        val pageTarget = appBounds.entries.firstOrNull {
+            it.key.startsWith("page:") && it.value.contains(dropPoint)
+        }?.key?.removePrefix("page:")?.toIntOrNull()
+        if (pageTarget != null) {
+            moveHomeEntryToPage("folder:$folderId", pageTarget)
+        }
+    }
+
     fun finishHomeAppMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
         val dropPoint = source.center + delta
@@ -1367,7 +1378,9 @@ private fun IOSHomeScreen(
                                             IOSFolderIcon(
                                                 folder, members, editing,
                                                 onClick = { openedFolderId = folder.id },
-                                                onPosition = { appBounds["folder:${folder.id}"] = it }
+                                                onPosition = { appBounds["folder:${folder.id}"] = it },
+                                                onMove = { delta -> finishHomeFolderMove(folder.id, delta) },
+                                                onLongPress = { editing = true }
                                             )
                                         } else if (entry?.app != null) {
                                             val app = entry.app
@@ -1727,10 +1740,56 @@ private fun IOSFolderIcon(
     apps: List<LauncherApp>,
     editing: Boolean,
     onClick: () -> Unit,
-    onPosition: (androidx.compose.ui.geometry.Rect) -> Unit
+    onPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
+    onMove: (Offset) -> Unit = {},
+    onLongPress: () -> Unit = {}
 ) {
-    Column(Modifier.fillMaxWidth().onGloballyPositioned { onPosition(it.boundsInRoot()) }
-        .clip(RoundedCornerShape(17.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
+    var dragDelta by remember(folder.id) { mutableStateOf(Offset.Zero) }
+    val currentOnMove by rememberUpdatedState(onMove)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val wobbleTransition = rememberInfiniteTransition(label = "folder-wobble")
+    val wobbleAngle by wobbleTransition.animateFloat(
+        initialValue = -1.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(170, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "folder-wobble-angle"
+    )
+    val dragScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        ),
+        label = "folder-drag-scale"
+    )
+    Column(Modifier.fillMaxWidth()
+        .onGloballyPositioned { onPosition(it.boundsInRoot()) }
+        .clickable(enabled = !editing, onClick = onClick)
+        .pointerInput(folder.id) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { currentOnLongPress() },
+                onDragEnd = {
+                    if (dragDelta != Offset.Zero) currentOnMove(dragDelta)
+                    dragDelta = Offset.Zero
+                },
+                onDragCancel = { dragDelta = Offset.Zero },
+                onDrag = { change, amount ->
+                    dragDelta += amount
+                    change.consume()
+                }
+            )
+        }
+        .graphicsLayer {
+            translationX = dragDelta.x
+            translationY = dragDelta.y
+            scaleX = dragScale
+            scaleY = dragScale
+            rotationZ = if (editing) wobbleAngle else 0f
+        }
+        .clip(RoundedCornerShape(17.dp)).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(Modifier.size(53.dp).clip(RoundedCornerShape(15.dp)).background(Color(0x55FFFFFF))
             .border(1.dp, Color(0x65FFFFFF), RoundedCornerShape(15.dp)).padding(5.dp)) {
