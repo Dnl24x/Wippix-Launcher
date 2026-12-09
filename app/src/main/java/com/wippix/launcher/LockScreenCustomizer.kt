@@ -440,7 +440,8 @@ private fun LockSectionTitle(label: String) {
 @Composable
 private fun LockWidgetChip(label: String, fullScreen: Boolean = false) {
     LiquidGlassPanel(
-        Modifier, RoundedCornerShape(14.dp), dockStyle = true
+        Modifier.width(110.dp).height(if (fullScreen) 38.dp else 30.dp),
+        RoundedCornerShape(14.dp), dockStyle = true
     ) {
         Box(Modifier.padding(horizontal = if (fullScreen) 14.dp else 10.dp,
             vertical = if (fullScreen) 10.dp else 7.dp)) {
@@ -451,7 +452,10 @@ private fun LockWidgetChip(label: String, fullScreen: Boolean = false) {
 
 @Composable
 private fun LockNotificationCard(title: String, message: String, fullScreen: Boolean) {
-    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp), dockStyle = true) {
+    LiquidGlassPanel(
+        Modifier.fillMaxWidth().height(if (fullScreen) 76.dp else 62.dp),
+        RoundedCornerShape(18.dp), dockStyle = true
+    ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = if (fullScreen) 13.dp else 9.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, color = Color.White, fontSize = if (fullScreen) 12.sp else 10.sp,
