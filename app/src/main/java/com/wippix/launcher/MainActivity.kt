@@ -447,10 +447,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (pendingInstallAfterPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            packageManager.canRequestPackageInstalls()) {
+        if (pendingInstallAfterPermission) {
             pendingInstallAfterPermission = false
-            window.decorView.post { installUpdate() }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                window.decorView.post { installUpdate() }
+            } else {
+                updateUi = updateUi.copy(
+                    message = "Installation permission wasn't enabled. You can try the update again from Settings.",
+                    isBusy = false,
+                    updateAvailable = false,
+                    updateFlowActive = false
+                )
+            }
+        } else if (updateUi.updateFlowActive && updateUi.message.startsWith("Opening Android")) {
+            updateUi = updateUi.copy(
+                message = "Installation wasn't completed. You can check for the update again whenever you're ready.",
+                isBusy = false,
+                updateAvailable = false,
+                updateFlowActive = false
+            )
         }
     }
 
@@ -1013,8 +1028,11 @@ class MainActivity : ComponentActivity() {
         val apk = File(path)
         if (!apk.exists()) {
             updateUi = updateUi.copy(
-                message = "The downloaded update is no longer available. Download it again.",
-                downloadedFilePath = null
+                message = "The downloaded update is no longer available. Check for updates again.",
+                downloadedFilePath = null,
+                isBusy = false,
+                updateAvailable = false,
+                updateFlowActive = false
             )
             return
         }
