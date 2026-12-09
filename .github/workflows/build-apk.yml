@@ -1,33 +1,25 @@
-name: Build Wippix Launcher APK
+name: Build and Publish Wippix Update
 
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'lab/**'
-      - '.github/workflows/deploy-live-lab.yml'
-  pull_request:
-    branches:
-      - main
-    paths-ignore:
-      - 'lab/**'
-      - '.github/workflows/deploy-live-lab.yml'
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "What changed in this update?"
+        required: false
+        default: "Wippix Launcher improvements and bug fixes."
+        type: string
 
 permissions:
   contents: write
 
-# Build the latest committed launcher source for every update.
-# If several commits are pushed quickly, keep only the newest build running.
-# This prevents older builds from publishing after newer ones.
 concurrency:
-  group: wippix-launcher-${{ github.ref }}
-  cancel-in-progress: true
+  group: wippix-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build and publish APK
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -71,7 +63,7 @@ jobs:
           mkdir -p app/src/main/res/drawable-nodpi
           curl --fail --location "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/Icon%20(1).png" -o app/src/main/res/drawable-nodpi/ic_launcher.png
 
-      - name: Build debug APK
+      - name: Build signed debug APK
         env:
           WIPPIX_VERSION_CODE: ${{ github.run_number }}
           WIPPIX_KEYSTORE_PASSWORD: ${{ secrets.WIPPIX_KEYSTORE_PASSWORD }}
@@ -79,25 +71,26 @@ jobs:
           WIPPIX_KEY_PASSWORD: ${{ secrets.WIPPIX_KEY_PASSWORD }}
         run: gradle --build-cache --parallel --configuration-cache assembleDebug
 
-      - name: Prepare release APK
+      - name: Prepare update APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Wippix-Launcher.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Wippix-Launcher-debug
+          name: Wippix-Launcher-update
           path: Wippix-Launcher.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
       - name: Publish GitHub release for in-app updates
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.3.0-build-${{ github.run_number }}
           name: Wippix Launcher 0.3.0 (build ${{ github.run_number }})
           body: |
-            Automated Wippix Launcher update.
+            ${{ inputs.release_notes }}
+
+            Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}
           files: Wippix-Launcher.apk
           make_latest: true
