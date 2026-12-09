@@ -2183,6 +2183,18 @@ private fun HomeWidgetsSection(
 ) {
     val context = LocalContext.current
     val manager = remember(context) { AppWidgetManager.getInstance(context) }
+    val widgetPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var orderedWidgetIds by remember(widgetIds) {
+        mutableStateOf(run {
+            val valid = widgetIds.toSet()
+            val saved = widgetPrefs.getString("home_widget_order", "").orEmpty().split(",").mapNotNull { it.toIntOrNull() }
+            saved.filter { it in valid } + widgetIds.filterNot { it in saved }
+        })
+    }
+    fun persistWidgetOrder(ids: List<Int>) {
+        orderedWidgetIds = ids
+        widgetPrefs.edit().putString("home_widget_order", ids.joinToString(",")).apply()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
             WeatherWidgetCard(Modifier.weight(1f))
@@ -2191,7 +2203,7 @@ private fun HomeWidgetsSection(
         SmartWidgetCard(Modifier.fillMaxWidth(), "Smart Stack", listOf("Calendar", "Maps", "Battery", "Weather")) {
             openSmartWidget(context, it)
         }
-        widgetIds.forEach { widgetId ->
+        orderedWidgetIds.forEachIndexed { index, widgetId ->
             val provider = remember(widgetId) { manager.getAppWidgetInfo(widgetId) }
             if (provider != null) {
                 LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
@@ -2199,14 +2211,32 @@ private fun HomeWidgetsSection(
                         AndroidView(
                             factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
                             modifier = Modifier.fillMaxWidth()
-                                .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(230).dp)
+                                .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(230).dp),
+                            update = { view -> runCatching { view.updateAppWidgetSize(Bundle(), 0, widgetHeightDp.toInt(), 0, widgetHeightDp.toInt()) } }
                         )
                         if (editing) {
-                            Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp)
-                                .clip(CircleShape).background(Color(0xE522242A))
-                                .clickable { onRemoveWidget(widgetId) }, contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove widget",
-                                    tint = Color.White, modifier = Modifier.size(15.dp))
+                            Row(Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                .clip(CircleShape).background(Color(0xE522242A)),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.KeyboardArrowUp, "Move widget up",
+                                    tint = if (index > 0) Color.White else Color(0x66FFFFFF),
+                                    modifier = Modifier.size(27.dp).clickable(enabled = index > 0) {
+                                        val next = orderedWidgetIds.toMutableList()
+                                        val item = next.removeAt(index); next.add(index - 1, item)
+                                        persistWidgetOrder(next)
+                                    })
+                                Icon(Icons.Default.KeyboardArrowDown, "Move widget down",
+                                    tint = if (index < orderedWidgetIds.lastIndex) Color.White else Color(0x66FFFFFF),
+                                    modifier = Modifier.size(27.dp).clickable(enabled = index < orderedWidgetIds.lastIndex) {
+                                        val next = orderedWidgetIds.toMutableList()
+                                        val item = next.removeAt(index); next.add(index + 1, item)
+                                        persistWidgetOrder(next)
+                                    })
+                                Icon(Icons.Default.Close, "Remove widget", tint = Color.White,
+                                    modifier = Modifier.size(27.dp).clickable {
+                                        persistWidgetOrder(orderedWidgetIds - widgetId)
+                                        onRemoveWidget(widgetId)
+                                    }.padding(5.dp))
                             }
                         }
                     }
