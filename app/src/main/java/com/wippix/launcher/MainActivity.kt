@@ -1325,7 +1325,13 @@ private fun WippixLauncher(
             }
         }
         }
-        if (showControlCentre) {
+        AnimatedVisibility(
+            visible = showControlCentre,
+            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(280, easing = FastOutSlowInEasing)) +
+                fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                fadeOut(tween(160))
+        ) {
             ControlCentreScreen(onBack = { showControlCentre = false })
         }
         if (setupRequired) {
@@ -3259,6 +3265,11 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
     val cameraManager = remember(context) {
         context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     }
+    val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    val defaultControls = remember { setOf("connectivity", "bluetooth", "flashlight", "rotation", "focus", "battery", "settings", "display") }
+    var visibleControls by remember {
+        mutableStateOf(prefs.getStringSet("control_centre_visible_tiles", null)?.toSet() ?: defaultControls)
+    }
     val maxMusicVolume = remember(audioManager) {
         audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     }
@@ -3272,18 +3283,33 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
     }
     var editMode by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
+    var torchStrength by remember { mutableFloatStateOf(1f) }
+    var showTorchOptions by remember { mutableStateOf(false) }
     val canWriteBrightness = Settings.System.canWrite(context)
     fun openSystemPanel(action: String) {
         runCatching { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
+    fun findFlashCamera(): String? = runCatching {
+        cameraManager.cameraIdList.firstOrNull { id ->
+            cameraManager.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+    }.getOrNull()
     fun setTorch(enabled: Boolean) {
+        val cameraId = findFlashCamera() ?: return
         runCatching {
-            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
-                cameraManager.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: return@runCatching
             cameraManager.setTorchMode(cameraId, enabled)
             torchEnabled = enabled
+        }
+    }
+    fun setTorchLevel(level: Int) {
+        val cameraId = findFlashCamera() ?: return
+        if (Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                cameraManager.turnOnTorchWithStrengthLevel(cameraId, level.coerceAtLeast(1))
+                torchEnabled = true
+                torchStrength = level.toFloat()
+            }
         }
     }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -3298,6 +3324,43 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
+    data class QuickControl(
+        val key: String,
+        val icon: ImageVector,
+        val label: String,
+        val action: () -> Unit,
+        val active: Boolean = false,
+        val longAction: (() -> Unit)? = null
+    )
+    val controls = listOf(
+        QuickControl("connectivity", Icons.Default.Wifi, "Wi-Fi & mobile", {
+            if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+            else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
+        }),
+        QuickControl("bluetooth", Icons.Default.Bluetooth, "Bluetooth", {
+            openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS)
+        }),
+        QuickControl("flashlight", if (torchEnabled) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
+            if (torchEnabled) "Flashlight on" else "Flashlight", { toggleTorch() }, torchEnabled,
+            { if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) showTorchOptions = true
+              else cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }),
+        QuickControl("rotation", Icons.Default.ScreenRotation, "Auto-rotate", {
+            openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
+        }),
+        QuickControl("focus", Icons.Default.DoNotDisturbOn, "Focus", {
+            openSystemPanel(Settings.ACTION_SOUND_SETTINGS)
+        }),
+        QuickControl("battery", Icons.Default.BatteryChargingFull, "Battery", {
+            openSystemPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        }),
+        QuickControl("settings", Icons.Default.Settings, "All settings", {
+            openSystemPanel(Settings.ACTION_SETTINGS)
+        }),
+        QuickControl("display", Icons.Default.DisplaySettings, "Display", {
+            openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
+        })
+    )
+    val shownControls = controls.filter { it.key in visibleControls }
 
     Box(
         Modifier.fillMaxSize().background(Color(0x79030812)).clickable(
@@ -3314,10 +3377,20 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(15.dp)
             ) {
-                Box(Modifier.width(38.dp).height(5.dp).clip(CircleShape)
-                    .background(Color(0x77FFFFFF)).align(Alignment.CenterHorizontally))
+                Box(
+                    Modifier.width(42.dp).height(5.dp).clip(CircleShape)
+                        .background(Color(0x77FFFFFF)).align(Alignment.CenterHorizontally)
+                        .pointerInput(onBack) {
+                            var distance = 0f
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, amount -> distance += amount; change.consume() },
+                                onDragEnd = { if (distance > 65.dp.toPx()) onBack(); distance = 0f },
+                                onDragCancel = { distance = 0f }
+                            )
+                        }
+                )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("WIPPIX", color = Color(0xBDEEF2F8), fontSize = 9.sp,
@@ -3334,34 +3407,40 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                     )
                 }
                 if (editMode) {
-                    Text("Edit mode is active. Your quick controls stay right here while you customise the panel.",
-                        color = Color(0xFFE1E9F7), fontSize = 11.sp, lineHeight = 16.sp)
+                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), dockStyle = true) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("INCLUDE CONTROLS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                            controls.forEach { control ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(control.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.width(11.dp))
+                                    Text(control.label, color = Color.White, fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f))
+                                    Switch(
+                                        checked = control.key in visibleControls,
+                                        onCheckedChange = { checked ->
+                                            val updated = if (checked) visibleControls + control.key else visibleControls - control.key
+                                            visibleControls = updated
+                                            prefs.edit().putStringSet("control_centre_visible_tiles", updated.toSet()).apply()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ControlCentreTile(Modifier.weight(1f), Icons.Default.Wifi, "Wi-Fi & mobile") {
-                        if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                        else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
-                    }
-                    ControlCentreTile(Modifier.weight(1f), Icons.Default.Bluetooth, "Bluetooth") {
-                        openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS)
-                    }
-                    ControlCentreTile(
-                        Modifier.weight(1f), if (torchEnabled) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
-                        if (torchEnabled) "Flashlight on" else "Flashlight",
-                        onClick = { toggleTorch() },
-                        onLongClick = { toggleTorch() },
-                        active = torchEnabled
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ControlCentreTile(Modifier.weight(1f), Icons.Default.ScreenRotation, "Auto-rotate") {
-                        openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
-                    }
-                    ControlCentreTile(Modifier.weight(1f), Icons.Default.DoNotDisturbOn, "Focus") {
-                        openSystemPanel(Settings.ACTION_SOUND_SETTINGS)
-                    }
-                    ControlCentreTile(Modifier.weight(1f), Icons.Default.BatteryChargingFull, "Battery") {
-                        openSystemPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                shownControls.chunked(3).forEach { rowControls ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rowControls.forEach { control ->
+                            ControlCentreTile(
+                                Modifier.weight(1f), control.icon, control.label,
+                                onClick = control.action, onLongClick = control.longAction,
+                                active = control.active
+                            )
+                        }
+                        repeat(3 - rowControls.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
                 LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(23.dp), dockStyle = true) {
@@ -3385,7 +3464,7 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                             enabled = canWriteBrightness
                         )
                         if (!canWriteBrightness) {
-                            Text("Brightness access is currently off.", color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                            Text("Brightness access is off.", color = Color(0xDDEEF2F8), fontSize = 10.sp)
                             Text("Grant access", color = Color(0xFF8DBBFF), fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.clickable {
@@ -3409,19 +3488,40 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                         }, valueRange = 0f..maxMusicVolume.toFloat())
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ControlCentreTile(Modifier.weight(1f), Icons.Default.Settings, "All settings") {
-                        openSystemPanel(Settings.ACTION_SETTINGS)
-                    }
-                    ControlCentreTile(Modifier.weight(1f), Icons.Default.DisplaySettings, "Display") {
-                        openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
-                    }
-                }
-                Text("Android restricts direct Wi-Fi and Bluetooth toggles for launcher apps, so those tiles open the native system controls. Flashlight and media volume work directly when permitted.",
+                Text("Wi-Fi and Bluetooth open Android's native controls where direct toggling is restricted. Long-press the flashlight for its intensity controls on supported Android versions.",
                     color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
                 Spacer(Modifier.height(8.dp))
             }
-       }
+        }
+    }
+    if (showTorchOptions) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showTorchOptions = false }) {
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Flashlight intensity", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        Text("Adjust the torch brightness.", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                        Slider(
+                            value = torchStrength,
+                            onValueChange = { value ->
+                                torchStrength = value
+                                val id = findFlashCamera()
+                                if (id != null) {
+                                    val max = runCatching { cameraManager.getCameraCharacteristics(id)
+                                        .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAX_LEVEL) ?: 1 }.getOrDefault(1)
+                                    setTorchLevel((value * max).toInt().coerceIn(1, max))
+                                }
+                            },
+                            valueRange = 0.1f..1f
+                        )
+                    } else {
+                        Text("Your Android version supports on/off control only.", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    }
+                    Text("Done", color = Color(0xFF9BC6FF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.End).clickable { showTorchOptions = false }.padding(8.dp))
+                }
+            }
+        }
     }
 }
 
