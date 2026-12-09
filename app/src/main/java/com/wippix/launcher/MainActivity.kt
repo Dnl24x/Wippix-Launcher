@@ -24,6 +24,7 @@ import android.media.AudioManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -134,6 +135,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 
 data class LauncherApp(
@@ -2182,13 +2184,12 @@ private fun HomeWidgetsSection(
     val context = LocalContext.current
     val manager = remember(context) { AppWidgetManager.getInstance(context) }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            SmartWidgetCard(Modifier.weight(1f), "Weather", listOf("Weather", "Maps", "Battery")) {
-                openSmartWidget(context, it)
-            }
-            SmartWidgetCard(Modifier.weight(1f), "Calendar", listOf("Calendar", "Maps", "Weather")) {
-                openSmartWidget(context, it)
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
+            WeatherWidgetCard(Modifier.weight(1f))
+            InteractiveCalendarWidgetCard(Modifier.weight(1f))
+        }
+        SmartWidgetCard(Modifier.fillMaxWidth(), "Smart Stack", listOf("Calendar", "Maps", "Battery", "Weather")) {
+            openSmartWidget(context, it)
         }
         widgetIds.forEach { widgetId ->
             val provider = remember(widgetId) { manager.getAppWidgetInfo(widgetId) }
@@ -2221,6 +2222,152 @@ private fun HomeWidgetsSection(
                     Spacer(Modifier.width(7.dp))
                     Text("Add Android Widget", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+    }
+}
+
+private data class WippixWeather(val temperature: Int, val feelsLike: Int, val humidity: Int, val condition: String, val location: String)
+
+private suspend fun loadWippixWeather(context: Context): WippixWeather? = withContext(Dispatchers.IO) {
+    runCatching {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val location = manager.getProviders(true).mapNotNull { provider ->
+            runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time } ?: return@withContext null
+        val url = URL("https://api.open-meteo.com/v1/forecast?latitude=" + location.latitude + "&longitude=" + location.longitude + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code&timezone=auto")
+        val connection = (url.openConnection() as HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 8000 }
+        val json = try { JSONObject(connection.inputStream.bufferedReader().use { it.readText() }) } finally { connection.disconnect() }
+        val current = json.getJSONObject("current")
+        val condition = when (current.optInt("weather_code")) {
+            0 -> "Clear sky"; 1, 2 -> "Mostly clear"; 3 -> "Cloudy"; 45, 48 -> "Fog"
+            51, 53, 55, 56, 57 -> "Drizzle"; 61, 63, 65, 66, 67 -> "Rain"
+            71, 73, 75, 77 -> "Snow"; 80, 81, 82 -> "Showers"; 85, 86 -> "Snow showers"
+            95, 96, 99 -> "Thunderstorm"; else -> "Current conditions"
+        }
+        val city = runCatching {
+            android.location.Geocoder(context, Locale.getDefault()).getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()?.locality
+        }.getOrNull().orEmpty().ifBlank { "Local weather" }
+        WippixWeather(current.optDouble("temperature_2m").toInt(), current.optDouble("apparent_temperature").toInt(),
+            current.optInt("relative_humidity_2m"), condition, city)
+    }.getOrNull()
+}
+
+@Composable
+private fun WeatherWidgetCard(modifier: Modifier) {
+    val context = LocalContext.current
+    var locationAllowed by remember {
+        mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+    }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        locationAllowed = result.values.any { it }
+    }
+    var weather by remember { mutableStateOf<WippixWeather?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(locationAllowed, refresh) {
+        if (locationAllowed) { loading = true; weather = loadWippixWeather(context); loading = false }
+    }
+    LiquidGlassPanel(modifier.height(176.dp).clickable {
+        if (!locationAllowed) askLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+        else refresh++
+    }, RoundedCornerShape(22.dp), dockStyle = true) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD36A), modifier = Modifier.size(16.dp))
+                    Text("WEATHER", color = Color(0xEFFFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                }
+                Icon(Icons.Default.Refresh, "Refresh weather", tint = Color(0xBFFFFFFF), modifier = Modifier.size(14.dp))
+            }
+            if (weather != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(weather!!.temperature.toString() + "°", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Light)
+                    Text(weather!!.condition, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(weather!!.location, color = Color(0xCFFFFFFF), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Feels " + weather!!.feelsLike + "°", color = Color(0xDFFFFFFF), fontSize = 9.sp)
+                    Text("Humidity " + weather!!.humidity + "%", color = Color(0xDFFFFFFF), fontSize = 9.sp)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(if (loading) "Updating…" else if (!locationAllowed) "Local forecast" else "Weather unavailable",
+                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (!locationAllowed) "Tap to allow location" else "Tap to try again", color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                }
+                Text("Live weather · Open-Meteo", color = Color(0xAFFFFFFF), fontSize = 8.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
+    val context = LocalContext.current
+    var displayedMonth by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selectedDay by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val month = remember(displayedMonth) { Calendar.getInstance().apply { timeInMillis = displayedMonth; set(Calendar.DAY_OF_MONTH, 1) } }
+    val title = remember(displayedMonth) { SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(displayedMonth)) }
+    val offset = (month.get(Calendar.DAY_OF_WEEK) + 5) % 7
+    val days = month.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val cellCount = ((offset + days + 6) / 7) * 7
+    LiquidGlassPanel(modifier.height(176.dp), RoundedCornerShape(22.dp), dockStyle = true) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("CALENDAR", color = Color(0xEFFFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ChevronLeft, "Previous month", tint = Color.White, modifier = Modifier.size(20.dp).clickable {
+                        displayedMonth = Calendar.getInstance().apply { timeInMillis = displayedMonth; add(Calendar.MONTH, -1) }.timeInMillis
+                    })
+                    Icon(Icons.Default.ChevronRight, "Next month", tint = Color.White, modifier = Modifier.size(20.dp).clickable {
+                        displayedMonth = Calendar.getInstance().apply { timeInMillis = displayedMonth; add(Calendar.MONTH, 1) }.timeInMillis
+                    })
+                }
+            }
+            Row(Modifier.fillMaxWidth()) {
+                listOf("M", "T", "W", "T", "F", "S", "S").forEach {
+                    Text(it, Modifier.weight(1f), color = Color(0xAFFFFFFF), fontSize = 8.sp, textAlign = TextAlign.Center)
+                }
+            }
+            repeat(cellCount / 7) { week ->
+                Row(Modifier.fillMaxWidth()) {
+                    repeat(7) { weekday ->
+                        val number = week * 7 + weekday - offset + 1
+                        val valid = number in 1..days
+                        val millis = if (valid) Calendar.getInstance().apply { timeInMillis = displayedMonth; set(Calendar.DAY_OF_MONTH, number) }.timeInMillis else 0L
+                        val selected = valid && Calendar.getInstance().let { c ->
+                            c.timeInMillis = selectedDay
+                            c.get(Calendar.YEAR) == month.get(Calendar.YEAR) && c.get(Calendar.MONTH) == month.get(Calendar.MONTH) && c.get(Calendar.DAY_OF_MONTH) == number
+                        }
+                        val today = valid && Calendar.getInstance().let { c ->
+                            val now = Calendar.getInstance(); c.timeInMillis = millis
+                            c.get(Calendar.YEAR) == now.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+                        }
+                        Box(Modifier.weight(1f).height(17.dp).padding(horizontal = 1.dp).clip(CircleShape)
+                            .background(if (selected) Color(0xFF1687FF) else if (today) Color(0x447DBBFF) else Color.Transparent)
+                            .clickable(enabled = valid) { selectedDay = millis }, contentAlignment = Alignment.Center) {
+                            if (valid) Text(number.toString(), color = Color.White, fontSize = 9.sp,
+                                fontWeight = if (selected || today) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(0x2AFFFFFF)).clickable {
+                val start = Calendar.getInstance().apply { timeInMillis = selectedDay; set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
+                val intent = Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, start + 3600000L)
+                runCatching { context.startActivity(intent) }
+            }.padding(vertical = 5.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add event · " + SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(selectedDay)),
+                    color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
