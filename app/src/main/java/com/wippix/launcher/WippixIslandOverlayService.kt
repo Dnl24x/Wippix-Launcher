@@ -276,7 +276,13 @@ class WippixIslandOverlayService : AccessibilityService() {
         runCatching { windowManager.updateViewLayout(island, target) }
         val targetWidth = if (expanded) maxOf(idleWidthDp, expandedWidthDp) else idleWidthDp
         val targetHeight = if (expanded) maxOf(idleHeightDp, expandedHeightDp) else idleHeightDp
-        animateSize(target.width, dp(targetWidth), target.height, dp(targetHeight), 300L)
+        val targetWidthPx = dp(targetWidth)
+        val targetHeightPx = dp(targetHeight)
+        // Position-only updates must not restart the size animation. Animate only
+        // when a saved width or height actually changed.
+        if (target.width != targetWidthPx || target.height != targetHeightPx) {
+            animateSize(target.width, targetWidthPx, target.height, targetHeightPx, 300L)
+        }
     }
 
     private fun refreshIsland(fromNotification: Boolean) {
