@@ -449,13 +449,13 @@ class WippixIslandOverlayService : AccessibilityService() {
         expanded = false
         val row = root.getChildAt(0)
         row.animate().alpha(0f).translationY(-dp(3).toFloat())
-            .setDuration(130L)
-            .setInterpolator(PathInterpolator(0.4f, 0f, 1f, 1f))
+            .setDuration(165L)
+            .setInterpolator(PathInterpolator(0.16f, 1f, 0.3f, 1f))
             .withEndAction {
                 row.visibility = View.GONE
                 row.translationY = 0f
             }.start()
-        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 340L)
+        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 360L)
     }
 
     private fun animateSize(fromW: Int, toW: Int, fromH: Int, toH: Int, duration: Long, end: (() -> Unit)? = null) {
@@ -463,7 +463,7 @@ class WippixIslandOverlayService : AccessibilityService() {
         sizeAnimator?.cancel()
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             this.duration = duration
-            interpolator = PathInterpolator(0.2f, 0.85f, 0.25f, 1f)
+            interpolator = PathInterpolator(0.16f, 1f, 0.3f, 1f)
             addUpdateListener { frame ->
                 val progress = frame.animatedValue as Float
                 target.width = (fromW + (toW - fromW) * progress).toInt()
