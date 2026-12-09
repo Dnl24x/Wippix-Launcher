@@ -261,8 +261,9 @@ class WippixNotificationListenerService : NotificationListenerService() {
             val item = history.optJSONObject(index) ?: continue
             if (item.optString("key") != sbn.key) retained.put(item)
         }
+        val wasCurrent = prefs.getString("island_notification_key", null) == sbn.key
         val editor = prefs.edit().putString("notification_history", retained.toString())
-        if (prefs.getString("island_notification_key", null) == sbn.key) {
+        if (wasCurrent) {
             editor.remove("island_notification_title")
                 .remove("island_notification_text")
                 .remove("island_notification_app")
@@ -278,7 +279,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 .remove("island_activity_countdown")
         }
         editor.apply()
-        if (prefs.getString("island_notification_key", null) == sbn.key) {
+        if (wasCurrent) {
             val fallback = runCatching {
                 activeNotifications
                     ?.filterNot { it.packageName == packageName || it.key == sbn.key }

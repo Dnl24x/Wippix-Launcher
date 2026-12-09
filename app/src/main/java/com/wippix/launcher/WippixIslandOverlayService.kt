@@ -363,6 +363,7 @@ class WippixIslandOverlayService : AccessibilityService() {
                 "delivery" -> "DELIVERY"
                 else -> appLabel
             }
+            appName.visibility = if (activityKind == "notification") View.GONE else View.VISIBLE
             titleText.text = currentTitle
             messageText.text = when {
                 activityKind == "download" && activityProgressMax > 0 ->
@@ -397,6 +398,7 @@ class WippixIslandOverlayService : AccessibilityService() {
             activityChronometer.visibility = View.GONE
             currentPackage = mediaPackage
             appName.text = if (mediaArtist.isBlank()) "NOW PLAYING" else mediaArtist
+            appName.visibility = View.VISIBLE
             titleText.text = mediaTitle
             messageText.text = if (mediaPlaying) "Now playing" else "Paused"
             messageText.visibility = View.VISIBLE
@@ -406,6 +408,7 @@ class WippixIslandOverlayService : AccessibilityService() {
             activityChronometer.stop()
             activityChronometer.visibility = View.GONE
             appName.text = "BATTERY"
+            appName.visibility = View.VISIBLE
             titleText.text = chargingText
             messageText.text = ""
             messageText.visibility = View.GONE
