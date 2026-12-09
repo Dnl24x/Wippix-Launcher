@@ -113,6 +113,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -4292,6 +4295,9 @@ private fun SpotlightSearchScreen(
     onClose: () -> Unit, onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { delay(120); focusRequester.requestFocus(); keyboardController?.show() }
     var query by remember { mutableStateOf("") }
     var contactsAllowed by remember {
         mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
@@ -4342,7 +4348,7 @@ private fun SpotlightSearchScreen(
         LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp), RoundedCornerShape(19.dp)) {
             Row(Modifier.fillMaxSize().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Default.Search, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                BasicTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focusRequester), singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Color.White),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     decorationBox = { inner -> if (query.isEmpty()) Text("Apps, contacts, settings…", color = Color(0xBFFFFFFF)); inner() })
