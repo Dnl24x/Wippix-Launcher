@@ -2195,12 +2195,21 @@ private fun HomeWidgetsSection(
         orderedWidgetIds = ids
         widgetPrefs.edit().putString("home_widget_order", ids.joinToString(",")).apply()
     }
+    val stackSuggestions = remember {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when {
+            hour < 10 -> listOf("Weather", "Calendar", "Maps", "Battery")
+            hour < 17 -> listOf("Calendar", "Maps", "Weather", "Battery")
+            hour < 22 -> listOf("Calendar", "Battery", "Weather", "Maps")
+            else -> listOf("Battery", "Calendar", "Weather", "Maps")
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
             WeatherWidgetCard(Modifier.weight(1f))
             InteractiveCalendarWidgetCard(Modifier.weight(1f))
         }
-        SmartWidgetCard(Modifier.fillMaxWidth(), "Smart Stack", listOf("Calendar", "Maps", "Battery", "Weather")) {
+        SmartWidgetCard(Modifier.fillMaxWidth(), "Smart Stack", stackSuggestions) {
             openSmartWidget(context, it)
         }
         orderedWidgetIds.forEachIndexed { index, widgetId ->
