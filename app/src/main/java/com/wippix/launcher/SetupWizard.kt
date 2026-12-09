@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -605,10 +607,23 @@ private fun SetupToggleRow(
                 Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, color = Color(0xFFB9C6D8), fontSize = 11.sp, lineHeight = 16.sp)
             }
-            androidx.compose.material3.Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange
+            val thumbOffset by animateDpAsState(
+                targetValue = if (checked) 23.dp else 3.dp,
+                animationSpec = tween(220),
+                label = "setup-toggle-thumb"
             )
+            Box(
+                Modifier.size(50.dp, 30.dp).clip(CircleShape)
+                    .background(if (checked) Color(0xFF34C759) else Color(0xFF626A78))
+                    .border(1.dp, if (checked) Color(0x77FFFFFF) else Color(0x55FFFFFF), CircleShape)
+                    .clickable { onCheckedChange(!checked) }
+            ) {
+                Box(
+                    Modifier.align(Alignment.CenterStart).offset(x = thumbOffset)
+                        .size(24.dp).clip(CircleShape).background(Color.White)
+                        .border(0.5.dp, Color(0x22000000), CircleShape)
+                )
+            }
         }
     }
 }
