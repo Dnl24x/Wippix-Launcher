@@ -2267,7 +2267,7 @@ private fun CustomizeIconsScreen(
         }
         selectedPackage = null
     }
-    Column(Modifier.fillMaxSize().background(if (dark) Color.Transparent else Color(0xFFF2F2F7))
+    Column(Modifier.fillMaxSize().background(if (dark) Color(0xFF101216) else Color(0xFFF2F2F7))
         .statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(15.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2389,7 +2389,7 @@ private fun SettingsScreen(
         else -> onCheckUpdates
     }
 
-    Box(Modifier.fillMaxSize().background(if (settingsDark) Color.Transparent else Color(0xFFF2F2F7))) {
+    Box(Modifier.fillMaxSize().background(if (settingsDark) Color(0xFF101216) else Color(0xFFF2F2F7))) {
         if (showUpdatesPage) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -2422,13 +2422,13 @@ private fun SettingsScreen(
                                 style = TextStyle(shadow = Shadow(color = Color(0xFF8A70FF), offset = Offset.Zero, blurRadius = 19f)))
                         }
                         AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 440))) {
-                            Text(appVersion, color = Color(0xFFE8F0FF), fontSize = 19.sp,
+                            Text(appVersion, color = settingsPrimary, fontSize = 19.sp,
                                 fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp,
                                 style = TextStyle(shadow = Shadow(color = Color(0xFF397DFF), offset = Offset.Zero, blurRadius = 13f)))
                         }
                         Spacer(Modifier.height(3.dp))
                         AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 560))) {
-                            Text("WORK IN PROGRESS", color = Color(0xFFAAB5C7), fontSize = 10.sp,
+                            Text("WORK IN PROGRESS", color = settingsSecondary, fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold, letterSpacing = 2.1.sp)
                         }
                     }
@@ -2436,7 +2436,7 @@ private fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("WIPPIX UPDATES", color = settingsSecondary, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
+                    IOSSettingsGroup {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("Update Wippix", color = settingsPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                             Text("Check for the latest launcher version and install available updates.",
@@ -2450,7 +2450,7 @@ private fun SettingsScreen(
                                     updateState.downloadedFilePath != null -> "Install Update"
                                     updateState.updateAvailable -> "Download Update"
                                     else -> "Update Wippix"
-                                }, color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                             if (updateState.message != "Check GitHub for the latest Wippix version.") {
                                 Text(updateState.message,
@@ -2917,7 +2917,7 @@ private fun DockSettingsScreen(
     var corner by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
     fun saveDock(key: String, value: Float) { dockPrefs.edit().putFloat(key, value).apply() }
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().background(Color(0xFF101216)).statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -3029,7 +3029,8 @@ private fun DynamicIslandSettingsScreen(
     var previewExpandedHeight by remember(islandExpandedHeightDp) { mutableFloatStateOf(islandExpandedHeightDp) }
     val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
     val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+    Column(Modifier.fillMaxSize().background(if (dark) Color(0xFF101216) else Color(0xFFF2F2F7))
+        .statusBarsPadding().navigationBarsPadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
         // The square sample uses the same material values and rim treatment as Wippix Desktop.
@@ -3216,8 +3217,13 @@ private fun DynamicIslandPill(
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     val dark = LocalWippixSettingsDark.current
-    if (dark) LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(), RoundedCornerShape(22.dp)) {
-        Column(Modifier.fillMaxWidth(), content = content)
+    if (dark) {
+        LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(), RoundedCornerShape(22.dp)) {
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xD9101218)),
+                content = content
+            )
+        }
     } else Column(Modifier.fillMaxWidth().animateContentSize().clip(RoundedCornerShape(22.dp))
         .background(Color.White).border(1.dp, Color(0xFFE0E1E7), RoundedCornerShape(22.dp)), content = content)
 }
