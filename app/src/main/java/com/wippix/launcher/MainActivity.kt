@@ -946,7 +946,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 updateUi = updateUi.copy(
-                    message = "Wippix ${getInstalledVersionLabel()} update downloaded and verified. You're ready to install it when you are.",
+                    message = "Your Wippix update has been downloaded and verified. You are ready to install it when you are.",
                     isBusy = false,
                     downloadProgress = 100,
                     downloadedFilePath = file.absolutePath,
@@ -3033,7 +3033,7 @@ private fun WippixUpdateExperience(
                 }
             }
             Text("WIPPIX", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Text("Updating your experience", color = Color.White, fontSize = 25.sp,
+            Text(if (updateState.downloadedFilePath != null && !updateState.isBusy) "Your update is ready" else "Updating your experience", color = Color.White, fontSize = 25.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, textAlign = TextAlign.Center)
             Text(
                 updateState.message,
@@ -3045,7 +3045,7 @@ private fun WippixUpdateExperience(
                     .clip(CircleShape).background(Brush.horizontalGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF)))))
             }
             Text(
-                if (updateState.downloadProgress >= 100) "Preparing secure installation"
+                if (updateState.downloadedFilePath != null && !updateState.isBusy) "Download verified  ·  Ready to install" else if (updateState.downloadProgress >= 100) "Verifying update"
                 else "Downloading  ·  ${updateState.downloadProgress}%",
                 color = Color(0xFFB8C6E4), fontSize = 11.sp, fontWeight = FontWeight.Medium
             )
