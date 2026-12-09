@@ -1,5 +1,6 @@
 package com.wippix.launcher
 
+import android.Manifest
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
@@ -20,6 +21,8 @@ import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.media.AudioManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -91,6 +94,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.IntOffset
@@ -1170,7 +1174,7 @@ private fun WippixLauncher(
 
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
-            Image(bitmap = wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
+            Image(bitmap = wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize().blur(if (showControlCentre) 18.dp else 0.dp),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
@@ -1179,7 +1183,6 @@ private fun WippixLauncher(
 
         val activeScreen = when {
             showDynamicIslandSettings -> "island"
-            showControlCentre -> "control-centre"
             showDockSettings -> "dock-settings"
             showLockScreenSettings -> "lock-screen"
             showSettings -> "settings"
@@ -1194,6 +1197,7 @@ private fun WippixLauncher(
             LocalWippixSettingsDark provides settingsDark
         ) {
         AnimatedContent(
+            modifier = Modifier.blur(if (showControlCentre) 18.dp else 0.dp),
             targetState = activeScreen,
             transitionSpec = {
                 if (reduceMotionSetting) {
@@ -1224,9 +1228,6 @@ private fun WippixLauncher(
                     onExpandedSizeChange = onIslandExpandedSizeChanged,
                     onPositionChange = onIslandPositionChanged,
                     onBack = { showDynamicIslandSettings = false }
-                )
-                "control-centre" -> ControlCentreScreen(
-                    onBack = { showControlCentre = false }
                 )
                 "dock-settings" -> DockSettingsScreen(
                     apps = apps,
@@ -1323,6 +1324,9 @@ private fun WippixLauncher(
                 )
             }
         }
+        }
+        if (showControlCentre) {
+            ControlCentreScreen(onBack = { showControlCentre = false })
         }
         if (setupRequired) {
             SetupWizardOverlay(
@@ -1565,17 +1569,22 @@ private fun IOSHomeScreen(
             .padding(horizontal = 19.dp)
             .pointerInput(onOpenLibrary, onOpenControlCentre) {
                 var verticalDistance = 0f
+                var startedInBottomLeft = false
                 detectVerticalDragGestures(
+                    onDragStart = { start ->
+                        startedInBottomLeft = start.x <= 92.dp.toPx() && start.y >= size.height - 92.dp.toPx()
+                    },
                     onVerticalDrag = { change, amount ->
                         verticalDistance += amount
                         change.consume()
                     },
                     onDragEnd = {
                         if (verticalDistance < -72.dp.toPx()) onOpenLibrary()
-                        else if (verticalDistance > 72.dp.toPx()) onOpenControlCentre()
+                        else if (verticalDistance > 72.dp.toPx() && startedInBottomLeft && gridPrefs.getBoolean("control_centre_enabled", true)) onOpenControlCentre()
                         verticalDistance = 0f
+                        startedInBottomLeft = false
                     },
-                    onDragCancel = { verticalDistance = 0f }
+                    onDragCancel = { verticalDistance = 0f; startedInBottomLeft = false }
                 )
             },
         verticalArrangement = Arrangement.spacedBy(11.dp)
@@ -2821,6 +2830,8 @@ private fun SettingsScreen(
     var reduceMotion by remember { mutableStateOf(settingsPrefs.getBoolean("reduce_motion", false)) }
     var animationSpeed by remember { mutableFloatStateOf(settingsPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var lockScreenFeatureEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("lock_screen_feature_enabled", true)) }
+    var controlCentreFeatureEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("control_centre_enabled", true)) }
     val notificationGroups = remember(showDiagnostics) {
         val history = runCatching { JSONArray(settingsPrefs.getString("notification_history", "[]")) }
             .getOrDefault(JSONArray())
@@ -3017,9 +3028,35 @@ private fun SettingsScreen(
             Text("LOCK SCREEN", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Enable Lock Screen features", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(if (lockScreenFeatureEnabled) "Customisation and preview are enabled" else "Lock Screen features are disabled",
+                            color = settingsSecondary, fontSize = 11.sp)
+                    }
+                    Switch(checked = lockScreenFeatureEnabled, onCheckedChange = { enabled ->
+                        if (enabled) {
+                            val listeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+                            if (!listeners.contains(context.packageName)) {
+                                runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                            } else {
+                                lockScreenFeatureEnabled = true
+                                settingsPrefs.edit().putBoolean("lock_screen_feature_enabled", true).apply()
+                            }
+                        } else {
+                            lockScreenFeatureEnabled = false
+                            settingsPrefs.edit().putBoolean("lock_screen_feature_enabled", false).apply()
+                        }
+                    })
+                }
+                Text("Notification access is checked before enabling notification previews. If Android access is later revoked, enable it again in system settings.",
+                    color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.Lock, Color(0xFF3478F6),
                     "Customise Lock Screen", "Clock styles, stretch, glass and companion widgets",
-                    onClick = onOpenLockScreenSettings)
+                    onClick = { if (lockScreenFeatureEnabled) onOpenLockScreenSettings() })
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onApplyLockScreenWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -3034,6 +3071,28 @@ private fun SettingsScreen(
                     }
                     Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary)
                 }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("CONTROL CENTRE", color = settingsSecondary, fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            IOSSettingsGroup {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Enable Control Centre", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(if (controlCentreFeatureEnabled) "Swipe up from the bottom-left corner" else "Gesture is turned off",
+                            color = settingsSecondary, fontSize = 11.sp)
+                    }
+                    Switch(checked = controlCentreFeatureEnabled, onCheckedChange = { enabled ->
+                        controlCentreFeatureEnabled = enabled
+                        settingsPrefs.edit().putBoolean("control_centre_enabled", enabled).apply()
+                    })
+                }
+                Text("No special permission is needed to open the panel. Brightness and flashlight request their own Android permissions when used.",
+                    color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
             }
         }
 
@@ -3190,11 +3249,15 @@ private fun SettingsScreen(
         }
     }
 }
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ControlCentreScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    val cameraManager = remember(context) {
+        context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     }
     val maxMusicVolume = remember(audioManager) {
         audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -3202,144 +3265,189 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
     var musicVolume by remember(audioManager) {
         mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat())
     }
-    val canWriteBrightness = Settings.System.canWrite(context)
     var brightness by remember(context) {
         mutableFloatStateOf(runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS).toFloat()
         }.getOrDefault(128f).coerceIn(0f, 255f))
     }
+    var editMode by remember { mutableStateOf(false) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    val canWriteBrightness = Settings.System.canWrite(context)
     fun openSystemPanel(action: String) {
         runCatching { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
-        verticalArrangement = Arrangement.spacedBy(17.dp)
+    fun setTorch(enabled: Boolean) {
+        runCatching {
+            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return@runCatching
+            cameraManager.setTorchMode(cameraId, enabled)
+            torchEnabled = enabled
+        }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) setTorch(!torchEnabled)
+    }
+    fun toggleTorch() {
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            setTorch(!torchEnabled)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    Box(
+        Modifier.fillMaxSize().background(Color(0x79030812)).clickable(
+            interactionSource = remember { MutableInteractionSource() }, indication = null
+        ) { onBack() },
+        contentAlignment = Alignment.BottomCenter
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
-            Spacer(Modifier.width(13.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Control Centre", color = Color.White, fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
-            }
-        }
-        Text("Quick access to Android controls. System settings remain managed by Android.",
-            color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 18.sp)
-        IOSSettingsGroup {
-            IOSSettingsRow(Icons.Default.Wifi, Color(0xFF168BFF), "Wi-Fi & mobile network",
-                "Open Android connectivity controls", onClick = {
-                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                    else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
-                })
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
-            IOSSettingsRow(Icons.Default.Bluetooth, Color(0xFF167DFF), "Bluetooth",
-                "Open Bluetooth settings", onClick = { openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS) })
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
-            IOSSettingsRow(Icons.Default.Brightness6, Color(0xFFFFB02E), "Display & brightness",
-                "Adjust system brightness and display", onClick = { openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS) })
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
-            IOSSettingsRow(Icons.Default.VolumeUp, Color(0xFF8B7CFF), "Sound & vibration",
-                "Adjust system volume and sound", onClick = { openSystemPanel(Settings.ACTION_SOUND_SETTINGS) })
-        }
-        IOSSettingsGroup {
-            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        LiquidGlassPanel(
+            Modifier.fillMaxWidth().fillMaxHeight(0.91f)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+            RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+            dockStyle = true
+        ) {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(Modifier.width(38.dp).height(5.dp).clip(CircleShape)
+                    .background(Color(0x77FFFFFF)).align(Alignment.CenterHorizontally))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Brightness6, contentDescription = null, tint = Color.White,
-                        modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("Brightness", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    Text("${(brightness / 255f * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("WIPPIX", color = Color(0xBDEEF2F8), fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text("Control Centre", color = Color.White, fontSize = 27.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+                    }
+                    Text(
+                        if (editMode) "Done" else "Customize",
+                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x337EAFFF)).clickable { editMode = !editMode }
+                            .padding(horizontal = 15.dp, vertical = 9.dp)
+                    )
                 }
-                Slider(
-                    value = brightness,
-                    onValueChange = { value ->
-                        brightness = value
-                        if (canWriteBrightness) {
-                            runCatching { Settings.System.putInt(context.contentResolver,
-                                Settings.System.SCREEN_BRIGHTNESS, value.toInt()) }
-                        }
-                    },
-                    valueRange = 0f..255f,
-                    enabled = canWriteBrightness
-                )
-                if (!canWriteBrightness) {
-                    Text("Allow Wippix to modify system settings to control brightness.",
-                        color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF0A84FF)).clickable {
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                                    Uri.parse("package:${context.packageName}")))
-                            }
-                        }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
-                        Text("Allow Brightness Control", color = Color.White, fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold)
+                if (editMode) {
+                    Text("Edit mode is active. Your quick controls stay right here while you customise the panel.",
+                        color = Color(0xFFE1E9F7), fontSize = 11.sp, lineHeight = 16.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ControlCentreTile(Modifier.weight(1f), Icons.Default.Wifi, "Wi-Fi & mobile") {
+                        if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                        else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
+                    }
+                    ControlCentreTile(Modifier.weight(1f), Icons.Default.Bluetooth, "Bluetooth") {
+                        openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS)
+                    }
+                    ControlCentreTile(
+                        Modifier.weight(1f), if (torchEnabled) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
+                        if (torchEnabled) "Flashlight on" else "Flashlight",
+                        onClick = { toggleTorch() },
+                        onLongClick = { toggleTorch() },
+                        active = torchEnabled
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ControlCentreTile(Modifier.weight(1f), Icons.Default.ScreenRotation, "Auto-rotate") {
+                        openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
+                    }
+                    ControlCentreTile(Modifier.weight(1f), Icons.Default.DoNotDisturbOn, "Focus") {
+                        openSystemPanel(Settings.ACTION_SOUND_SETTINGS)
+                    }
+                    ControlCentreTile(Modifier.weight(1f), Icons.Default.BatteryChargingFull, "Battery") {
+                        openSystemPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS)
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = Color.White,
-                        modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("Media Volume", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    Text("${musicVolume.toInt()}/$maxMusicVolume", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(23.dp), dockStyle = true) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Brightness6, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Text("Display brightness", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text("${(brightness / 255f * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        }
+                        Slider(
+                            value = brightness,
+                            onValueChange = { value ->
+                                brightness = value
+                                if (canWriteBrightness) runCatching {
+                                    Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value.toInt())
+                                }
+                            },
+                            valueRange = 0f..255f,
+                            enabled = canWriteBrightness
+                        )
+                        if (!canWriteBrightness) {
+                            Text("Brightness access is currently off.", color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                            Text("Grant access", color = Color(0xFF8DBBFF), fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                            Uri.parse("package:${context.packageName}")))
+                                    }
+                                }.padding(vertical = 4.dp))
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.VolumeUp, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Text("Media volume", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text("${musicVolume.toInt()}/$maxMusicVolume", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        }
+                        Slider(value = musicVolume, onValueChange = { value ->
+                            musicVolume = value
+                            runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0) }
+                        }, valueRange = 0f..maxMusicVolume.toFloat())
+                    }
                 }
-                Slider(value = musicVolume, onValueChange = { value ->
-                    musicVolume = value
-                    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0) }
-                }, valueRange = 0f..maxMusicVolume.toFloat())
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ControlCentreTile(Modifier.weight(1f), Icons.Default.Settings, "All settings") {
+                        openSystemPanel(Settings.ACTION_SETTINGS)
+                    }
+                    ControlCentreTile(Modifier.weight(1f), Icons.Default.DisplaySettings, "Display") {
+                        openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
+                    }
+                }
+                Text("Android restricts direct Wi-Fi and Bluetooth toggles for launcher apps, so those tiles open the native system controls. Flashlight and media volume work directly when permitted.",
+                    color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+                Spacer(Modifier.height(8.dp))
             }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("QUICK ACTIONS", color = Color.White, fontSize = 10.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ControlCentreTile(Modifier.weight(1f), Icons.Default.Wifi, "Connectivity") {
-                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                    else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
-                }
-                ControlCentreTile(Modifier.weight(1f), Icons.Default.Bluetooth, "Bluetooth") {
-                    openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ControlCentreTile(Modifier.weight(1f), Icons.Default.Brightness6, "Display") {
-                    openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
-                }
-                ControlCentreTile(Modifier.weight(1f), Icons.Default.VolumeUp, "Sound") {
-                    openSystemPanel(Settings.ACTION_SOUND_SETTINGS)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ControlCentreTile(Modifier.weight(1f), Icons.Default.Settings, "System settings") {
-                    openSystemPanel(Settings.ACTION_SETTINGS)
-                }
-                ControlCentreTile(Modifier.weight(1f), Icons.Default.BatteryChargingFull, "Battery") {
-                    openSystemPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-                }
-            }
-        }
-        Text("Some controls open Android's native panel because Android does not allow ordinary launcher apps to change every system toggle directly.",
-            color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+       }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ControlCentreTile(
     modifier: Modifier = Modifier,
     icon: ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    active: Boolean = false
 ) {
-    LiquidGlassPanel(modifier.height(94.dp).clickable(onClick = onClick), RoundedCornerShape(20.dp)) {
-        Column(Modifier.fillMaxSize().padding(13.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
-            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    LiquidGlassPanel(
+        modifier.height(96.dp).combinedClickable(
+            onClick = onClick,
+            onLongClick = { onLongClick?.invoke() }
+        ),
+        RoundedCornerShape(20.dp),
+        dockStyle = true
+    ) {
+        Column(Modifier.fillMaxSize().padding(11.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Icon(icon, contentDescription = null, tint = if (active) Color(0xFF8FC2FF) else Color.White,
+                modifier = Modifier.size(22.dp))
+            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 2)
         }
     }
 }
