@@ -335,26 +335,46 @@ private fun LockScreenFace(
             Text("◈", color = Color(0xDDEEF2F8), fontSize = if (fullScreen) 19.sp else 13.sp)
             Text(date, color = clockColor.copy(alpha = 0.94f),
                 fontSize = if (fullScreen) 17.sp else 12.sp, fontWeight = FontWeight.Medium)
-            Box(
-                Modifier.height((if (fullScreen) 132 else 90).dp * clockHeight)
-                    .clip(RoundedCornerShape(26.dp))
-                    .then(if (glassClock) Modifier.background(Color(0x17FFFFFF))
-                        .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(26.dp)) else Modifier),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(time, color = clockColor,
-                    fontSize = ((if (fullScreen) 100f else 67f) * clockSize).sp,
-                    fontWeight = when (clockStyle) {
-                        "Thin" -> FontWeight.Light
-                        "Bold" -> FontWeight.Bold
-                        else -> FontWeight.Normal
-                    },
-                    fontFamily = when (clockStyle) {
-                        "Serif" -> FontFamily.Serif
-                        "Rounded" -> FontFamily.SansSerif
-                        else -> FontFamily.Default
-                    },
-                    letterSpacing = (-3).sp, maxLines = 1)
+            if (glassClock) {
+                LiquidGlassPanel(
+                    Modifier.width(if (fullScreen) 300.dp else 260.dp)
+                        .height((if (fullScreen) 132 else 90).dp * clockHeight),
+                    RoundedCornerShape(26.dp), dockStyle = true
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(time, color = clockColor,
+                            fontSize = ((if (fullScreen) 100f else 67f) * clockSize).sp,
+                            fontWeight = when (clockStyle) {
+                                "Thin" -> FontWeight.Light
+                                "Bold" -> FontWeight.Bold
+                                else -> FontWeight.Normal
+                            },
+                            fontFamily = when (clockStyle) {
+                                "Serif" -> FontFamily.Serif
+                                "Rounded" -> FontFamily.SansSerif
+                                else -> FontFamily.Default
+                            },
+                            letterSpacing = (-3).sp, maxLines = 1)
+                    }
+                }
+            } else {
+                Box(Modifier.width(if (fullScreen) 300.dp else 260.dp)
+                    .height((if (fullScreen) 132 else 90).dp * clockHeight),
+                    contentAlignment = Alignment.Center) {
+                    Text(time, color = clockColor,
+                        fontSize = ((if (fullScreen) 100f else 67f) * clockSize).sp,
+                        fontWeight = when (clockStyle) {
+                            "Thin" -> FontWeight.Light
+                            "Bold" -> FontWeight.Bold
+                            else -> FontWeight.Normal
+                        },
+                        fontFamily = when (clockStyle) {
+                            "Serif" -> FontFamily.Serif
+                            "Rounded" -> FontFamily.SansSerif
+                            else -> FontFamily.Default
+                        },
+                        letterSpacing = (-3).sp, maxLines = 1)
+                }
             }
             if (showWidgets && selectedWidgets.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -419,31 +439,33 @@ private fun LockSectionTitle(label: String) {
 
 @Composable
 private fun LockWidgetChip(label: String, fullScreen: Boolean = false) {
-    Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x3AFFFFFF))
-        .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(14.dp))
-        .padding(horizontal = if (fullScreen) 14.dp else 10.dp, vertical = if (fullScreen) 10.dp else 7.dp)) {
-        Text(label, color = Color.White, fontSize = if (fullScreen) 12.sp else 9.sp)
+    LiquidGlassPanel(
+        Modifier, RoundedCornerShape(14.dp), dockStyle = true
+    ) {
+        Box(Modifier.padding(horizontal = if (fullScreen) 14.dp else 10.dp,
+            vertical = if (fullScreen) 10.dp else 7.dp)) {
+            Text(label, color = Color.White, fontSize = if (fullScreen) 12.sp else 9.sp)
+        }
     }
 }
 
 @Composable
 private fun LockNotificationCard(title: String, message: String, fullScreen: Boolean) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-        .background(Color(0x3AFFFFFF)).border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(18.dp))
-        .padding(horizontal = 14.dp, vertical = if (fullScreen) 13.dp else 9.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(title, color = Color.White, fontSize = if (fullScreen) 12.sp else 10.sp,
-            fontWeight = FontWeight.SemiBold)
-        Text(message, color = Color(0xE6FFFFFF), fontSize = if (fullScreen) 11.sp else 9.sp)
+    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp), dockStyle = true) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = if (fullScreen) 13.dp else 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Color.White, fontSize = if (fullScreen) 12.sp else 10.sp,
+                fontWeight = FontWeight.SemiBold)
+            Text(message, color = Color(0xE6FFFFFF), fontSize = if (fullScreen) 11.sp else 9.sp)
+        }
     }
 }
 
 @Composable
 private fun LockShortcut(label: String, fullScreen: Boolean = false) {
     val context = LocalContext.current
-    Box(Modifier.size(if (fullScreen) 54.dp else 42.dp).clip(CircleShape)
-        .background(Color(0x3AFFFFFF)).border(1.dp, Color(0x77FFFFFF), CircleShape)
-        .clickable {
+    LiquidGlassPanel(
+        Modifier.size(if (fullScreen) 54.dp else 42.dp).clickable {
             val intent = when (label) {
                 "Camera" -> Intent(MediaStore.ACTION_IMAGE_CAPTURE)
                 "Timer" -> Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, 60)
@@ -453,14 +475,16 @@ private fun LockShortcut(label: String, fullScreen: Boolean = false) {
             }
             if (intent != null) runCatching { context.startActivity(intent) }
             else Toast.makeText(context, "Use Android Quick Settings for the flashlight", Toast.LENGTH_SHORT).show()
-        },
-        contentAlignment = Alignment.Center) {
-        Text(when (label) {
-            "Flashlight" -> "◉"
-            "Camera" -> "⌁"
-            "Timer" -> "◷"
-            else -> "◌"
-        }, color = Color.White, fontSize = if (fullScreen) 22.sp else 18.sp)
+        }, CircleShape, dockStyle = true
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(when (label) {
+                "Flashlight" -> "◉"
+                "Camera" -> "⌁"
+                "Timer" -> "◷"
+                else -> "◌"
+            }, color = Color.White, fontSize = if (fullScreen) 22.sp else 18.sp)
+        }
     }
 }
 
