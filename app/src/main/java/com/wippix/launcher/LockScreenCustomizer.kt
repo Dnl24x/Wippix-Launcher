@@ -301,7 +301,7 @@ private fun LockScreenFace(
                 contentAlignment = Alignment.Center
             ) {
                 Text(time, color = clockColor,
-                    fontSize = (if (fullScreen) 100 else 67).sp * clockSize,
+                    fontSize = ((if (fullScreen) 100f else 67f) * clockSize).sp,
                     fontWeight = when (clockStyle) {
                         "Thin" -> FontWeight.Light
                         "Bold" -> FontWeight.Bold
