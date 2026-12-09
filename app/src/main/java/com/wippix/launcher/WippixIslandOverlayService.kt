@@ -56,7 +56,6 @@ class WippixIslandOverlayService : Service() {
     private lateinit var appName: TextView
     private lateinit var titleText: TextView
     private lateinit var messageText: TextView
-    private lateinit var compactDot: View
 
     private val updates = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -104,24 +103,6 @@ class WippixIslandOverlayService : Service() {
             alpha = 1f
             scaleX = 1f
             scaleY = 1f
-        }
-        compactDot = FrameLayout(this).apply {
-            visibility = View.GONE
-            val lens = View(this@WippixIslandOverlayService).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.rgb(12, 13, 16))
-                    setStroke(dp(1), Color.rgb(66, 70, 78))
-                }
-            }
-            addView(lens, FrameLayout.LayoutParams(dp(9), dp(9), Gravity.CENTER))
-            val glint = View(this@WippixIslandOverlayService).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.rgb(92, 99, 112))
-                }
-            }
-            addView(glint, FrameLayout.LayoutParams(dp(2), dp(2), Gravity.CENTER))
         }
         val expandedRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -197,8 +178,6 @@ class WippixIslandOverlayService : Service() {
         root.addView(expandedRow, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
-        root.addView(compactDot, FrameLayout.LayoutParams(dp(18), dp(18),
-            Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(12) })
         var touchStartY = 0f
         root.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -232,7 +211,8 @@ class WippixIslandOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -325,10 +305,6 @@ class WippixIslandOverlayService : Service() {
         } else if (!shouldExpand && expanded) {
             collapseIsland()
         }
-        compactDot.visibility = if (expanded) View.GONE else View.VISIBLE
-        compactDot.alpha = if (hasMedia && mediaPlaying) 1f else 0.78f
-        compactDot.scaleX = if (hasMedia && mediaPlaying) 1.08f else 1f
-        compactDot.scaleY = if (hasMedia && mediaPlaying) 1.08f else 1f
     }
 
     private fun expandIsland() {
@@ -336,7 +312,6 @@ class WippixIslandOverlayService : Service() {
         val target = params ?: return
         collapseRunnable?.let(handler::removeCallbacks)
         expanded = true
-        compactDot.visibility = View.GONE
         val row = root.getChildAt(0)
         row.visibility = View.VISIBLE
         val startWidth = target.width
@@ -363,7 +338,6 @@ class WippixIslandOverlayService : Service() {
         val row = root.getChildAt(0)
         row.animate().alpha(0f).setDuration(110).withEndAction {
             row.visibility = View.GONE
-            compactDot.visibility = View.VISIBLE
         }.start()
         animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 390L)
     }

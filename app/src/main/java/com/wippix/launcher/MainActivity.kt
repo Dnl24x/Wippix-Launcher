@@ -176,7 +176,8 @@ private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graph
 private data class LatestRelease(
     val versionCode: Long,
     val versionName: String,
-    val apkUrl: String
+    val apkUrl: String,
+    val skippedReleaseCount: Int = 0
 )
 
 class MainActivity : ComponentActivity() {
@@ -709,25 +710,48 @@ class MainActivity : ComponentActivity() {
         packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
     }.getOrDefault("0.1.0")
 
+    private fun inspectInstalledApk(): String {
+        val installedApk = File(applicationInfo.sourceDir)
+        if (!installedApk.isFile || installedApk.length() == 0L) throw IllegalStateException("Installed Wippix APK is missing or empty")
+        var checkedEntries = 0
+        java.util.zip.ZipFile(installedApk).use { archive ->
+            val entries = archive.entries()
+            val buffer = ByteArray(16 * 1024)
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                archive.getInputStream(entry).use { input -> while (input.read(buffer) != -1) { } }
+                checkedEntries++
+            }
+        }
+        if (checkedEntries == 0) throw IllegalStateException("Installed Wippix APK contains no files")
+        return checkedEntries.toString() + " installed APK files verified"
+    }
     private fun checkForUpdates() {
         lifecycleScope.launch {
             updateUi = UpdateUiState(message = "Checking GitHub releases…", isBusy = true)
             try {
+                val integrityReport = withContext(Dispatchers.IO) { inspectInstalledApk() }
                 val release = withContext(Dispatchers.IO) { fetchLatestRelease() }
                 if (release.versionCode > getInstalledVersionCode()) {
                     val cachedUpdate = withContext(Dispatchers.IO) {
                         findCachedUpdate(release.versionCode)
                     }
+                    val skippedNote = if (release.skippedReleaseCount > 0)
+                        " ${release.skippedReleaseCount} earlier release(s) were skipped; the latest APK includes the cumulative update."
+                    else ""
+                    val updateMessage = if (cachedUpdate != null)
+                        "Wippix ${release.versionName} is downloaded and ready to install. $integrityReport.$skippedNote"
+                    else
+                        "Wippix ${release.versionName} is available. $integrityReport.$skippedNote"
                     updateUi = UpdateUiState(
-                        message = if (cachedUpdate != null)
-                            "Wippix ${release.versionName} is downloaded and ready to install."
-                        else "Wippix ${release.versionName} is available.",
+                        message = updateMessage,
                         updateAvailable = true,
                         apkUrl = release.apkUrl,
                         downloadedFilePath = cachedUpdate?.absolutePath
                     )
                 } else {
-                    updateUi = UpdateUiState(message = "You're already on the latest version.")
+                    updateUi = UpdateUiState(message = "You're already on the latest version. $integrityReport; release history is up to date.")
                 }
             } catch (error: Exception) {
                 val detail = error.message?.takeIf { it.isNotBlank() }
@@ -761,10 +785,31 @@ class MainActivity : ComponentActivity() {
                 ?: throw IllegalStateException("Couldn't identify the latest release tag")
             val buildCode = Regex("-build-(\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
                 ?: throw IllegalStateException("Release tag has no build number")
+            val skippedCount = runCatching {
+                val historyConnection = (URL("https://api.github.com/repos/Dnl24x/Wippix-Launcher/releases?per_page=50")
+                    .openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "Wippix-Launcher-Android")
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+                try {
+                    if (historyConnection.responseCode !in 200..299) 0
+                    else {
+                        val history = JSONArray(historyConnection.inputStream.bufferedReader().use { it.readText() })
+                        (0 until history.length()).count { index ->
+                            val oldTag = history.optJSONObject(index)?.optString("tag_name").orEmpty()
+                            val oldBuild = Regex("-build-(\\d+)$").find(oldTag)?.groupValues?.get(1)?.toLongOrNull()
+                            oldBuild != null && oldBuild > getInstalledVersionCode() && oldBuild < buildCode
+                        }
+                    }
+                } finally { historyConnection.disconnect() }
+            }.getOrDefault(0)
             return LatestRelease(
                 versionCode = buildCode,
                 versionName = tag.removePrefix("v"),
-                apkUrl = "https://github.com/Dnl24x/Wippix-Launcher/releases/download/$tag/Wippix-Launcher.apk"
+                apkUrl = "https://github.com/Dnl24x/Wippix-Launcher/releases/download/$tag/Wippix-Launcher.apk",
+                skippedReleaseCount = skippedCount
             )
         } finally {
             connection.disconnect()
@@ -837,7 +882,9 @@ class MainActivity : ComponentActivity() {
             temporary.delete()
         }
 
-        val archiveInfo = packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+        val signingFlags = if (Build.VERSION.SDK_INT >= 28)
+            PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val archiveInfo = packageManager.getPackageArchiveInfo(target.absolutePath, signingFlags)
             ?: throw IllegalStateException("Downloaded file is not a valid APK")
         if (archiveInfo.packageName != packageName) {
             target.delete()
@@ -851,6 +898,15 @@ class MainActivity : ComponentActivity() {
         if (archiveVersion <= getInstalledVersionCode()) {
             target.delete()
             throw IllegalStateException("Downloaded APK is not newer than the installed app")
+        }
+        val installedInfo = packageManager.getPackageInfo(packageName, signingFlags)
+        val installedSignatures = if (Build.VERSION.SDK_INT >= 28) installedInfo.signingInfo?.apkContentsSigners else installedInfo.signatures
+        val downloadedSignatures = if (Build.VERSION.SDK_INT >= 28) archiveInfo.signingInfo?.apkContentsSigners else archiveInfo.signatures
+        val sameSigner = installedSignatures?.map { it.toCharsString() }?.toSet() ==
+            downloadedSignatures?.map { it.toCharsString() }?.toSet()
+        if (!sameSigner || installedSignatures.isNullOrEmpty()) {
+            target.delete()
+            throw IllegalStateException("Update signature doesn't match the installed Wippix app")
         }
         return target
     }
@@ -2190,7 +2246,7 @@ private fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Dynamic Island", color = Color.White, fontSize = 14.sp,
                             fontWeight = FontWeight.Medium)
-                        Text(if (dynamicIslandEnabled) "Enabled on the Wippix home screen" else "Turned off",
+                        Text(if (dynamicIslandEnabled) "Enabled across supported screens and apps" else "Turned off",
                             color = Color(0xDDEEF2F8), fontSize = 11.sp)
                     }
                     Icon(Icons.Default.ChevronRight, contentDescription = "Dynamic Island settings",
@@ -2850,17 +2906,12 @@ private fun DynamicIslandPill(
 ) {
     val active = activityTitle.isNotBlank()
     val displayWidth by androidx.compose.animation.core.animateDpAsState(
-        if (active) maxOf(widthDp, 218f).dp else widthDp.dp,
+        if (active) 340.dp else widthDp.dp,
         tween(420, easing = FastOutSlowInEasing), label = "island-width"
     )
     val displayHeight by androidx.compose.animation.core.animateDpAsState(
-        if (active) maxOf(heightDp, 48f).dp else heightDp.dp,
+        if (active) 94.dp else heightDp.dp,
         tween(360, easing = FastOutSlowInEasing), label = "island-height"
-    )
-    val pulse by rememberInfiniteTransition(label = "island-idle-pulse").animateFloat(
-        initialValue = 0.42f, targetValue = 0.82f,
-        animationSpec = infiniteRepeatable(tween(1450, easing = LinearEasing), RepeatMode.Reverse),
-        label = "island-lens-pulse"
     )
     val shape = RoundedCornerShape(50)
     Box(
@@ -2889,16 +2940,6 @@ private fun DynamicIslandPill(
                         fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF70DFA2)))
-            }
-        } else {
-            Row(Modifier.align(Alignment.CenterEnd).padding(end = 13.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF15171B)))
-                Box(Modifier.size(9.dp).clip(CircleShape)
-                    .background(Color(0xFF111318))
-                    .border(1.dp, Color(0xFF353941), CircleShape))
-                Box(Modifier.size(3.dp).clip(CircleShape)
-                    .background(Color.White.copy(alpha = pulse * 0.22f)))
             }
         }
     }
