@@ -2,6 +2,10 @@ name: Build and Publish Wippix Update
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/src/main/java/com/wippix/launcher/MainActivity.kt'
     inputs:
       release_notes:
         description: "What changed in this update?"
