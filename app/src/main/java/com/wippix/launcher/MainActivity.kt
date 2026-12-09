@@ -4284,7 +4284,7 @@ private fun DynamicIslandPill(
 @Composable
 private fun IOSSettingsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val thumbOffset by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (checked) 21.dp else 2.dp,
+        targetValue = if (checked) 20.dp else 2.dp,
         animationSpec = tween(180),
         label = "ios-settings-switch"
     )
