@@ -3617,7 +3617,7 @@ private val DesktopGlassShaderSource = """
 """.trimIndent()
 
 @Composable
-private fun LiquidGlassPanel(
+internal fun LiquidGlassPanel(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
     dockStyle: Boolean = false,
