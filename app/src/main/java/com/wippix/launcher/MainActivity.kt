@@ -2844,6 +2844,8 @@ private fun DynamicIslandSettingsScreen(
     onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    var previewExpandedWidth by remember(islandExpandedWidthDp) { mutableFloatStateOf(islandExpandedWidthDp) }
+    var previewExpandedHeight by remember(islandExpandedHeightDp) { mutableFloatStateOf(islandExpandedHeightDp) }
     val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
     val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -2897,10 +2899,40 @@ private fun DynamicIslandSettingsScreen(
                     Text("${islandHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                 }
                 Slider(value = islandHeightDp, onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 30f..46f)
-                Text("Expanded width · active island", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandExpandedWidthDp, onValueChange = { onExpandedSizeChange(it, islandExpandedHeightDp) }, valueRange = 218f..420f)
-                Text("Expanded height · active island", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandExpandedHeightDp, onValueChange = { onExpandedSizeChange(islandExpandedWidthDp, it) }, valueRange = 48f..140f)
+                Text("Stretched width · preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Expanded width", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    Text("${previewExpandedWidth.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                }
+                Slider(
+                    value = previewExpandedWidth,
+                    onValueChange = { previewExpandedWidth = it },
+                    onValueChangeFinished = { onExpandedSizeChange(previewExpandedWidth, previewExpandedHeight) },
+                    valueRange = 218f..420f
+                )
+                Text("Stretched height · preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Expanded height", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    Text("${previewExpandedHeight.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                }
+                Slider(
+                    value = previewExpandedHeight,
+                    onValueChange = { previewExpandedHeight = it },
+                    onValueChangeFinished = { onExpandedSizeChange(previewExpandedWidth, previewExpandedHeight) },
+                    valueRange = 48f..140f
+                )
+                Box(Modifier.fillMaxWidth().height((previewExpandedHeight + 18f).dp), contentAlignment = Alignment.Center) {
+                    DynamicIslandPill(
+                        widthDp = islandWidthDp,
+                        heightDp = islandHeightDp,
+                        activityTitle = "Live Activity",
+                        activityText = "Stretched size preview",
+                        expandedWidthDp = previewExpandedWidth,
+                        expandedHeightDp = previewExpandedHeight
+                    )
+                }
+                Text("This preview changes while you drag. The real Dynamic Island updates only when you release the slider.",
+                    color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
                 Text("Position · horizontal", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
