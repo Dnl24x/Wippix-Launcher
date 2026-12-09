@@ -2,16 +2,16 @@ name: Build and Publish Wippix Update
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'app/src/main/java/com/wippix/launcher/MainActivity.kt'
     inputs:
       release_notes:
         description: "What changed in this update?"
         required: false
         default: "Wippix Launcher 0.4.0: launcher refinements, update controls and reliability fixes."
         type: string
+  push:
+    branches: [main]
+    paths:
+      - 'app/src/main/java/com/wippix/launcher/MainActivity.kt'
 
 permissions:
   contents: write
