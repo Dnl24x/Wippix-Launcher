@@ -3497,7 +3497,7 @@ private fun AppLibrary(
 
     val searchQuery = query.trim()
     val categoryGroups = remember(apps) {
-        listOf("Suggestions", "Recently Added", "Social", "Entertainment", "Utilities",
+        listOf("Suggestions", "Social", "Entertainment", "Utilities",
             "Productivity", "Finance", "Travel", "Games", "Other")
             .mapNotNull { category ->
                 val matching = when (category) {
@@ -3515,7 +3515,11 @@ private fun AppLibrary(
         apps.filter { app ->
             (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) ||
                 app.packageName.contains(searchQuery, ignoreCase = true)) &&
-                (selectedCategory == null || categoryFor(app) == selectedCategory)
+                (selectedCategory == null || when (selectedCategory) {
+                    "Suggestions" -> listOf("phone", "camera", "settings", "messages", "chrome", "clock")
+                        .any { it in (app.packageName + " " + app.label).lowercase(Locale.ROOT) }
+                    else -> categoryFor(app) == selectedCategory
+                })
         }
     }
     val showingAppGrid = searchQuery.isNotBlank() || selectedCategory != null
