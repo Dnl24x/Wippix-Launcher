@@ -46,6 +46,18 @@ class WippixNotificationListenerService : NotificationListenerService() {
 
     private val mediaControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_DISMISS_NOTIFICATION -> {
+                    val key = intent.getStringExtra(EXTRA_NOTIFICATION_KEY).orEmpty()
+                    if (key.isNotBlank()) runCatching { cancelNotification(key) }
+                    return
+                }
+                ACTION_DISMISS_ALL -> {
+                    runCatching { activeNotifications.orEmpty().filterNot { it.packageName == packageName }
+                        .forEach { cancelNotification(it.key) } }
+                    return
+                }
+            }
             val target = intent?.getStringExtra(EXTRA_MEDIA_PACKAGE).orEmpty()
             val action = intent?.getStringExtra(EXTRA_MEDIA_ACTION).orEmpty()
             val controller = mediaControllers[target] ?: mediaControllers.values.firstOrNull() ?: return
@@ -53,11 +65,8 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 when (action) {
                     "play_pause" -> {
                         val state = controller.playbackState?.state
-                        if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
-                            controller.transportControls.pause()
-                        } else {
-                            controller.transportControls.play()
-                        }
+                        if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) controller.transportControls.pause()
+                        else controller.transportControls.play()
                     }
                     "next" -> controller.transportControls.skipToNext()
                     "previous" -> controller.transportControls.skipToPrevious()
@@ -76,7 +85,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 Handler(Looper.getMainLooper())
             )
         }
-        val filter = IntentFilter(ACTION_MEDIA_CONTROL)
+        val filter = IntentFilter().apply { addAction(ACTION_MEDIA_CONTROL); addAction(ACTION_DISMISS_NOTIFICATION); addAction(ACTION_DISMISS_ALL) }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(mediaControlReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -311,6 +320,9 @@ class WippixNotificationListenerService : NotificationListenerService() {
 
     companion object {
         const val ACTION_MEDIA_CONTROL = "com.wippix.launcher.MEDIA_CONTROL"
+        const val ACTION_DISMISS_NOTIFICATION = "com.wippix.launcher.DISMISS_NOTIFICATION"
+        const val ACTION_DISMISS_ALL = "com.wippix.launcher.DISMISS_ALL"
+        const val EXTRA_NOTIFICATION_KEY = "notification_key"
         const val EXTRA_MEDIA_PACKAGE = "media_package"
         const val EXTRA_MEDIA_ACTION = "media_action"
         const val ACTION_NOTIFICATION_UPDATED = "com.wippix.launcher.NOTIFICATION_UPDATED"

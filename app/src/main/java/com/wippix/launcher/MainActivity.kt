@@ -38,6 +38,8 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
@@ -1173,10 +1175,20 @@ private fun WippixLauncher(
     var showDockSettings by remember { mutableStateOf(false) }
     var showLockScreenSettings by remember { mutableStateOf(false) }
     var showControlCentre by remember { mutableStateOf(false) }
+    var showNotificationCentre by remember { mutableStateOf(false) }
+    var notificationSnapshot by remember { mutableStateOf("[]") }
     val context = LocalContext.current
     val animationPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var reduceMotionSetting by remember { mutableStateOf(animationPrefs.getBoolean("reduce_motion", false)) }
     var animationSpeedSetting by remember { mutableFloatStateOf(animationPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
+    LaunchedEffect(showNotificationCentre) {
+        if (showNotificationCentre) {
+            while (true) {
+                notificationSnapshot = animationPrefs.getString("notification_history", "[]").orEmpty()
+                delay(700L)
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
@@ -1344,6 +1356,37 @@ private fun WippixLauncher(
                 fadeOut(tween(160))
         ) {
             ControlCentreScreen(onBack = { showControlCentre = false })
+        }
+
+        AnimatedVisibility(
+            visible = showNotificationCentre,
+            enter = slideInVertically(initialOffsetY = { -it }, animationSpec = tween(360, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+            exit = slideOutVertically(targetOffsetY = { -it / 2 }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(180))
+        ) {
+            NotificationCentreScreen(
+                notificationJson = notificationSnapshot,
+                onBack = { showNotificationCentre = false },
+                onOpenApp = { appPackage ->
+                    runCatching {
+                        context.packageManager.getLaunchIntentForPackage(appPackage)?.let { launch ->
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(launch)
+                        }
+                    }
+                    showNotificationCentre = false
+                }
+            )
+        }
+        if (!showNotificationCentre && !showControlCentre && !setupRequired) {
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(24.dp)
+                .pointerInput(Unit) {
+                    var drag = 0f
+                    detectVerticalDragGestures(
+                        onVerticalDrag = { change, amount -> drag += amount; change.consume() },
+                        onDragEnd = { if (drag > 28.dp.toPx()) showNotificationCentre = true; drag = 0f },
+                        onDragCancel = { drag = 0f }
+                    )
+                })
         }
         if (setupRequired) {
             SetupWizardOverlay(
@@ -3454,6 +3497,128 @@ private fun SettingsScreen(
     }
 }
 @OptIn(ExperimentalFoundationApi::class)
+
+@Composable
+private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Unit, onOpenApp: (String) -> Unit) {
+    val context = LocalContext.current
+    val groups = remember(notificationJson) {
+        val history = runCatching { JSONArray(notificationJson) }.getOrDefault(JSONArray())
+        (0 until history.length()).mapNotNull { history.optJSONObject(it) }
+            .groupBy { it.optString("app").ifBlank { "Other" } }
+            .toList().sortedByDescending { (_, items) -> items.maxOfOrNull { it.optLong("posted_at") } ?: 0L }
+    }
+    val expandedApps = remember { mutableStateMapOf<String, Boolean>() }
+    val total = groups.sumOf { it.second.size }
+    Box(Modifier.fillMaxSize().background(Color(0x66050912)).clickable(
+        interactionSource = remember { MutableInteractionSource() }, indication = null
+    ) { onBack() }, contentAlignment = Alignment.TopCenter) {
+        LiquidGlassPanel(
+            Modifier.fillMaxWidth().fillMaxHeight(0.94f).statusBarsPadding()
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+            RoundedCornerShape(bottomStart = 34.dp, bottomEnd = 34.dp), dockStyle = true
+        ) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 19.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                Box(Modifier.width(38.dp).height(5.dp).clip(CircleShape)
+                    .background(Color(0x88FFFFFF)).align(Alignment.CenterHorizontally).clickable { onBack() })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("NOTIFICATIONS", color = Color(0xBFFFFFFF), fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                        Text("Notification Centre", color = Color.White, fontSize = 27.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
+                        Text(if (total == 0) "You're all caught up" else "$total notifications",
+                            color = Color(0xBFFFFFFF), fontSize = 11.sp)
+                    }
+                    Text("Clear All", color = Color(0xFF8DBBFF), fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(CircleShape).clickable {
+                            context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_ALL).setPackage(context.packageName))
+                        }.padding(horizontal = 12.dp, vertical = 9.dp))
+                }
+                if (groups.isEmpty()) {
+                    Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(Icons.Default.NotificationsOff, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(37.dp))
+                        Spacer(Modifier.height(9.dp))
+                        Text("No Notifications", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("New notifications will appear here.", color = Color(0xBFFFFFFF), fontSize = 12.sp)
+                    }
+                } else {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                        groups.forEach { (appName, items) ->
+                            val expanded = expandedApps[appName] ?: true
+                            LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(),
+                                RoundedCornerShape(21.dp), dockStyle = true) {
+                                Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Row(Modifier.fillMaxWidth().clickable { expandedApps[appName] = !expanded },
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        val appPackage = items.firstOrNull()?.optString("package").orEmpty()
+                                        val appIcon = remember(appPackage) {
+                                            runCatching { context.packageManager.getApplicationIcon(appPackage) }.getOrNull()
+                                        }
+                                        if (appIcon != null) {
+                                            AndroidView(factory = { android.widget.ImageView(it).apply {
+                                                setImageDrawable(appIcon); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                                            } }, modifier = Modifier.size(25.dp))
+                                        } else Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(23.dp))
+                                        Text(appName, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f).padding(start = 9.dp))
+                                        Text(items.size.toString(), color = Color(0xCFFFFFFF), fontSize = 11.sp)
+                                        Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            null, tint = Color.White, modifier = Modifier.padding(start = 5.dp))
+                                    }
+                                    AnimatedVisibility(visible = expanded,
+                                        enter = fadeIn(tween(170)) + expandVertically(tween(220)),
+                                        exit = fadeOut(tween(130)) + shrinkVertically(tween(180))) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items.sortedByDescending { it.optLong("posted_at") }.forEach { item ->
+                                                val key = item.optString("key")
+                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                                    Column(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
+                                                        .background(Color(0x20FFFFFF)).clickable {
+                                                            onOpenApp(item.optString("package"))
+                                                        }.padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                            Text(item.optString("title").ifBlank { appName }, color = Color.White,
+                                                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            val elapsed = (System.currentTimeMillis() - item.optLong("posted_at")).coerceAtLeast(0L)
+                                                            val label = when {
+                                                                elapsed < 60_000L -> "now"
+                                                                elapsed < 3_600_000L -> "${elapsed / 60_000L}m"
+                                                                elapsed < 86_400_000L -> "${elapsed / 3_600_000L}h"
+                                                                else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(item.optLong("posted_at")))
+                                                            }
+                                                            Text(label, color = Color(0xAFFFFFFF), fontSize = 9.sp)
+                                                        }
+                                                        val body = item.optString("text")
+                                                        if (body.isNotBlank()) Text(body, color = Color(0xDDEEF2F8),
+                                                            fontSize = 11.sp, lineHeight = 15.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    Icon(Icons.Default.Close, "Dismiss notification", tint = Color(0xBFFFFFFF),
+                                                        modifier = Modifier.padding(start = 8.dp, top = 9.dp).size(17.dp).clickable {
+                                                            context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
+                                                                .setPackage(context.packageName)
+                                                                .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, key))
+                                                        })
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("Swipe down from the top to open • Tap a notification to open its app",
+                    color = Color(0xAFFFFFFF), fontSize = 9.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
 @Composable
 private fun ControlCentreScreen(onBack: () -> Unit) {
     val context = LocalContext.current
