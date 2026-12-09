@@ -1,6 +1,6 @@
 package com.wippix.launcher
 
-// Build verification: update completion callback now routes through the activity.
+// Build verification: update completion is delegated to the activity-owned state.
 
 import android.Manifest
 import android.app.WallpaperManager
