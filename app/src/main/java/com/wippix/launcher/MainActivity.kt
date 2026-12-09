@@ -288,12 +288,16 @@ class MainActivity : ComponentActivity() {
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
                 setupRequired = setupRequired,
-                onSetupFinished = { iconChoice ->
+                onSetupFinished = { iconChoice, themeChoice, islandChoice ->
                     islandPrefs.edit()
                         .putString("setup_completed_version", "0.3.0")
                         .putString("icon_appearance_choice", iconChoice)
+                        .putString("settings_theme", themeChoice)
+                        .putBoolean("dynamic_island_enabled", islandChoice)
                         .apply()
                     iconAppearance = iconChoice
+                    settingsTheme = themeChoice
+                    dynamicIslandEnabled = islandChoice
                     setupRequired = false
                 },
                 onChooseBuiltinWallpaper = ::applyBuiltinWallpaper,
@@ -1029,7 +1033,7 @@ private fun WippixLauncher(
     updateState: UpdateUiState,
     appVersion: String,
     setupRequired: Boolean,
-    onSetupFinished: (String) -> Unit,
+    onSetupFinished: (String, String, Boolean) -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
     iconAppearance: String,
     onIconAppearanceChanged: (String) -> Unit,
