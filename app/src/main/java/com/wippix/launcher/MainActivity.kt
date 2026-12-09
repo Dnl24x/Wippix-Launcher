@@ -2631,10 +2631,16 @@ private fun WippixUpdateWelcome(
             drawCircle(Color(0x183E91FF), size.minDimension * 0.43f, center)
             drawCircle(Color(0x123F6DFF), size.minDimension * 0.31f, center)
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 30.dp),
+        Column(
+            Modifier.fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 26.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(15.dp)) {
-            Box(Modifier.size(190.dp), contentAlignment = Alignment.Center) {
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                     val stroke = 2.6.dp.toPx()
                     drawCircle(Color(0x344E9BFF), size.minDimension * 0.45f,
@@ -2680,9 +2686,12 @@ private fun WippixUpdateWelcome(
                         textAlign = TextAlign.Center, lineHeight = 16.sp)
                 }
             }
-            LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp).clickable(onClick = onContinue),
+            LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp),
                 RoundedCornerShape(20.dp), dockStyle = true) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.fillMaxSize().clickable(onClick = onContinue),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text("Continue", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
