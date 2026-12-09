@@ -102,7 +102,7 @@ internal fun SetupWizardOverlay(
                     letterSpacing = 3.2.sp
                 )
                 Text(
-                    "0.3.5  ·  SETUP",
+                    "0.4.0  ·  SETUP",
                     color = Color(0xFF9EADC2),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -180,31 +180,31 @@ internal fun SetupWizardOverlay(
                         } else {
                             Spacer(Modifier.size(48.dp, 1.dp))
                         }
-                        Button(
-                            onClick = { step = (step + 1).coerceAtMost(4) },
-                            modifier = Modifier.height(52.dp),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFF4F7FC),
-                                contentColor = Color(0xFF111827)
-                            )
+                        LiquidGlassPanel(
+                            Modifier.height(52.dp).widthIn(min = 142.dp).clip(CircleShape)
+                                .clickable { step = (step + 1).coerceAtMost(4) },
+                            CircleShape,
+                            dockStyle = true
                         ) {
-                            Text(
-                                "Continue",
-                                modifier = Modifier.padding(horizontal = 19.dp),
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
+                            Box(Modifier.fillMaxSize().background(
+                                Brush.horizontalGradient(listOf(Color(0xFF5D9EFF), Color(0xFF8A8DFF)))
+                            ), contentAlignment = Alignment.Center) {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Continue", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text("→", color = Color.White, fontSize = 16.sp)
+                                }
+                            }
                         }
                     }
                 } else {
                     Text(
-                        "Swipe up to enter Wippix",
+                        "One last thing — your setup is ready.",
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xBFFFFFFF),
                         textAlign = TextAlign.Center,
                         fontSize = 12.sp,
-                        letterSpacing = 0.4.sp
+                        letterSpacing = 0.2.sp
                     )
                 }
             }
@@ -443,11 +443,9 @@ private fun SetupHelloPage(onFinish: () -> Unit) {
             fontSize = 12.sp
         )
         Spacer(Modifier.weight(1f))
-        Box(
-            Modifier.fillMaxWidth().height(68.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0x16FFFFFF))
-                .border(1.dp, Color(0x35FFFFFF), RoundedCornerShape(22.dp))
+        LiquidGlassPanel(
+            Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(22.dp))
+                .clickable(onClick = onFinish)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onVerticalDrag = { change, amount ->
@@ -461,14 +459,18 @@ private fun SetupHelloPage(onFinish: () -> Unit) {
                         onDragCancel = { dragDistance = 0f }
                     )
                 },
-            contentAlignment = Alignment.Center
+            RoundedCornerShape(22.dp),
+            dockStyle = true
         ) {
-            Text(
-                "↑   Swipe up to get started",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
-            )
+            Box(Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(listOf(Color(0xFF5D9EFF), Color(0xFF887BFF)))
+            ), contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("Get Started", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("→", color = Color.White, fontSize = 18.sp)
+                }
+            }
         }
     }
 }
@@ -544,26 +546,26 @@ private fun DrawnHello(modifier: Modifier = Modifier) {
 
 @Composable
 private fun SetupOption(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(17.dp))
-            .background(if (selected) Color(0x2B9CCBFF) else Color(0x12FFFFFF))
-            .border(
-                1.dp,
-                if (selected) Color(0xAA9CCBFF) else Color(0x25FFFFFF),
-                RoundedCornerShape(17.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    LiquidGlassPanel(
+        Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(17.dp))
+            .clickable(onClick = onClick),
+        RoundedCornerShape(17.dp)
     ) {
-        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Text(
-            if (selected) "✓" else "○",
-            color = if (selected) Color(0xFFB8D9FF) else Color(0xFF718096),
-            fontSize = 17.sp
-        )
+        Row(
+            Modifier.fillMaxSize()
+                .background(if (selected) Color(0x1F8DBEFF) else Color(0x08FFFFFF))
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Box(Modifier.size(23.dp).clip(CircleShape)
+                .background(if (selected) Color(0xFF72AFFF) else Color(0x18FFFFFF))
+                .border(1.dp, if (selected) Color.White else Color(0x55FFFFFF), CircleShape),
+                contentAlignment = Alignment.Center) {
+                if (selected) Text("✓", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
@@ -574,24 +576,16 @@ private fun SetupSegment(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Box(
-        modifier.height(43.dp)
-            .clip(CircleShape)
-            .background(if (selected) Color(0xFFEAF3FF) else Color(0x16FFFFFF))
-            .border(
-                1.dp,
-                if (selected) Color.White else Color(0x30FFFFFF),
-                CircleShape
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    LiquidGlassPanel(
+        modifier.height(43.dp).clip(CircleShape).clickable(onClick = onClick),
+        CircleShape
     ) {
-        Text(
-            label,
-            color = if (selected) Color(0xFF142033) else Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Box(Modifier.fillMaxSize()
+            .background(if (selected) Color(0x6677AFFF) else Color(0x10FFFFFF))
+            .border(1.dp, if (selected) Color(0xCCFFFFFF) else Color(0x30FFFFFF), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -602,22 +596,20 @@ private fun SetupToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(19.dp))
-            .background(Color(0x16FFFFFF))
-            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(19.dp))
-            .padding(15.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Color(0xFF9EADC2), fontSize = 11.sp, lineHeight = 16.sp)
+    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(19.dp)) {
+        Row(
+            Modifier.fillMaxWidth().background(Color(0x10FFFFFF)).padding(15.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = Color(0xFFB9C6D8), fontSize = 11.sp, lineHeight = 16.sp)
+            }
+            androidx.compose.material3.Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
         }
-        androidx.compose.material3.Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
     }
 }
 
