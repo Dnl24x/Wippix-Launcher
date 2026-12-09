@@ -81,7 +81,7 @@ internal fun LockScreenCustomizer(
     var clockSize by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_size", 1f).coerceIn(0.8f, 1.3f)) }
     var clockColorName by remember { mutableStateOf(prefs.getString("lock_clock_color", "White") ?: "White") }
     var glassClock by remember { mutableStateOf(prefs.getBoolean("lock_clock_glass", true)) }
-    var showWidgets by remember { mutableStateOf(prefs.getBoolean("lock_widgets_enabled", true)) }
+    var showWidgets by remember { mutableStateOf(prefs.getBoolean("lock_widgets_enabled", false)) }
     var selectedWidgets by remember {
         mutableStateOf(prefs.getStringSet("lock_widgets_selected", setOf("Weather", "Calendar"))?.toSet()
             ?: setOf("Weather", "Calendar"))

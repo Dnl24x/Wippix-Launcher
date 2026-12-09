@@ -3076,6 +3076,21 @@ private fun SettingsScreen(
     var settingsSearch by remember { mutableStateOf("") }
     fun matchesSettingsSection(section: String, keywords: String): Boolean =
         settingsSearch.isBlank() || (section + " " + keywords).contains(settingsSearch.trim(), ignoreCase = true)
+    val searchableSettingsSections = listOf(
+        "PERSONALISATION" to "dock apps application icons dynamic island island settings",
+        "APPEARANCE" to "theme light dark wallpaper background colour color",
+        "LOCK SCREEN" to "lock clock notifications notification preview widgets shortcuts wallpaper",
+        "CONTROL CENTRE" to "control centre controls quick settings swipe up",
+        "HOME SCREEN" to "home widgets size layout calendar weather",
+        "ANIMATIONS & MOTION" to "animations motion reduce motion speed transitions screen navigation",
+        "ACCOUNT" to "account discord sign in",
+        "DIAGNOSTICS" to "diagnostics logs notifications bug report version android permissions",
+        "SYSTEM" to "system default launcher installed apps updates",
+        "ABOUT" to "about version maker developer"
+    )
+    val hasSettingsSearchResults = settingsSearch.isBlank() || searchableSettingsSections.any { (section, keywords) ->
+        matchesSettingsSection(section, keywords)
+    }
     val settingsPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var reduceMotion by remember { mutableStateOf(settingsPrefs.getBoolean("reduce_motion", false)) }
     var animationSpeed by remember { mutableFloatStateOf(settingsPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
@@ -3215,6 +3230,19 @@ private fun SettingsScreen(
             }
         }
 
+        if (settingsSearch.isNotBlank() && !hasSettingsSearchResults) {
+            IOSSettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Icon(Icons.Default.SearchOff, contentDescription = null, tint = settingsSecondary, modifier = Modifier.size(27.dp))
+                    Text("No settings found", color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Try another search term.", color = settingsSecondary, fontSize = 11.sp)
+                    Text("Clear search", color = Color(0xFF1677F8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { settingsSearch = "" }.padding(6.dp))
+                }
+            }
+        }
+
         if (matchesSettingsSection("PERSONALISATION", "dock apps application icons dynamic island island settings")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("PERSONALISATION", color = settingsSecondary, fontSize = 10.sp,
@@ -3318,25 +3346,15 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Enable Lock Screen features", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(if (lockScreenFeatureEnabled) "Customisation and preview are enabled" else "Lock Screen features are disabled",
+                        Text(if (lockScreenFeatureEnabled) "Clock, widgets and preview customisation are enabled" else "Lock Screen customisation is disabled",
                             color = settingsSecondary, fontSize = 11.sp)
                     }
                     IOSSettingsSwitch(checked = lockScreenFeatureEnabled, onCheckedChange = { enabled ->
-                        if (enabled) {
-                            val listeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
-                            if (!listeners.contains(context.packageName)) {
-                                runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                            } else {
-                                lockScreenFeatureEnabled = true
-                                settingsPrefs.edit().putBoolean("lock_screen_feature_enabled", true).apply()
-                            }
-                        } else {
-                            lockScreenFeatureEnabled = false
-                            settingsPrefs.edit().putBoolean("lock_screen_feature_enabled", false).apply()
-                        }
+                        lockScreenFeatureEnabled = enabled
+                        settingsPrefs.edit().putBoolean("lock_screen_feature_enabled", enabled).apply()
                     })
                 }
-                Text("Notification access is checked before enabling notification previews. If Android access is later revoked, enable it again in system settings.",
+                Text("Notification previews need Wippix notification access. You can grant or restore that permission in the Lock Screen customisation page.",
                     color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
@@ -3411,7 +3429,7 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Reduce Motion", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Reduce decorative movement and transitions", color = settingsSecondary, fontSize = 11.sp)
+                        Text("Use a simpler transition when switching launcher screens", color = settingsSecondary, fontSize = 11.sp)
                     }
                     IOSSettingsSwitch(checked = reduceMotion, onCheckedChange = {
                         reduceMotion = it
@@ -3430,7 +3448,7 @@ private fun SettingsScreen(
                         settingsPrefs.edit().putFloat("animation_speed", it).apply()
                         onMotionSettingsChanged(reduceMotion, animationSpeed)
                     }, valueRange = 0.5f..1.5f, colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color(0xFF1677F8), activeTrackColor = Color(0xFF1677F8), inactiveTrackColor = if (settingsDark) Color(0xFF454A55) else Color(0xFFD1D3DA)))
-                    Text("Saved as a preference; individual existing transitions still need to be wired to it.",
+                    Text("Adjusts the speed of launcher screen transitions.",
                         color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp)
                 }
             }
