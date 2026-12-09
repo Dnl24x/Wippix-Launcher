@@ -3505,7 +3505,6 @@ private fun AppLibrary(
                         listOf("phone", "camera", "settings", "messages", "chrome", "clock")
                             .any { it in (app.packageName + " " + app.label).lowercase(Locale.ROOT) }
                     }.take(4)
-                    "Recently Added" -> emptyList()
                     else -> apps.filter { categoryFor(it) == category }
                 }
                 if (matching.isEmpty()) null else category to matching
