@@ -946,14 +946,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 updateUi = updateUi.copy(
-                    message = "Download complete. Preparing installation…",
-                    isBusy = true,
+                    message = "Wippix ${getInstalledVersionLabel()} update downloaded and verified. You're ready to install it when you are.",
+                    isBusy = false,
                     downloadProgress = 100,
                     downloadedFilePath = file.absolutePath,
                     updateFlowActive = true
                 )
-                delay(650)
-                installUpdate()
             } catch (error: Exception) {
                 updateUi = updateUi.copy(
                     message = "The update couldn't be downloaded or verified. Please try again.",
@@ -1064,14 +1062,23 @@ class MainActivity : ComponentActivity() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             pendingInstallAfterPermission = true
-            updateUi = updateUi.copy(message = "Allow Wippix to install updates. Wippix will continue automatically when you return.", isBusy = true, updateFlowActive = true)
+            updateUi = updateUi.copy(
+                message = "Allow Wippix to install updates in Android settings, then return here.",
+                isBusy = false,
+                updateFlowActive = false
+            )
             startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
             )
             return
         }
 
-        updateUi = updateUi.copy(message = "Opening Android's secure installer…", isBusy = true, updateFlowActive = true, downloadProgress = 100)
+        updateUi = updateUi.copy(
+            message = "The verified update is ready in Android's secure installer.",
+            isBusy = false,
+            updateFlowActive = false,
+            downloadProgress = 100
+        )
         val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
@@ -1402,7 +1409,11 @@ private fun WippixLauncher(
             )
         }
         if (updateState.updateFlowActive) {
-            WippixUpdateExperience(updateState = updateState)
+            WippixUpdateExperience(
+                updateState = updateState,
+                onDone = { updateUi = updateUi.copy(updateFlowActive = false) },
+                onInstallUpdate = onInstallUpdate
+            )
         }
     }
 }
@@ -2955,7 +2966,11 @@ private fun WippixUpdateWelcome(
 }
 
 @Composable
-private fun WippixUpdateExperience(updateState: UpdateUiState) {
+private fun WippixUpdateExperience(
+    updateState: UpdateUiState,
+    onDone: () -> Unit,
+    onInstallUpdate: () -> Unit
+) {
     val infinite = rememberInfiniteTransition(label = "wippix-update-orbit")
     val rotation by infinite.animateFloat(
         initialValue = 0f, targetValue = 360f,
@@ -3034,8 +3049,37 @@ private fun WippixUpdateExperience(updateState: UpdateUiState) {
                 else "Downloading  ·  ${updateState.downloadProgress}%",
                 color = Color(0xFFB8C6E4), fontSize = 11.sp, fontWeight = FontWeight.Medium
             )
-            Text("Keep Wippix open while the update is prepared.", color = Color(0xFF8290AD),
-                fontSize = 10.sp, textAlign = TextAlign.Center)
+            Text(
+                if (updateState.downloadedFilePath != null && !updateState.isBusy)
+                    "Your download has been verified. You can leave this screen or continue to Android's installer."
+                else
+                    "Keep Wippix open while the update is prepared.",
+                color = Color(0xFF8290AD), fontSize = 10.sp, textAlign = TextAlign.Center
+            )
+            if (updateState.downloadedFilePath != null && !updateState.isBusy) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LiquidGlassPanel(
+                        Modifier.weight(1f).height(52.dp).clip(CircleShape).clickable(onClick = onDone),
+                        CircleShape,
+                        dockStyle = true
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    LiquidGlassPanel(
+                        Modifier.weight(1.35f).height(52.dp).clip(CircleShape).clickable(onClick = onInstallUpdate),
+                        CircleShape,
+                        dockStyle = true
+                    ) {
+                        Box(Modifier.fillMaxSize().background(
+                            Brush.horizontalGradient(listOf(Color(0xFF438DFF), Color(0xFF806EFF)))
+                        ), contentAlignment = Alignment.Center) {
+                            Text("Install Now", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
         }
     }
 }
