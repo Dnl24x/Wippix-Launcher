@@ -4125,6 +4125,7 @@ private fun AppLibrary(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("wippix_app_library", android.content.Context.MODE_PRIVATE) }
+    val recentlyAdded = remember(apps) { apps.sortedByDescending { app -> runCatching { context.packageManager.getPackageInfo(app.packageName, 0).firstInstallTime }.getOrDefault(0L) }.take(4) }
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var launchHistory by remember {
@@ -4184,15 +4185,15 @@ private fun AppLibrary(
         }.take(4)
     }
     val categories = remember(apps, suggestions) {
-        listOf("Suggestions", "Social", "Entertainment", "Utilities", "Productivity", "Finance", "Travel", "Games", "Other").mapNotNull { category ->
-            val entries = if (category == "Suggestions") suggestions else apps.filter { categoryFor(it) == category }
+        listOf("Suggestions", "Recently Added", "Social", "Entertainment", "Utilities", "Productivity", "Finance", "Travel", "Games", "Other").mapNotNull { category ->
+            val entries = when (category) { "Suggestions" -> suggestions; "Recently Added" -> recentlyAdded; else -> apps.filter { categoryFor(it) == category } }
             if (entries.isEmpty()) null else category to entries
         }
     }
     val visibleApps = remember(apps, searchQuery, selectedCategory, suggestions, launchHistory) {
         apps.filter { app ->
             (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) || app.packageName.contains(searchQuery, ignoreCase = true)) &&
-                (selectedCategory == null || if (selectedCategory == "Suggestions") app in suggestions else categoryFor(app) == selectedCategory)
+                (selectedCategory == null || when (selectedCategory) { "Suggestions" -> app in suggestions; "Recently Added" -> app in recentlyAdded; else -> categoryFor(app) == selectedCategory })
         }.let { matches ->
             if (searchQuery.isNotBlank()) matches.sortedBy { it.label.lowercase(Locale.ROOT) }
             else matches.sortedByDescending { launchHistory[it.packageName]?.second ?: 0L }
@@ -4350,8 +4351,10 @@ private fun SpotlightSearchScreen(
         }
         if (q.isBlank()) {
             Text("SUGGESTED APPS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+            val usage = remember { runCatching { val saved = org.json.JSONObject(context.getSharedPreferences("wippix_app_library", Context.MODE_PRIVATE).getString("launch_history", "{}")); saved.keys().asSequence().associateWith { saved.optJSONObject(it)?.optLong("last", 0L) ?: 0L } }.getOrDefault(emptyMap()) }
+            val suggestedApps = remember(apps, usage) { apps.sortedByDescending { usage[it.packageName] ?: 0L }.take(4) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                apps.take(4).forEach { app ->
+                suggestedApps.forEach { app ->
                     Column(Modifier.weight(1f).clickable { onLaunch(app.packageName) }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Image(app.icon, app.label, Modifier.size(43.dp))
                         Text(app.label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
