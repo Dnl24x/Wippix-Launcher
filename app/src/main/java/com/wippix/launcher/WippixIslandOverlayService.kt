@@ -266,22 +266,36 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     private fun applyLayoutSettings() {
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-        idleWidthDp = prefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat()).toInt().coerceIn(112, 160)
-        idleHeightDp = prefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat()).toInt().coerceIn(30, 46)
-        expandedWidthDp = prefs.getFloat("dynamic_island_expanded_width", EXPANDED_WIDTH.toFloat()).toInt().coerceIn(218, 420)
-        expandedHeightDp = prefs.getFloat("dynamic_island_expanded_height", EXPANDED_HEIGHT.toFloat()).toInt().coerceIn(48, 140)
+        val nextIdleWidthDp = prefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat()).toInt().coerceIn(112, 160)
+        val nextIdleHeightDp = prefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat()).toInt().coerceIn(30, 46)
+        val nextExpandedWidthDp = prefs.getFloat("dynamic_island_expanded_width", EXPANDED_WIDTH.toFloat()).toInt().coerceIn(218, 420)
+        val nextExpandedHeightDp = prefs.getFloat("dynamic_island_expanded_height", EXPANDED_HEIGHT.toFloat()).toInt().coerceIn(48, 140)
+
+        // Compare saved dimensions, not the live LayoutParams dimensions. During an
+        // expand/collapse animation those values are intentionally between sizes;
+        // a position-slider broadcast must not restart that animation.
+        val sizeSettingsChanged =
+            nextIdleWidthDp != idleWidthDp ||
+            nextIdleHeightDp != idleHeightDp ||
+            nextExpandedWidthDp != expandedWidthDp ||
+            nextExpandedHeightDp != expandedHeightDp
+
+        idleWidthDp = nextIdleWidthDp
+        idleHeightDp = nextIdleHeightDp
+        expandedWidthDp = nextExpandedWidthDp
+        expandedHeightDp = nextExpandedHeightDp
+
         val target = params ?: return
         target.x = dp(prefs.getFloat("dynamic_island_x", 0f))
         target.y = statusBarHeightPx() + dp(prefs.getFloat("dynamic_island_y", 0f))
         runCatching { windowManager.updateViewLayout(island, target) }
-        val targetWidth = if (expanded) maxOf(idleWidthDp, expandedWidthDp) else idleWidthDp
-        val targetHeight = if (expanded) maxOf(idleHeightDp, expandedHeightDp) else idleHeightDp
-        val targetWidthPx = dp(targetWidth)
-        val targetHeightPx = dp(targetHeight)
-        // Position-only updates must not restart the size animation. Animate only
-        // when a saved width or height actually changed.
-        if (target.width != targetWidthPx || target.height != targetHeightPx) {
-            animateSize(target.width, targetWidthPx, target.height, targetHeightPx, 300L)
+
+        // Moving the island only changes x/y. Resize only when one of the saved
+        // size controls changed, preserving any animation already in progress.
+        if (sizeSettingsChanged) {
+            val targetWidth = if (expanded) maxOf(idleWidthDp, expandedWidthDp) else idleWidthDp
+            val targetHeight = if (expanded) maxOf(idleHeightDp, expandedHeightDp) else idleHeightDp
+            animateSize(target.width, dp(targetWidth), target.height, dp(targetHeight), 300L)
         }
     }
 
