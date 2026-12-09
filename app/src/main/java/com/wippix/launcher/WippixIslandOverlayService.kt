@@ -345,9 +345,10 @@ class WippixIslandOverlayService : AccessibilityService() {
         activityIndeterminate = prefs.getBoolean("island_activity_indeterminate", false)
         val hasNotification = currentTitle.isNotBlank() && currentPackage.isNotBlank()
         val hasMedia = mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
+        val showMediaFirst = hasMedia && activityKind == "notification"
         val shouldExpand = hasNotification || hasMedia || chargingText.isNotBlank()
 
-        if (hasNotification) {
+        if (hasNotification && !showMediaFirst) {
             val appLabel = prefs.getString("island_notification_app", "").orEmpty()
             appName.text = when (activityKind) {
                 "download" -> "DOWNLOADING"
@@ -404,7 +405,7 @@ class WippixIslandOverlayService : AccessibilityService() {
             messageText.visibility = View.GONE
             appIcon.setImageResource(android.R.drawable.ic_lock_idle_charging)
         }
-        mediaControls?.visibility = if (hasMedia && !hasNotification) View.VISIBLE else View.GONE
+        mediaControls?.visibility = if (hasMedia) View.VISIBLE else View.GONE
 
         if (fromNotification && hasNotification) {
             expandIsland()
