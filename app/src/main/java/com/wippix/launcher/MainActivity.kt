@@ -3073,6 +3073,9 @@ private fun SettingsScreen(
     val settingsTile = if (settingsDark) Color(0x24FFFFFF) else Color(0xFFE9EAF0)
     val settingsDivider = if (settingsDark) Color(0x35FFFFFF) else Color(0xFFD9DAE0)
     var showUpdatesPage by remember { mutableStateOf(false) }
+    var settingsSearch by remember { mutableStateOf("") }
+    fun matchesSettingsSection(section: String, keywords: String): Boolean =
+        settingsSearch.isBlank() || (section + " " + keywords).contains(settingsSearch.trim(), ignoreCase = true)
     val settingsPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var reduceMotion by remember { mutableStateOf(settingsPrefs.getBoolean("reduce_motion", false)) }
     var animationSpeed by remember { mutableFloatStateOf(settingsPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
@@ -3181,6 +3184,38 @@ private fun SettingsScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)            }
         }
 
+        LiquidGlassPanel(
+            Modifier.fillMaxWidth().height(49.dp),
+            RoundedCornerShape(16.dp),
+            dockStyle = true
+        ) {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Icon(Icons.Default.Search, contentDescription = "Search settings",
+                    tint = settingsSecondary, modifier = Modifier.size(19.dp))
+                BasicTextField(
+                    value = settingsSearch,
+                    onValueChange = { settingsSearch = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    textStyle = TextStyle(color = settingsPrimary, fontSize = 14.sp),
+                    cursorBrush = SolidColor(if (settingsDark) Color.White else Color(0xFF1677F8)),
+                    decorationBox = { inner ->
+                        if (settingsSearch.isEmpty()) Text("Search settings", color = settingsSecondary, fontSize = 14.sp)
+                        inner()
+                    }
+                )
+                if (settingsSearch.isNotEmpty()) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear search",
+                        tint = settingsSecondary, modifier = Modifier.size(18.dp).clickable { settingsSearch = "" })
+                }
+            }
+        }
+
+        if (matchesSettingsSection("PERSONALISATION", "dock apps application icons dynamic island island settings")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("PERSONALISATION", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3221,6 +3256,8 @@ private fun SettingsScreen(
             }
         }
 
+        }
+        if (matchesSettingsSection("APPEARANCE", "theme light dark wallpaper background colour color")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("APPEARANCE", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3271,6 +3308,8 @@ private fun SettingsScreen(
             }
         }
 
+        }
+        if (matchesSettingsSection("LOCK SCREEN", "lock clock notifications widgets shortcuts wallpaper")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("LOCK SCREEN", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3282,7 +3321,7 @@ private fun SettingsScreen(
                         Text(if (lockScreenFeatureEnabled) "Customisation and preview are enabled" else "Lock Screen features are disabled",
                             color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Switch(checked = lockScreenFeatureEnabled, onCheckedChange = { enabled ->
+                    IOSSettingsSwitch(checked = lockScreenFeatureEnabled, onCheckedChange = { enabled ->
                         if (enabled) {
                             val listeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
                             if (!listeners.contains(context.packageName)) {
@@ -3321,6 +3360,8 @@ private fun SettingsScreen(
             }
         }
 
+        }
+        if (matchesSettingsSection("CONTROL CENTRE", "control centre controls quick settings")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("CONTROL CENTRE", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3332,7 +3373,7 @@ private fun SettingsScreen(
                         Text(if (controlCentreFeatureEnabled) "Swipe up from the bottom-left corner" else "Gesture is turned off",
                             color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Switch(checked = controlCentreFeatureEnabled, onCheckedChange = { enabled ->
+                    IOSSettingsSwitch(checked = controlCentreFeatureEnabled, onCheckedChange = { enabled ->
                         controlCentreFeatureEnabled = enabled
                         settingsPrefs.edit().putBoolean("control_centre_enabled", enabled).apply()
                     })
@@ -3343,6 +3384,8 @@ private fun SettingsScreen(
             }
         }
 
+        }
+        if (matchesSettingsSection("HOME SCREEN", "home widgets size layout")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("HOME SCREEN", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3352,12 +3395,14 @@ private fun SettingsScreen(
                         Text("Widget size", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text("${homeWidgetHeightDp.toInt()} dp", color = settingsSecondary, fontSize = 12.sp)
                     }
-                    Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f)
+                    Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f, colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color(0xFF1677F8), activeTrackColor = Color(0xFF1677F8), inactiveTrackColor = if (settingsDark) Color(0xFF454A55) else Color(0xFFD1D3DA)))
                     Text("Set the preferred height for Android widgets on your first page. Each widget keeps its provider's minimum size.", color = settingsSecondary, fontSize = 11.sp, lineHeight = 16.sp)
                 }
             }
         }
 
+        }
+        if (matchesSettingsSection("ANIMATIONS & MOTION", "animations motion reduce motion speed transitions")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("ANIMATIONS & MOTION", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3368,7 +3413,7 @@ private fun SettingsScreen(
                         Text("Reduce Motion", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text("Reduce decorative movement and transitions", color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Switch(checked = reduceMotion, onCheckedChange = {
+                    IOSSettingsSwitch(checked = reduceMotion, onCheckedChange = {
                         reduceMotion = it
                         settingsPrefs.edit().putBoolean("reduce_motion", it).apply()
                         onMotionSettingsChanged(reduceMotion, animationSpeed)
@@ -3384,13 +3429,15 @@ private fun SettingsScreen(
                         animationSpeed = it
                         settingsPrefs.edit().putFloat("animation_speed", it).apply()
                         onMotionSettingsChanged(reduceMotion, animationSpeed)
-                    }, valueRange = 0.5f..1.5f)
+                    }, valueRange = 0.5f..1.5f, colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color(0xFF1677F8), activeTrackColor = Color(0xFF1677F8), inactiveTrackColor = if (settingsDark) Color(0xFF454A55) else Color(0xFFD1D3DA)))
                     Text("Saved as a preference; individual existing transitions still need to be wired to it.",
                         color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp)
                 }
             }
         }
 
+        }
+        if (matchesSettingsSection("ACCOUNT", "account discord sign in")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("ACCOUNT", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3400,6 +3447,8 @@ private fun SettingsScreen(
             }
         }
 
+        }
+        if (matchesSettingsSection("DIAGNOSTICS", "diagnostics logs notifications bug report version android permissions")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("DIAGNOSTICS", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3460,6 +3509,8 @@ private fun SettingsScreen(
             }
         }
 
+        }
+        if (matchesSettingsSection("SYSTEM", "system default launcher installed apps updates")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("SYSTEM", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3482,6 +3533,8 @@ private fun SettingsScreen(
             }
         }
 
+        }
+        if (matchesSettingsSection("ABOUT", "about version maker developer")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("ABOUT", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -3491,7 +3544,8 @@ private fun SettingsScreen(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.Info, Color(0xFF30A46C), "Version", appVersion)
             }
-        }
+        }        }
+
         }
         }
     }
@@ -4224,6 +4278,31 @@ private fun DynamicIslandPill(
                 Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF70DFA2)))
             }
         }
+    }
+}
+
+@Composable
+private fun IOSSettingsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val thumbOffset by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (checked) 21.dp else 2.dp,
+        animationSpec = tween(180),
+        label = "ios-settings-switch"
+    )
+    Box(
+        Modifier.size(width = 52.dp, height = 32.dp)
+            .clip(CircleShape)
+            .background(if (checked) Color(0xFF34C759) else if (LocalWippixSettingsDark.current) Color(0xFF555A64) else Color(0xFFE2E3E8))
+            .clickable { onCheckedChange(!checked) }
+            .padding(2.dp)
+    ) {
+        Box(
+            Modifier.align(Alignment.CenterStart)
+                .offset(x = thumbOffset)
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(0.5.dp, Color(0x22000000), CircleShape)
+        )
     }
 }
 
