@@ -177,7 +177,8 @@ private data class LatestRelease(
     val versionCode: Long,
     val versionName: String,
     val apkUrl: String,
-    val skippedReleaseCount: Int = 0
+    val skippedReleaseCount: Int = 0,
+    val changedFileCount: Int? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -740,10 +741,13 @@ class MainActivity : ComponentActivity() {
                     val skippedNote = if (release.skippedReleaseCount > 0)
                         " ${release.skippedReleaseCount} earlier release(s) were skipped; the latest APK includes the cumulative update."
                     else ""
+                    val changedFilesNote = release.changedFileCount?.let {
+                        " $it source file(s) changed since your installed build."
+                    } ?: " Source-file comparison wasn't available."
                     val updateMessage = if (cachedUpdate != null)
-                        "Wippix ${release.versionName} is downloaded and ready to install. $integrityReport.$skippedNote"
+                        "Wippix ${release.versionName} is downloaded and ready to install. $integrityReport.$skippedNote$changedFilesNote"
                     else
-                        "Wippix ${release.versionName} is available. $integrityReport.$skippedNote"
+                        "Wippix ${release.versionName} is available. $integrityReport.$skippedNote$changedFilesNote"
                     updateUi = UpdateUiState(
                         message = updateMessage,
                         updateAvailable = true,
@@ -805,11 +809,30 @@ class MainActivity : ComponentActivity() {
                     }
                 } finally { historyConnection.disconnect() }
             }.getOrDefault(0)
+            val changedFileCount = runCatching {
+                val installedBuild = getInstalledVersionCode()
+                val baseTag = "v0.3.0-build-$installedBuild"
+                val compareUrl = "https://api.github.com/repos/Dnl24x/Wippix-Launcher/compare/$baseTag...$tag"
+                val compareConnection = (URL(compareUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "Wippix-Launcher-Android")
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+                try {
+                    if (compareConnection.responseCode !in 200..299) null
+                    else {
+                        val comparison = JSONObject(compareConnection.inputStream.bufferedReader().use { it.readText() })
+                        comparison.optJSONArray("files")?.length()
+                    }
+                } finally { compareConnection.disconnect() }
+            }.getOrNull()
             return LatestRelease(
                 versionCode = buildCode,
                 versionName = tag.removePrefix("v"),
                 apkUrl = "https://github.com/Dnl24x/Wippix-Launcher/releases/download/$tag/Wippix-Launcher.apk",
-                skippedReleaseCount = skippedCount
+                skippedReleaseCount = skippedCount,
+                changedFileCount = changedFileCount
             )
         } finally {
             connection.disconnect()
