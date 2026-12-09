@@ -2520,6 +2520,7 @@ private fun openSmartWidget(context: Context, widget: String) {
         "Maps" -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=nearby"))
             .setPackage("com.google.android.apps.maps")
         "Calendar" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
+        "Battery" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
         else -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=weather"))
     }
     try {
