@@ -3245,8 +3245,9 @@ private val DesktopGlassShaderSource = """
         float2 aspectP = (p - resolution * 0.5) / resolution.y;
         float2 halfSize = float2(resolution.x * 0.5 / resolution.y, 0.5);
         float d = roundedBox(aspectP, halfSize, cornerRadius / resolution.y);
-        float aa = max(fwidth(d) * 1.25, 0.0007);
+        float aa = max(fwidth(d), 0.0005);
         float inside = 1.0 - smoothstep(-aa, aa, d);
+
         float2 q = abs(aspectP) - halfSize + cornerRadius / resolution.y;
         float2 outsideCorner = max(q, float2(0.0));
         float2 sdfGradient;
@@ -3258,54 +3259,36 @@ private val DesktopGlassShaderSource = """
             sdfGradient = float2(0.0, sign(aspectP.y));
         }
         float2 surfaceNormal = normalize(sdfGradient + float2(0.000001));
+
+        // Match lens-test.html: refraction is confined to the outer 24 physical pixels.
         float bevelDepthPx = max(-d * resolution.y, 0.0);
         float bevelProfile = smoothstep(0.0, 4.0, bevelDepthPx)
-            * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx)) * inside;
-        float2 refractOffset = -surfaceNormal * (0.026 * glassPower * bevelProfile);
-
-        // CometOS-style optical edge: slight RGB dispersion makes the rim read as a lens,
-        // while the clear centre keeps the wallpaper sharp and colourful.
-        float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
-        float waveB = sin(aspectP.y * 13.0 - aspectP.x * 4.5 - time * 0.38);
-        float waveC = sin((aspectP.x - aspectP.y) * 22.0 + time * 0.24);
-        float2 liquidFlow = float2(
-            sin(aspectP.y * 9.0 + aspectP.x * 4.0 + time * 0.32) * 0.0042
-                + sin(aspectP.y * 19.0 - aspectP.x * 6.0 - time * 0.22) * 0.0018,
-            cos(aspectP.x * 8.0 - aspectP.y * 3.0 - time * 0.28) * 0.0036
-                + cos(aspectP.x * 18.0 + aspectP.y * 5.0 + time * 0.19) * 0.0017
-        );
+            * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx));
         float2 screenPixel = origin + p;
-        float2 paneOffset = (aspectP * 0.0085 + liquidFlow) * resolution.y;
-        half3 background = backdrop.eval(screenPixel + paneOffset).rgb;
-        float2 edgeOffset = refractOffset * resolution.y;
+        half3 background = backdrop.eval(screenPixel).rgb;
+        float2 edgeOffset = -surfaceNormal * (0.0105 * glassPower * bevelProfile) * resolution.y;
         half3 edgeRefracted = half3(
-            backdrop.eval(screenPixel + paneOffset + edgeOffset * 1.12).r,
-            backdrop.eval(screenPixel + paneOffset + edgeOffset).g,
-            backdrop.eval(screenPixel + paneOffset + edgeOffset * 0.88).b
+            backdrop.eval(screenPixel + edgeOffset * 1.12).r,
+            backdrop.eval(screenPixel + edgeOffset).g,
+            backdrop.eval(screenPixel + edgeOffset * 0.88).b
         );
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
-        half luminance = dot(color, half3(0.2126, 0.7152, 0.0722));
-        color = mix(half3(luminance), color, 1.22);
-        float bodyAmount = inside * 0.042;
-        color = mix(color, color * half3(0.91, 0.97, 1.035) + half3(0.008, 0.015, 0.026), bodyAmount);
+
+        // Keep the body almost completely clear; the optical treatment lives at the edge.
+        float bodyAmount = inside * 0.055;
+        color = mix(color, color * half3(0.91, 0.965, 1.02) + half3(0.012, 0.019, 0.027), bodyAmount);
 
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
-        color += half3(0.72, 0.84, 0.98) * reflection * inside * 0.15;
-        float paneSweep = exp(-pow((aspectP.x * 0.72 + aspectP.y * 0.48 + 0.20
-            + sin(time * 0.18) * 0.035) / 0.24, 2.0))
-            * exp(-pow((aspectP.y - 0.14) / 0.58, 2.0));
-        float liquidRidge = 1.0 - smoothstep(0.08, 0.72,
-            abs(waveA * 0.48 + waveB * 0.34 + waveC * 0.18));
-        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * 0.13;
-        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.065;
+        color += half3(0.62, 0.76, 0.88) * reflection * inside * 0.085;
 
-        float rim = (1.0 - smoothstep(aa, aa + 0.0028, abs(d))) * inside;
+        float rim = 1.0 - smoothstep(aa, aa + 0.0028, abs(d));
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
         float upperHighlight = pow(facingLight, 7.0) * rim;
         float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
         color += half3(0.82, 0.94, 1.0) * upperHighlight * 0.34;
         color -= half3(0.10, 0.15, 0.20) * lowerShade * 0.13;
+
         float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
         color += half3(0.30, 0.43, 0.53) * innerBevel * 0.075;
         return half4(clamp(color, half3(0.0), half3(1.0)), 1.0);
@@ -3353,13 +3336,6 @@ private fun LiquidGlassPanel(
             listOf(Color(0xA6FFFFFF), Color(0x24FFFFFF), Color(0x72D7EEFF), Color(0x55FFFFFF))
         ), shape)
     ) {
-        Box(Modifier.fillMaxSize().background(
-            if (dockStyle) Brush.linearGradient(
-                listOf(Color(0x18FFFFFF), Color(0x08131D2B), Color(0x1B6FAFFF))
-            ) else Brush.linearGradient(
-                listOf(Color(0x32FFFFFF), Color(0x0BFFFFFF), Color(0x206FAFFF))
-            )
-        ))
         androidx.compose.foundation.Canvas(
             Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
         ) {
@@ -3378,13 +3354,6 @@ private fun LiquidGlassPanel(
                 }
             }
         }
-        Box(Modifier.fillMaxSize().background(
-            if (dockStyle) Brush.linearGradient(
-                listOf(Color(0x0EFFFFFF), Color(0x06131D2B), Color(0x126FAFFF))
-            ) else Brush.linearGradient(
-                listOf(Color(0x1AFFFFFF), Color(0x08141F2D), Color(0x15101825))
-            )
-        ))
         Box(Modifier.fillMaxSize()) { content() }
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.72f).height(1.dp)
             .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xCCFFFFFF), Color.Transparent))))
@@ -3498,15 +3467,16 @@ private fun AppLibrary(
     onClose: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("All") }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+
     fun categoryFor(app: LauncherApp): String {
         when (app.category) {
             android.content.pm.ApplicationInfo.CATEGORY_GAME -> return "Games"
             android.content.pm.ApplicationInfo.CATEGORY_AUDIO,
             android.content.pm.ApplicationInfo.CATEGORY_VIDEO,
-            android.content.pm.ApplicationInfo.CATEGORY_IMAGE -> return "Media"
+            android.content.pm.ApplicationInfo.CATEGORY_IMAGE -> return "Entertainment"
             android.content.pm.ApplicationInfo.CATEGORY_SOCIAL -> return "Social"
-            android.content.pm.ApplicationInfo.CATEGORY_MAPS -> return "Navigation"
+            android.content.pm.ApplicationInfo.CATEGORY_MAPS -> return "Travel"
             android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY,
             android.content.pm.ApplicationInfo.CATEGORY_NEWS -> return "Productivity"
         }
@@ -3515,117 +3485,175 @@ private fun AppLibrary(
             listOf("whatsapp", "telegram", "messenger", "discord", "instagram", "facebook",
                 "snapchat", "signal", "tiktok", "reddit", "skype").any { it in key } -> "Social"
             listOf("youtube", "spotify", "music", "video", "netflix", "camera", "gallery",
-                "photos", "player", "podcast").any { it in key } -> "Media"
+                "photos", "player", "podcast").any { it in key } -> "Entertainment"
             listOf("game", "games", "minecraft", "roblox", "playgames", "pubg").any { it in key } -> "Games"
-            listOf("maps", "navigation", "waze").any { it in key } -> "Navigation"
+            listOf("maps", "navigation", "waze", "travel", "uber", "bolt").any { it in key } -> "Travel"
             listOf("settings", "calculator", "clock", "calendar", "files", "filemanager",
-                "browser", "chrome", "weather", "mail", "gmail", "office", "docs").any { it in key } -> "Productivity"
+                "browser", "chrome", "weather", "mail", "gmail", "office", "docs").any { it in key } -> "Utilities"
+            listOf("bank", "wallet", "finance", "payment").any { it in key } -> "Finance"
             else -> "Other"
         }
     }
 
-    val categoryCounts = apps.groupingBy { categoryFor(it) }.eachCount()
-    val categories = listOf("All") + listOf("Social", "Media", "Games", "Productivity", "Navigation", "Other")
-        .filter { (categoryCounts[it] ?: 0) > 0 }
-    LaunchedEffect(categories) {
-        if (selectedCategory !in categories) selectedCategory = "All"
-    }
     val searchQuery = query.trim()
-    val filteredApps = remember(apps, searchQuery, selectedCategory) {
+    val categoryGroups = remember(apps) {
+        listOf("Suggestions", "Recently Added", "Social", "Entertainment", "Utilities",
+            "Productivity", "Finance", "Travel", "Games", "Other")
+            .mapNotNull { category ->
+                val matching = when (category) {
+                    "Suggestions" -> apps.filter { app ->
+                        listOf("phone", "camera", "settings", "messages", "chrome", "clock")
+                            .any { it in (app.packageName + " " + app.label).lowercase(Locale.ROOT) }
+                    }.take(4)
+                    "Recently Added" -> emptyList()
+                    else -> apps.filter { categoryFor(it) == category }
+                }
+                if (matching.isEmpty()) null else category to matching
+            }
+    }
+    val visibleApps = remember(apps, searchQuery, selectedCategory) {
         apps.filter { app ->
             (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) ||
                 app.packageName.contains(searchQuery, ignoreCase = true)) &&
-                (selectedCategory == "All" || categoryFor(app) == selectedCategory)
+                (selectedCategory == null || categoryFor(app) == selectedCategory)
         }
     }
+    val showingAppGrid = searchQuery.isNotBlank() || selectedCategory != null
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.7.sp)
-                Text("App Library", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
+                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.7.sp)
+                Text(
+                    if (selectedCategory != null && searchQuery.isBlank()) selectedCategory!! else "App Library",
+                    color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                    letterSpacing = (-1.1).sp
+                )
             }
-            IOSCircleButton(Icons.Default.Close, "Close App Library", onClose)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selectedCategory != null || searchQuery.isNotBlank()) {
+                    IOSCircleButton(Icons.Default.ChevronLeft, "Back to App Library") {
+                        selectedCategory = null
+                        query = ""
+                    }
+                }
+                IOSCircleButton(Icons.Default.Close, "Close App Library", onClose)
+            }
         }
 
-        LiquidGlassPanel(Modifier.fillMaxWidth().height(49.dp), RoundedCornerShape(16.dp)) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xDDEEF2F8), modifier = Modifier.size(18.dp))
-            BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 14.sp), cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), decorationBox = { inner ->
-                    if (query.isEmpty()) Text("Search apps", color = Color(0xDDEEF2F8), fontSize = 14.sp)
-                    inner()
-                })
-            if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White,
-                modifier = Modifier.size(18.dp).clickable { query = "" })
-        }
+        LiquidGlassPanel(Modifier.fillMaxWidth().height(49.dp), RoundedCornerShape(17.dp)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xEFFFFFFF),
+                    modifier = Modifier.size(18.dp))
+                BasicTextField(value = query, onValueChange = {
+                    query = it
+                    if (it.isNotBlank()) selectedCategory = null
+                }, modifier = Modifier.weight(1f), singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    decorationBox = { inner ->
+                        if (query.isEmpty()) Text("App Library", color = Color(0xDDEEF2F8), fontSize = 14.sp)
+                        inner()
+                    })
+                if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search",
+                    tint = Color.White, modifier = Modifier.size(18.dp).clickable { query = "" })
+            }
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 5.dp)
-            .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            categories.forEach { category ->
-                val selected = selectedCategory == category
-                Box(
-                    Modifier.clip(CircleShape)
-                        .background(if (selected) Color(0xD90A84FF) else Color(0x2AFFFFFF))
-                        .border(1.dp, if (selected) Color(0xAA9BCBFF) else Color(0x35FFFFFF), CircleShape)
-                        .clickable { selectedCategory = category }
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(category, color = Color.White, fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+        if (!showingAppGrid) {
+            Text("CATEGORIES", color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp,
+                modifier = Modifier.padding(top = 17.dp, bottom = 9.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(categoryGroups, key = { it.first }) { (category, categoryApps) ->
+                    LiquidGlassPanel(
+                        Modifier.fillMaxWidth().height(166.dp).clickable { selectedCategory = category },
+                        RoundedCornerShape(22.dp)
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(11.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(category, color = Color.White, fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Icon(Icons.Default.ChevronRight, contentDescription = "Open $category",
+                                    tint = Color(0xBFFFFFFF), modifier = Modifier.size(15.dp))
+                            }
+                            categoryApps.take(4).chunked(2).forEach { rowApps ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowApps.forEach { app ->
+                                        Column(
+                                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                                .clickable { onLaunch(app.packageName) }
+                                                .padding(vertical = 1.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Image(app.icon, contentDescription = app.label,
+                                                modifier = Modifier.size(34.dp),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                                            Text(app.label, color = Color(0xF5FFFFFF), fontSize = 8.sp,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center)
+                                        }
+                                    }
+                                    if (rowApps.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        }
-
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (selectedCategory == "All") "ALL APPLICATIONS" else selectedCategory.uppercase(Locale.getDefault()),
-                color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
-            Text("${filteredApps.size}", color = Color(0xDDEEF2F8), fontSize = 11.sp)
-        }
-
-        if (filteredApps.isEmpty()) {
+        } else if (visibleApps.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Icon(Icons.Default.Apps, contentDescription = null,
                         tint = Color(0xBFFFFFFF), modifier = Modifier.size(30.dp))
                     Text(
-                        when {
-                            apps.isEmpty() -> "Finding your apps…"
-                            searchQuery.isNotBlank() -> "No apps match “${searchQuery}”"
-                            selectedCategory != "All" -> "No apps in this category"
-                            else -> "No launchable apps found"
-                        },
+                        if (apps.isEmpty()) "Finding your apps…"
+                        else if (searchQuery.isNotBlank()) "No apps match “$searchQuery”"
+                        else "No apps in this category",
                         color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center
                     )
-                    if (apps.isEmpty()) Text("Your installed apps will appear here when loading finishes.",
-                        color = Color(0xBFFFFFFF), fontSize = 11.sp, textAlign = TextAlign.Center)
                 }
             }
         } else {
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(if (searchQuery.isNotBlank()) "SEARCH RESULTS" else "APPLICATIONS",
+                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp)
+                Text("${visibleApps.size}", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+            }
             LazyVerticalGrid(columns = GridCells.Adaptive(70.dp), modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                items(filteredApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
-                    IOSAppIcon(
-                        app,
-                        onClick = { onLaunch(app.packageName) },
-                        onLongPress = { onAppInfo(app.packageName) }
-                    )
+                contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(visibleApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
+                    IOSAppIcon(app, onClick = { onLaunch(app.packageName) },
+                        onLongPress = { onAppInfo(app.packageName) })
                 }
             }
         }
         SwipeHandle(onSwipeUp = {}, onSwipeDown = onClose)
     }
 }
-
 @Composable
 private fun SwipeHandle(onSwipeUp: () -> Unit, onSwipeDown: () -> Unit = {}) {
     var dragDistance = 0f
