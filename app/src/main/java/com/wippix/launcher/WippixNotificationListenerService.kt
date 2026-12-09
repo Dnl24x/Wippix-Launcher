@@ -85,6 +85,12 @@ class WippixNotificationListenerService : NotificationListenerService() {
         }
         mediaReceiverRegistered = true
         refreshActiveMedia()
+        runCatching {
+            activeNotifications
+                ?.filterNot { it.packageName == packageName }
+                ?.maxByOrNull { it.postTime }
+                ?.let { onNotificationPosted(it) }
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -181,19 +187,20 @@ class WippixNotificationListenerService : NotificationListenerService() {
         val progressMax = extras.getInt(android.app.Notification.EXTRA_PROGRESS_MAX, 0)
         val progress = extras.getInt(android.app.Notification.EXTRA_PROGRESS, 0)
         val indeterminate = extras.getBoolean(android.app.Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-        val isProgress = indeterminate || progressMax > 0 ||
+        val hasProgressData = indeterminate || progressMax > 0
+        val isProgress = hasProgressData ||
             combined.contains("downloading") || combined.contains("download")
         val isTimer = notification.category == android.app.Notification.CATEGORY_ALARM ||
             extras.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER, false) ||
             listOf("timer", "countdown", "stopwatch").any { combined.contains(it) } ||
             listOf("clock", "timer").any { packageNameLower.contains(it) }
         val isNavigation = notification.category == android.app.Notification.CATEGORY_NAVIGATION ||
-            listOf("turn left", "turn right", "continue for", "arrive at", "navigation", "remaining",
-                "destination", "traffic", "rerouting").any { combined.contains(it) } ||
+            listOf("turn left", "turn right", "continue for", "arrive at", "navigation",
+                "rerouting", "keep left", "keep right").any { combined.contains(it) } ||
             listOf("maps", "waze", "navigation").any { packageNameLower.contains(it) }
-        val isDelivery = listOf("out for delivery", "delivered", "delivery", "arriving",
-            "your order", "on its way", "driver is", "pickup ready").any { combined.contains(it) } ||
-            listOf("food", "deliver", "bolt", "uber", "glovo").any { packageNameLower.contains(it) }
+        val isDelivery = listOf("out for delivery", "delivered", "delivery arriving",
+            "your order", "on its way", "driver is", "pickup ready", "courier",
+            "order is ready", "order picked up").any { combined.contains(it) }
         val activityKind = when {
             isProgress -> "download"
             isTimer -> "timer"
@@ -235,6 +242,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
             .putInt("island_activity_progress", progress.coerceAtLeast(0))
             .putInt("island_activity_progress_max", progressMax.coerceAtLeast(0))
             .putBoolean("island_activity_indeterminate", indeterminate)
+            .putBoolean("island_activity_has_progress", hasProgressData)
             .putLong("island_activity_when", notification.`when`)
             .putBoolean("island_activity_chronometer", extras.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER, false))
             .putBoolean("island_activity_countdown", extras.getBoolean(android.app.Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
@@ -264,11 +272,38 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 .remove("island_activity_progress")
                 .remove("island_activity_progress_max")
                 .remove("island_activity_indeterminate")
+                .remove("island_activity_has_progress")
                 .remove("island_activity_when")
                 .remove("island_activity_chronometer")
                 .remove("island_activity_countdown")
         }
         editor.apply()
+        if (prefs.getString("island_notification_key", null) == sbn.key) {
+            val fallback = runCatching {
+                activeNotifications
+                    ?.filterNot { it.packageName == packageName || it.key == sbn.key }
+                    ?.maxByOrNull { it.postTime }
+            }.getOrNull()
+            if (fallback != null) {
+                onNotificationPosted(fallback)
+                return
+            }
+            prefs.edit()
+                .remove("island_notification_title")
+                .remove("island_notification_text")
+                .remove("island_notification_app")
+                .remove("island_notification_package")
+                .remove("island_notification_key")
+                .remove("island_activity_kind")
+                .remove("island_activity_progress")
+                .remove("island_activity_progress_max")
+                .remove("island_activity_indeterminate")
+                .remove("island_activity_has_progress")
+                .remove("island_activity_when")
+                .remove("island_activity_chronometer")
+                .remove("island_activity_countdown")
+                .apply()
+        }
         sendIslandUpdate()
         refreshActiveMedia()
     }

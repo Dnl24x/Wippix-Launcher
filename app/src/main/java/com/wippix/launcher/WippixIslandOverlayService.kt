@@ -55,9 +55,11 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var activityProgress = 0
     private var activityProgressMax = 0
     private var activityIndeterminate = false
+    private var activityHasProgress = false
     private var mediaControls: LinearLayout? = null
     private lateinit var activityProgressBar: ProgressBar
     private lateinit var activityChronometer: Chronometer
+    private lateinit var playPauseButton: TextView
     private var chargingText = ""
     private var collapseRunnable: Runnable? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -211,7 +213,10 @@ class WippixIslandOverlayService : AccessibilityService() {
                 }
             }
             addView(buttonStyle("‹", "previous"), LinearLayout.LayoutParams(dp(25), dp(42)))
-            addView(buttonStyle("Ⅱ", "play_pause"), LinearLayout.LayoutParams(dp(25), dp(42)))
+            playPauseButton = buttonStyle("Ⅱ", "play_pause").apply {
+                contentDescription = "Pause playback"
+            }
+            addView(playPauseButton, LinearLayout.LayoutParams(dp(25), dp(42)))
             addView(buttonStyle("›", "next"), LinearLayout.LayoutParams(dp(25), dp(42)))
         }
         expandedRow.addView(mediaControls, LinearLayout.LayoutParams(dp(78), dp(42)))
@@ -343,6 +348,7 @@ class WippixIslandOverlayService : AccessibilityService() {
         activityProgress = prefs.getInt("island_activity_progress", 0)
         activityProgressMax = prefs.getInt("island_activity_progress_max", 0)
         activityIndeterminate = prefs.getBoolean("island_activity_indeterminate", false)
+        activityHasProgress = prefs.getBoolean("island_activity_has_progress", false)
         val hasNotification = currentTitle.isNotBlank() && currentPackage.isNotBlank()
         val hasMedia = mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
         val showMediaFirst = hasMedia && activityKind == "notification"
@@ -364,7 +370,7 @@ class WippixIslandOverlayService : AccessibilityService() {
                 else -> currentMessage
             }
             messageText.visibility = if (messageText.text.isNullOrBlank()) View.GONE else View.VISIBLE
-            activityProgressBar.visibility = if (activityKind == "download") View.VISIBLE else View.GONE
+            activityProgressBar.visibility = if (activityKind == "download" && activityHasProgress) View.VISIBLE else View.GONE
             activityProgressBar.isIndeterminate = activityIndeterminate
             if (!activityIndeterminate && activityProgressMax > 0) {
                 activityProgressBar.progress = (activityProgress * 100 / activityProgressMax).coerceIn(0, 100)
@@ -406,6 +412,8 @@ class WippixIslandOverlayService : AccessibilityService() {
             appIcon.setImageResource(android.R.drawable.ic_lock_idle_charging)
         }
         mediaControls?.visibility = if (hasMedia) View.VISIBLE else View.GONE
+        playPauseButton.text = if (mediaPlaying) "Ⅱ" else "▶"
+        playPauseButton.contentDescription = if (mediaPlaying) "Pause playback" else "Resume playback"
 
         if (fromNotification && hasNotification) {
             expandIsland()
@@ -428,7 +436,7 @@ class WippixIslandOverlayService : AccessibilityService() {
         row.translationY = dp(5).toFloat()
         val startWidth = target.width
         val startHeight = target.height
-        mediaControls?.visibility = if (mediaTitle.isNotBlank() && currentTitle.isBlank()) View.VISIBLE else View.GONE
+        mediaControls?.visibility = if (mediaTitle.isNotBlank()) View.VISIBLE else View.GONE
         animateSize(startWidth, dp(expandedWidthDp), startHeight, dp(expandedHeightDp), 430L) {
             row.animate().alpha(1f).translationY(0f)
                 .setDuration(230L)
