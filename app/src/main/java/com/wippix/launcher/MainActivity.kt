@@ -2543,6 +2543,7 @@ private fun SettingsScreen(
                             }
                         }
                     }
+                }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onPickWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
