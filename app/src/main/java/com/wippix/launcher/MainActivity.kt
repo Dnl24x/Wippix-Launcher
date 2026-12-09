@@ -1394,26 +1394,32 @@ private fun WippixLauncher(
                     )
                 })
         }
-        if (setupRequired) {
-            SetupWizardOverlay(
-                onPickWallpaper = onPickWallpaper,
-                onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
-                onFinished = onSetupFinished
-            )
-        }
-        if (showUpdateWelcome && !setupRequired) {
-            WippixUpdateWelcome(
-                version = appVersion,
-                previousVersion = updateWelcomeFromVersion,
-                onContinue = onDismissUpdateWelcome
-            )
-        }
-        if (updateState.updateFlowActive) {
-            WippixUpdateExperience(
-                updateState = updateState,
-                onDone = { updateUi = updateUi.copy(updateFlowActive = false) },
-                onInstallUpdate = onInstallUpdate
-            )
+        CompositionLocalProvider(
+            LocalWippixWallpaper provides wallpaper,
+            LocalWippixIconAppearance provides iconAppearance,
+            LocalWippixSettingsDark provides settingsDark
+        ) {
+            if (setupRequired) {
+                SetupWizardOverlay(
+                    onPickWallpaper = onPickWallpaper,
+                    onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
+                    onFinished = onSetupFinished
+                )
+            }
+            if (showUpdateWelcome && !setupRequired) {
+                WippixUpdateWelcome(
+                    version = appVersion,
+                    previousVersion = updateWelcomeFromVersion,
+                    onContinue = onDismissUpdateWelcome
+                )
+            }
+            if (updateState.updateFlowActive) {
+                WippixUpdateExperience(
+                    updateState = updateState,
+                    onDone = { updateUi = updateUi.copy(updateFlowActive = false) },
+                    onInstallUpdate = onInstallUpdate
+                )
+            }
         }
     }
 }
