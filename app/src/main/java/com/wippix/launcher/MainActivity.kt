@@ -4748,6 +4748,7 @@ private fun AppLibrary(
 }
 private data class SpotlightContact(val id: Long, val key: String, val name: String)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpotlightSearchScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onAppInfo: (String) -> Unit,
