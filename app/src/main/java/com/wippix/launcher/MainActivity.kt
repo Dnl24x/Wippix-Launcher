@@ -1161,6 +1161,7 @@ private fun WippixLauncher(
     onLaunch: (String) -> Unit
 ) {
     var showLibrary by remember { mutableStateOf(false) }
+    var showSpotlight by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showCustomizeIcons by remember { mutableStateOf(false) }
     var showDynamicIslandSettings by remember { mutableStateOf(false) }
@@ -1182,6 +1183,7 @@ private fun WippixLauncher(
         )))
 
         val activeScreen = when {
+            showSpotlight -> "spotlight"
             showDynamicIslandSettings -> "island"
             showDockSettings -> "dock-settings"
             showLockScreenSettings -> "lock-screen"
@@ -1214,6 +1216,9 @@ private fun WippixLauncher(
             label = "liquid-glass-screen-transitions"
         ) { screen ->
             when (screen) {
+                "spotlight" -> SpotlightSearchScreen(apps, onLaunch,
+                    onAppInfo = { packageName -> runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$packageName") }) } },
+                    onClose = { showSpotlight = false }, onOpenSettings = { showSpotlight = false; showSettings = true })
                 "island" -> DynamicIslandSettingsScreen(
                     enabled = dynamicIslandEnabled,
                     wallpaper = wallpaper,
@@ -1290,6 +1295,7 @@ private fun WippixLauncher(
                     apps = apps,
                     onLaunch = onLaunch,
                     onOpenLibrary = { showLibrary = true },
+                    onOpenSpotlight = { showSpotlight = true },
                     onOpenSettings = { showSettings = true },
                     onOpenCustomizeIcons = { showCustomizeIcons = true },
                     onOpenControlCentre = { showControlCentre = true },
@@ -1357,7 +1363,7 @@ private fun WippixLauncher(
 @Composable
 private fun IOSHomeScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
-    onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit, dynamicIslandEnabled: Boolean,
+    onOpenSpotlight: () -> Unit, onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit, dynamicIslandEnabled: Boolean,
     islandNotificationTitle: String, islandNotificationText: String,
     islandMediaTitle: String, islandMediaArtist: String, islandMediaPackage: String, islandMediaPlaying: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
@@ -1587,6 +1593,7 @@ private fun IOSHomeScreen(
                     onDragEnd = {
                         if (verticalDistance < -72.dp.toPx()) onOpenLibrary()
                         else if (verticalDistance > 72.dp.toPx() && startedInBottomLeft && gridPrefs.getBoolean("control_centre_enabled", true)) onOpenControlCentre()
+                        else if (verticalDistance > 72.dp.toPx() && !startedInBottomLeft) onOpenSpotlight()
                         verticalDistance = 0f
                         startedInBottomLeft = false
                     },
@@ -4276,6 +4283,164 @@ private fun AppLibrary(
         SwipeHandle(onSwipeUp = {}, onSwipeDown = onClose)
     }
 }
+private data class SpotlightContact(val id: Long, val key: String, val name: String)
+
+@Composable
+private fun SpotlightSearchScreen(
+    apps: List<LauncherApp>, onLaunch: (String) -> Unit, onAppInfo: (String) -> Unit,
+    onClose: () -> Unit, onOpenSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var contactsAllowed by remember {
+        mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { contactsAllowed = it }
+    var contacts by remember { mutableStateOf(emptyList<SpotlightContact>()) }
+    val settings = remember {
+        listOf(
+            Triple("Wi-Fi", "Connections", Settings.ACTION_WIFI_SETTINGS),
+            Triple("Bluetooth", "Connections", Settings.ACTION_BLUETOOTH_SETTINGS),
+            Triple("Display", "Display & brightness", Settings.ACTION_DISPLAY_SETTINGS),
+            Triple("Sound", "Sound & vibration", Settings.ACTION_SOUND_SETTINGS),
+            Triple("Battery", "Battery settings", Intent.ACTION_POWER_USAGE_SUMMARY),
+            Triple("Apps", "Installed apps", Settings.ACTION_APPLICATION_SETTINGS),
+            Triple("System settings", "Android settings", Settings.ACTION_SETTINGS)
+        )
+    }
+    val q = query.trim()
+    val appResults = remember(apps, q) {
+        if (q.isBlank()) emptyList() else apps.filter { it.label.contains(q, true) || it.packageName.contains(q, true) }
+            .sortedBy { it.label.lowercase(Locale.ROOT) }.take(8)
+    }
+    val settingResults = remember(q) {
+        if (q.isBlank()) emptyList() else settings.filter { it.first.contains(q, true) || it.second.contains(q, true) }
+    }
+    LaunchedEffect(q, contactsAllowed) {
+        contacts = if (!contactsAllowed || q.length < 2) emptyList() else withContext(Dispatchers.IO) {
+            runCatching {
+                val result = mutableListOf<SpotlightContact>()
+                val c = android.provider.ContactsContract.Contacts
+                context.contentResolver.query(c.CONTENT_URI, arrayOf(c._ID, c.LOOKUP_KEY, c.DISPLAY_NAME),
+                    c.DISPLAY_NAME + " LIKE ?", arrayOf("%$q%"), c.DISPLAY_NAME + " COLLATE NOCASE ASC")?.use { cursor ->
+                    val id = cursor.getColumnIndexOrThrow(c._ID)
+                    val key = cursor.getColumnIndexOrThrow(c.LOOKUP_KEY)
+                    val name = cursor.getColumnIndexOrThrow(c.DISPLAY_NAME)
+                    while (cursor.moveToNext() && result.size < 6) result += SpotlightContact(cursor.getLong(id), cursor.getString(key).orEmpty(), cursor.getString(name).orEmpty())
+                }
+                result
+            }.getOrDefault(emptyList())
+        }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Search", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold)
+            IOSCircleButton(Icons.Default.Close, "Close Search", onClose)
+        }
+        LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp), RoundedCornerShape(19.dp)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.Search, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                BasicTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    decorationBox = { inner -> if (query.isEmpty()) Text("Apps, contacts, settings…", color = Color(0xBFFFFFFF)); inner() })
+                if (query.isNotEmpty()) Icon(Icons.Default.Close, "Clear", tint = Color.White, modifier = Modifier.clickable { query = "" })
+            }
+        }
+        if (q.isBlank()) {
+            Text("SUGGESTED APPS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                apps.take(4).forEach { app ->
+                    Column(Modifier.weight(1f).clickable { onLaunch(app.packageName) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(app.icon, app.label, Modifier.size(43.dp))
+                        Text(app.label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Text("QUICK SETTINGS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                Column {
+                    listOf(settings[0], settings[2], settings[4], settings[6]).forEach { item ->
+                        Row(Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(item.third)) } }.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.first, color = Color.White, modifier = Modifier.weight(1f))
+                            Text(item.second, color = Color(0xBFFFFFFF), fontSize = 11.sp)
+                            Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text("Search your apps, contacts and settings.", color = Color(0xAFFFFFFF), fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        } else {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                if (appResults.isNotEmpty()) {
+                    Text("APPS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                        Column {
+                            appResults.forEach { app ->
+                                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onLaunch(app.packageName) }, onLongClick = { onAppInfo(app.packageName) }).padding(11.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                    Image(app.icon, app.label, Modifier.size(38.dp))
+                                    Text(app.label, color = Color.White, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (settingResults.isNotEmpty()) {
+                    Text("SETTINGS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                        Column {
+                            settingResults.forEach { item ->
+                                Row(Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(item.third)) } }.padding(13.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Settings, null, tint = Color.White)
+                                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                        Text(item.first, color = Color.White)
+                                        Text(item.second, color = Color(0xBFFFFFFF), fontSize = 10.sp)
+                                    }
+                                    Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (contacts.isNotEmpty()) {
+                    Text("CONTACTS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                        Column {
+                            contacts.forEach { person ->
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    val uri = android.provider.ContactsContract.Contacts.getLookupUri(person.id, person.key)
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                }.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Person, null, tint = Color.White)
+                                    Text(person.name, color = Color.White, modifier = Modifier.weight(1f).padding(start = 10.dp))
+                                    Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                                }
+                            }
+                        }
+                    }
+                } else if (!contactsAllowed && q.length >= 2) {
+                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                        Row(Modifier.fillMaxWidth().clickable { permissionRequest.launch(Manifest.permission.READ_CONTACTS) }.padding(13.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Person, null, tint = Color.White)
+                            Text("Allow contact search", color = Color.White, modifier = Modifier.weight(1f).padding(start = 10.dp))
+                            Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                        }
+                    }
+                }
+                if (appResults.isEmpty() && settingResults.isEmpty() && contacts.isEmpty()) Text("No results for “$q”", color = Color.White)
+            }
+            Text("Long-press an app for app info • Tap to open", color = Color(0xAFFFFFFF), fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
 @Composable
 private fun SwipeHandle(onSwipeUp: () -> Unit, onSwipeDown: () -> Unit = {}) {
     var dragDistance = 0f
