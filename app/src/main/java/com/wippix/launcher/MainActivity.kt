@@ -2212,7 +2212,7 @@ private fun HomeWidgetsSection(
                             factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
                             modifier = Modifier.fillMaxWidth()
                                 .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(230).dp),
-                            update = { view -> runCatching { view.updateAppWidgetSize(Bundle(), 0, widgetHeightDp.toInt(), 0, widgetHeightDp.toInt()) } }
+                            update = { view -> runCatching { val widthDp = (view.width / view.resources.displayMetrics.density).toInt().coerceAtLeast(provider.minWidth); val heightDp = maxOf(provider.minHeight, widgetHeightDp.toInt()); view.updateAppWidgetSize(Bundle(), widthDp, heightDp, widthDp, heightDp) } }
                         )
                         if (editing) {
                             Row(Modifier.align(Alignment.TopEnd).padding(5.dp)
@@ -2454,6 +2454,7 @@ private fun SmartWidgetCard(
                         contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)
                     )
                 }
+                if (initialWidget == "Smart Stack") Text("SMART STACK", color = Color(0xDFFFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                 Text("${selectedIndex + 1}/${widgets.size}", color = Color(0xBFFFFFFF),
                     fontSize = 9.sp, fontWeight = FontWeight.Medium)
             }
