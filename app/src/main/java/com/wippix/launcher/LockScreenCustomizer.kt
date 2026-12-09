@@ -1,6 +1,11 @@
 package com.wippix.launcher
 
 import android.content.Context
+import android.content.Intent
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.provider.MediaStore
+import org.json.JSONArray
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +55,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class LockNotificationItem(val app: String, val title: String, val text: String, val packageName: String)
+
 @Composable
 internal fun LockScreenCustomizer(
     wallpaper: ImageBitmap?,
@@ -75,15 +82,33 @@ internal fun LockScreenCustomizer(
     var rightShortcut by remember { mutableStateOf(prefs.getString("lock_right_shortcut", "Camera") ?: "Camera") }
     var showFullPreview by remember { mutableStateOf(false) }
     var currentTime by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
+    var currentDate by remember { mutableStateOf(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())) }
+    var batteryPercent by remember { mutableStateOf(0) }
+    var realNotifications by remember { mutableStateOf(emptyList<LockNotificationItem>()) }
 
     LaunchedEffect(Unit) {
         while (true) {
-            currentTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            delay(1000)
+            val now = Date()
+            currentTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+            currentDate = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now)
+            val battery = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            batteryPercent = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
+            val history = runCatching { JSONArray(prefs.getString("notification_history", "[]")) }.getOrDefault(JSONArray())
+            realNotifications = (0 until history.length()).mapNotNull { index ->
+                val item = history.optJSONObject(index) ?: return@mapNotNull null
+                val title = item.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                LockNotificationItem(
+                    app = item.optString("app", "Notification"),
+                    title = title,
+                    text = item.optString("text"),
+                    packageName = item.optString("package")
+                )
+            }.takeLast(4).reversed()
+            delay(1500)
         }
     }
 
-    val date = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())
+    val date = currentDate
     val clockColor = when (clockColorName) {
         "Ice" -> Color(0xFFD7EEFF)
         "Violet" -> Color(0xFFE3D8FF)
@@ -115,6 +140,7 @@ internal fun LockScreenCustomizer(
                 wallpaper = wallpaper, time = currentTime, date = date, clockStyle = clockStyle,
                 clockSize = clockSize, clockHeight = clockHeight, clockColor = clockColor,
                 glassClock = glassClock, showWidgets = showWidgets, selectedWidgets = selectedWidgets,
+                batteryPercent = batteryPercent, notifications = realNotifications,
                 showShortcuts = showShortcuts, showNotifications = showNotifications,
                 notificationStyle = notificationStyle, leftShortcut = leftShortcut,
                 rightShortcut = rightShortcut, modifier = Modifier.fillMaxWidth().height(430.dp)
@@ -234,6 +260,7 @@ internal fun LockScreenCustomizer(
                     wallpaper = wallpaper, time = currentTime, date = date, clockStyle = clockStyle,
                     clockSize = clockSize, clockHeight = clockHeight, clockColor = clockColor,
                     glassClock = glassClock, showWidgets = showWidgets, selectedWidgets = selectedWidgets,
+                    batteryPercent = batteryPercent, notifications = realNotifications,
                     showShortcuts = showShortcuts, showNotifications = showNotifications,
                     notificationStyle = notificationStyle, leftShortcut = leftShortcut,
                     rightShortcut = rightShortcut, modifier = Modifier.fillMaxSize(), fullScreen = true
@@ -264,6 +291,8 @@ private fun LockScreenFace(
     glassClock: Boolean,
     showWidgets: Boolean,
     selectedWidgets: Set<String>,
+    batteryPercent: Int,
+    notifications: List<LockNotificationItem>,
     showShortcuts: Boolean,
     showNotifications: Boolean,
     notificationStyle: String,
@@ -316,7 +345,9 @@ private fun LockScreenFace(
             }
             if (showWidgets && selectedWidgets.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    selectedWidgets.take(3).forEach { LockWidgetChip(it, fullScreen) }
+                    selectedWidgets.take(3).forEach { widget ->
+                        LockWidgetChip(if (widget == "Battery") "Battery $batteryPercent%" else widget, fullScreen)
+                    }
                 }
             }
             if (showNotifications) {
@@ -324,17 +355,24 @@ private fun LockScreenFace(
                     Modifier.fillMaxWidth().padding(top = if (fullScreen) 18.dp else 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    when (notificationStyle) {
-                        "Count" -> LockNotificationCard("2 notifications", "Swipe up to view", fullScreen)
-                        "List" -> {
-                            LockNotificationCard("Messages · Now", "You have a new message", fullScreen)
-                            LockNotificationCard("Calendar · 9:00", "Upcoming event", fullScreen)
+                    if (notifications.isEmpty()) {
+                        LockNotificationCard("No notifications", "New notifications will appear here", fullScreen)
+                    } else when (notificationStyle) {
+                        "Count" -> LockNotificationCard(
+                            "${notifications.size} notifications",
+                            notifications.first().app + " · " + notifications.first().title,
+                            fullScreen
+                        )
+                        "List" -> notifications.take(4).forEach { item ->
+                            LockNotificationCard(item.app + " · " + item.title, item.text, fullScreen)
                         }
                         else -> {
-                            LockNotificationCard("Messages · Now", "You have a new message", fullScreen)
-                            Box(Modifier.fillMaxWidth().height(if (fullScreen) 10.dp else 7.dp)
-                                .clip(RoundedCornerShape(bottomStart = 17.dp, bottomEnd = 17.dp))
-                                .background(Color(0x33FFFFFF)))
+                            notifications.take(2).forEach { item ->
+                                LockNotificationCard(item.app + " · " + item.title, item.text, fullScreen)
+                            }
+                            if (notifications.size > 2) {
+                                LockNotificationCard("+ ${notifications.size - 2} more", "More notifications", fullScreen)
+                            }
                         }
                     }
                 }
