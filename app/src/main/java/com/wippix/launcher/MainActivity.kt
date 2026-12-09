@@ -320,6 +320,9 @@ class MainActivity : ComponentActivity() {
                     islandPrefs.edit().remove("pending_update_welcome_from").apply()
                     showUpdateWelcome = false
                 },
+                onDismissUpdateExperience = {
+                    updateUi = updateUi.copy(updateFlowActive = false)
+                },
                 onSetupFinished = { iconChoice, themeChoice, islandChoice ->
                     islandPrefs.edit()
                         .putString("setup_completed_version", "0.4.0")
@@ -1124,6 +1127,7 @@ private fun WippixLauncher(
     showUpdateWelcome: Boolean,
     updateWelcomeFromVersion: String,
     onDismissUpdateWelcome: () -> Unit,
+    onDismissUpdateExperience: () -> Unit,
     onSetupFinished: (String, String, Boolean) -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
     iconAppearance: String,
@@ -1416,7 +1420,7 @@ private fun WippixLauncher(
             if (updateState.updateFlowActive) {
                 WippixUpdateExperience(
                     updateState = updateState,
-                    onDone = { updateUi = updateUi.copy(updateFlowActive = false) },
+                    onDone = onDismissUpdateExperience,
                     onInstallUpdate = onInstallUpdate
                 )
             }
