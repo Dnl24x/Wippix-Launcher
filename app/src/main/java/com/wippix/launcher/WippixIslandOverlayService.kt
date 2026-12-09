@@ -21,7 +21,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -53,8 +53,7 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var chargingText = ""
     private var collapseRunnable: Runnable? = null
     private val handler = Handler(Looper.getMainLooper())
-    private var widthAnimator: ValueAnimator? = null
-    private var heightAnimator: ValueAnimator? = null
+    private var sizeAnimator: ValueAnimator? = null
     private lateinit var appIcon: ImageView
     private lateinit var appName: TextView
     private lateinit var titleText: TextView
@@ -242,8 +241,11 @@ class WippixIslandOverlayService : AccessibilityService() {
         root.alpha = 0f
         root.scaleX = 0.88f
         root.scaleY = 0.88f
-        root.animate().alpha(1f).scaleX(1f).scaleY(1f)
-            .setDuration(360L).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start()
+        root.translationY = -dp(4).toFloat()
+        root.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+            .setDuration(420L)
+            .setInterpolator(PathInterpolator(0.16f, 1f, 0.3f, 1f))
+            .start()
     }
 
     private fun capsuleBackground() = GradientDrawable().apply {
@@ -354,16 +356,19 @@ class WippixIslandOverlayService : AccessibilityService() {
         collapseRunnable?.let(handler::removeCallbacks)
         expanded = true
         val row = root.getChildAt(0)
+        row.animate().cancel()
         row.visibility = View.VISIBLE
+        row.alpha = 0f
+        row.translationY = dp(5).toFloat()
         val startWidth = target.width
         val startHeight = target.height
         mediaControls?.visibility = if (mediaTitle.isNotBlank() && currentTitle.isBlank()) View.VISIBLE else View.GONE
-        animateSize(startWidth, dp(expandedWidthDp), startHeight, dp(expandedHeightDp), 440L) {
-            row.animate().alpha(1f).setDuration(190)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        animateSize(startWidth, dp(expandedWidthDp), startHeight, dp(expandedHeightDp), 430L) {
+            row.animate().alpha(1f).translationY(0f)
+                .setDuration(230L)
+                .setInterpolator(PathInterpolator(0.2f, 0.8f, 0.2f, 1f))
+                .start()
         }
-        root.animate().scaleX(1f).scaleY(1f).setDuration(220)
-            .setInterpolator(OvershootInterpolator(0.35f)).start()
         if (currentTitle.isNotBlank()) {
             collapseRunnable = Runnable { collapseIsland() }.also { handler.postDelayed(it, NOTIFICATION_DISPLAY_MS) }
         }
@@ -377,39 +382,41 @@ class WippixIslandOverlayService : AccessibilityService() {
         if (!expanded) return
         expanded = false
         val row = root.getChildAt(0)
-        row.animate().alpha(0f).setDuration(110).withEndAction {
-            row.visibility = View.GONE
-        }.start()
-        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 390L)
+        row.animate().alpha(0f).translationY(-dp(3).toFloat())
+            .setDuration(130L)
+            .setInterpolator(PathInterpolator(0.4f, 0f, 1f, 1f))
+            .withEndAction {
+                row.visibility = View.GONE
+                row.translationY = 0f
+            }.start()
+        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 340L)
     }
 
     private fun animateSize(fromW: Int, toW: Int, fromH: Int, toH: Int, duration: Long, end: (() -> Unit)? = null) {
         val target = params ?: return
-        widthAnimator?.cancel()
-        heightAnimator?.cancel()
-        val width = ValueAnimator.ofInt(fromW, toW).apply {
+        sizeAnimator?.cancel()
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             this.duration = duration
-            interpolator = OvershootInterpolator(0.82f)
-            addUpdateListener {
-                target.width = it.animatedValue as Int
+            interpolator = PathInterpolator(0.2f, 0.85f, 0.25f, 1f)
+            addUpdateListener { frame ->
+                val progress = frame.animatedValue as Float
+                target.width = (fromW + (toW - fromW) * progress).toInt()
+                target.height = (fromH + (toH - fromH) * progress).toInt()
                 runCatching { windowManager.updateViewLayout(island, target) }
             }
         }
-        val height = ValueAnimator.ofInt(fromH, toH).apply {
-            this.duration = duration
-            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
-            addUpdateListener {
-                target.height = it.animatedValue as Int
-                runCatching { windowManager.updateViewLayout(island, target) }
+        sizeAnimator = animator
+        animator.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(animation: Animator) { cancelled = true }
+            override fun onAnimationEnd(animation: Animator) {
+                if (!cancelled && sizeAnimator === animator) {
+                    sizeAnimator = null
+                    end?.invoke()
+                }
             }
-        }
-        widthAnimator = width
-        heightAnimator = height
-        width.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) { end?.invoke() }
         })
-        width.start()
-        height.start()
+        animator.start()
     }
 
     private fun openCurrentApp() {
@@ -427,8 +434,8 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     override fun onDestroy() {
         collapseRunnable?.let(handler::removeCallbacks)
-        widthAnimator?.cancel()
-        heightAnimator?.cancel()
+        sizeAnimator?.cancel()
+        sizeAnimator = null
         if (receiverRegistered) runCatching { unregisterReceiver(updates) }
         removeIslandView()
         super.onDestroy()
@@ -437,8 +444,8 @@ class WippixIslandOverlayService : AccessibilityService() {
     private fun removeIslandView() {
         collapseRunnable?.let(handler::removeCallbacks)
         collapseRunnable = null
-        widthAnimator?.cancel()
-        heightAnimator?.cancel()
+        sizeAnimator?.cancel()
+        sizeAnimator = null
         island?.let { view -> runCatching { windowManager.removeView(view) } }
         island = null
         params = null
