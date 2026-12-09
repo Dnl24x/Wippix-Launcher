@@ -1,10 +1,12 @@
 package com.wippix.launcher
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.widget.Toast
 import org.json.JSONArray
 import androidx.compose.foundation.Image
@@ -86,6 +88,7 @@ internal fun LockScreenCustomizer(
     var currentDate by remember { mutableStateOf(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())) }
     var batteryPercent by remember { mutableStateOf(0) }
     var realNotifications by remember { mutableStateOf(emptyList<LockNotificationItem>()) }
+    var notificationAccessEnabled by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -94,6 +97,10 @@ internal fun LockScreenCustomizer(
             currentDate = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now)
             val battery = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
             batteryPercent = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
+            val enabledListeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+            notificationAccessEnabled = enabledListeners.contains(
+                ComponentName(context, WippixNotificationListenerService::class.java).flattenToString()
+            )
             val history = runCatching { JSONArray(prefs.getString("notification_history", "[]")) }.getOrDefault(JSONArray())
             realNotifications = (0 until history.length()).mapNotNull { index ->
                 val item = history.optJSONObject(index) ?: return@mapNotNull null
@@ -209,7 +216,12 @@ internal fun LockScreenCustomizer(
             }
 
             LockSectionTitle("NOTIFICATIONS")
-            LockToggle("Show notification preview", "Display a sample notification stack on the lock screen", showNotifications) {
+            if (!notificationAccessEnabled) {
+                LockActionButton("Enable Notification Access", Modifier.fillMaxWidth()) {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                }
+            }
+            LockToggle("Show notification preview", "Display real notifications when Wippix notification access is enabled", showNotifications) {
                 showNotifications = it
                 prefs.edit().putBoolean("lock_notifications_enabled", it).apply()
             }
