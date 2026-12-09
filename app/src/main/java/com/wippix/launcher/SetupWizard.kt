@@ -102,7 +102,7 @@ internal fun SetupWizardOverlay(
                     letterSpacing = 3.2.sp
                 )
                 Text(
-                    "0.3.0  ·  SETUP",
+                    "0.3.5  ·  SETUP",
                     color = Color(0xFF9EADC2),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,

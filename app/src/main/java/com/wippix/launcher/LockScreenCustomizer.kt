@@ -132,9 +132,13 @@ internal fun LockScreenCustomizer(
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0x33000000))
-                    .clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                    Text("‹", color = Color.White, fontSize = 27.sp)
+                LiquidGlassPanel(
+                    Modifier.size(38.dp).clickable(onClick = onBack),
+                    CircleShape, dockStyle = true
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("‹", color = Color.White, fontSize = 27.sp)
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
@@ -494,32 +498,34 @@ private fun LockShortcut(label: String, fullScreen: Boolean = false) {
 
 @Composable
 private fun LockActionButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(15.dp)).background(Color(0x33FFFFFF))
-        .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(15.dp))
-        .clickable(onClick = onClick).padding(vertical = 13.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    LiquidGlassPanel(modifier.clickable(onClick = onClick), RoundedCornerShape(15.dp), dockStyle = true) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
 private fun LockChoice(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(12.dp))
-        .background(if (selected) Color(0xFF3478D4) else Color(0x2EFFFFFF))
-        .clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 11.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, color = Color.White, fontSize = 10.sp, maxLines = 1)
+    LiquidGlassPanel(modifier.clickable(onClick = onClick), RoundedCornerShape(12.dp), dockStyle = true) {
+        Box(Modifier.fillMaxWidth()
+            .background(if (selected) Color(0x383B8EFF) else Color.Transparent)
+            .padding(horizontal = 6.dp, vertical = 11.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = Color.White, fontSize = 10.sp, maxLines = 1,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        }
     }
 }
 
 @Composable
 private fun LockCycleChoice(label: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x2EFFFFFF))
-        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, color = Color(0xBBDDEEFF), fontSize = 10.sp)
-        Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Text("Tap to change", color = Color(0xBBDDEEFF), fontSize = 9.sp)
+    LiquidGlassPanel(modifier.clickable(onClick = onClick), RoundedCornerShape(14.dp), dockStyle = true) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(label, color = Color(0xBBDDEEFF), fontSize = 10.sp)
+            Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("Tap to change", color = Color(0xBBDDEEFF), fontSize = 9.sp)
+        }
     }
 }
 
@@ -536,12 +542,14 @@ private fun LockSlider(label: String, value: Float, range: ClosedFloatingPointRa
 
 @Composable
 private fun LockToggle(label: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x33FFFFFF))
-        .padding(horizontal = 13.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(description, color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
+    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), dockStyle = true) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(description, color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
+            }
+            Switch(checked = checked, onCheckedChange = onChange)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
     }
 }

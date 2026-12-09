@@ -209,6 +209,8 @@ class MainActivity : ComponentActivity() {
     }
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var setupRequired by mutableStateOf(false)
+    private var showUpdateWelcome by mutableStateOf(false)
+    private var updateWelcomeFromVersion by mutableStateOf("")
     private var iconAppearance by mutableStateOf("Keep Current Icons")
     private var settingsTheme by mutableStateOf("System")
     private var customIconUris by mutableStateOf(emptyMap<String, String>())
@@ -246,7 +248,17 @@ class MainActivity : ComponentActivity() {
 
         refreshWallpaper()
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-        setupRequired = islandPrefs.getString("setup_completed_version", "") != "0.3.0"
+        val setupCompletedVersion = islandPrefs.getString("setup_completed_version", "").orEmpty()
+        setupRequired = setupCompletedVersion.isBlank()
+        val currentVersion = getInstalledVersionLabel()
+        val pendingWelcome = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
+        val previousVersion = islandPrefs.getString("last_launched_version", setupCompletedVersion).orEmpty()
+        if (pendingWelcome.isBlank() && previousVersion.isNotBlank() && previousVersion != currentVersion) {
+            islandPrefs.edit().putString("pending_update_welcome_from", previousVersion).apply()
+        }
+        updateWelcomeFromVersion = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
+        showUpdateWelcome = updateWelcomeFromVersion.isNotBlank()
+        islandPrefs.edit().putString("last_launched_version", currentVersion).apply()
         iconAppearance = islandPrefs.getString("icon_appearance_choice", "Keep Current Icons") ?: "Keep Current Icons"
         settingsTheme = islandPrefs.getString("settings_theme", "System") ?: "System"
         customIconUris = runCatching { val saved = JSONObject(islandPrefs.getString("custom_icon_uris", "{}")); saved.keys().asSequence().mapNotNull { key -> saved.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }.toMap() }.getOrDefault(emptyMap())
@@ -291,9 +303,15 @@ class MainActivity : ComponentActivity() {
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
                 setupRequired = setupRequired,
+                showUpdateWelcome = showUpdateWelcome,
+                updateWelcomeFromVersion = updateWelcomeFromVersion,
+                onDismissUpdateWelcome = {
+                    islandPrefs.edit().remove("pending_update_welcome_from").apply()
+                    showUpdateWelcome = false
+                },
                 onSetupFinished = { iconChoice, themeChoice, islandChoice ->
                     islandPrefs.edit()
-                        .putString("setup_completed_version", "0.3.0")
+                        .putString("setup_completed_version", "0.3.5")
                         .putString("icon_appearance_choice", iconChoice)
                         .putString("settings_theme", themeChoice)
                         .putBoolean("dynamic_island_enabled", islandChoice)
@@ -880,7 +898,7 @@ class MainActivity : ComponentActivity() {
             }.getOrDefault(0)
             val changedFileCount = runCatching {
                 val installedBuild = getInstalledVersionCode()
-                val baseTag = "v0.3.0-build-$installedBuild"
+                val baseTag = "v${getInstalledVersionLabel()}-build-$installedBuild"
                 val compareUrl = "https://api.github.com/repos/Dnl24x/Wippix-Launcher/compare/$baseTag...$tag"
                 val compareConnection = (URL(compareUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8000
@@ -898,7 +916,7 @@ class MainActivity : ComponentActivity() {
             }.getOrNull()
             return LatestRelease(
                 versionCode = buildCode,
-                versionName = tag.removePrefix("v"),
+                versionName = tag.removePrefix("v").substringBeforeLast("-build-"),
                 apkUrl = "https://github.com/Dnl24x/Wippix-Launcher/releases/download/$tag/Wippix-Launcher.apk",
                 skippedReleaseCount = skippedCount,
                 changedFileCount = changedFileCount
@@ -1089,6 +1107,9 @@ private fun WippixLauncher(
     updateState: UpdateUiState,
     appVersion: String,
     setupRequired: Boolean,
+    showUpdateWelcome: Boolean,
+    updateWelcomeFromVersion: String,
+    onDismissUpdateWelcome: () -> Unit,
     onSetupFinished: (String, String, Boolean) -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
     iconAppearance: String,
@@ -1311,6 +1332,13 @@ private fun WippixLauncher(
                 onPickWallpaper = onPickWallpaper,
                 onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
                 onFinished = onSetupFinished
+            )
+        }
+        if (showUpdateWelcome && !setupRequired) {
+            WippixUpdateWelcome(
+                version = appVersion,
+                previousVersion = updateWelcomeFromVersion,
+                onContinue = onDismissUpdateWelcome
             )
         }
         if (updateState.updateFlowActive) {
@@ -2575,6 +2603,93 @@ private fun CustomizeIconsScreen(
         }
         Text("Custom images are saved per app and used on both the Home Screen and dock. Select a square image for the cleanest result.",
             color = secondary, fontSize = 10.sp, lineHeight = 15.sp)
+    }
+}
+
+@Composable
+private fun WippixUpdateWelcome(
+    version: String,
+    previousVersion: String,
+    onContinue: () -> Unit
+) {
+    val infinite = rememberInfiniteTransition(label = "update-welcome-motion")
+    val rotation by infinite.animateFloat(0f, 360f,
+        infiniteRepeatable(tween(7200, easing = LinearEasing)), label = "welcome-orbit")
+    val pulse by infinite.animateFloat(0.94f, 1.045f,
+        infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "welcome-pulse")
+    val wallpaper = LocalWippixWallpaper.current
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (wallpaper != null) {
+            Image(wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        } else {
+            Box(Modifier.fillMaxSize().background(Color(0xFF080D1B)))
+        }
+        Box(Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xC9081020), Color(0xD90A1020), Color(0xF20A0D17)))
+        ))
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height * 0.36f)
+            drawCircle(Color(0x183E91FF), size.minDimension * 0.43f, center)
+            drawCircle(Color(0x123F6DFF), size.minDimension * 0.31f, center)
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 30.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(15.dp)) {
+            Box(Modifier.size(190.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 2.6.dp.toPx()
+                    drawCircle(Color(0x344E9BFF), size.minDimension * 0.45f,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                    drawArc(
+                        Brush.sweepGradient(listOf(Color(0xFF63D6FF), Color(0xFF6C83FF),
+                            Color(0xFFB18CFF), Color(0xFF63D6FF))),
+                        startAngle = rotation - 105f, sweepAngle = 245f, useCenter = false,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    )
+                    val angle = Math.toRadians(rotation.toDouble())
+                    val orbitRadius = size.minDimension * 0.45f
+                    val point = Offset(center.x + kotlin.math.cos(angle).toFloat() * orbitRadius,
+                        center.y + kotlin.math.sin(angle).toFloat() * orbitRadius)
+                    drawCircle(Color(0xFFE6F8FF), 4.dp.toPx(), point)
+                    drawCircle(Color(0x7766BFFF), 9.dp.toPx(), point)
+                }
+                LiquidGlassPanel(Modifier.size(112.dp).graphicsLayer {
+                    scaleX = pulse; scaleY = pulse
+                }, RoundedCornerShape(36.dp), dockStyle = true) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("W", color = Color.White, fontSize = 65.sp,
+                            fontWeight = FontWeight.Black,
+                            style = TextStyle(shadow = Shadow(Color(0xCC75BFFF), Offset.Zero, 26f)))
+                    }
+                }
+            }
+            Text("WIPPIX", color = Color(0xFFDCEBFF), fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+            Text("Welcome to", color = Color(0xFFD6E0F2), fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Text(version, color = Color.White, fontSize = 43.sp, fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.8).sp,
+                style = TextStyle(shadow = Shadow(Color(0xAA5C9DFF), Offset.Zero, 24f)))
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), dockStyle = true) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("A fresh Wippix experience", color = Color.White, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Text("Updated from $previousVersion · Your apps and settings are still here.",
+                        color = Color(0xDDEAF2FF), fontSize = 11.sp,
+                        textAlign = TextAlign.Center, lineHeight = 16.sp)
+                }
+            }
+            LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp).clickable(onClick = onContinue),
+                RoundedCornerShape(20.dp), dockStyle = true) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Continue", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 
