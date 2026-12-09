@@ -203,6 +203,8 @@ class MainActivity : ComponentActivity() {
     private var iconAppearance by mutableStateOf("Keep Current Icons")
     private var islandWidthDp by mutableFloatStateOf(126f)
     private var islandHeightDp by mutableFloatStateOf(37f)
+    private var islandExpandedWidthDp by mutableFloatStateOf(340f)
+    private var islandExpandedHeightDp by mutableFloatStateOf(94f)
     private var islandOffsetXDp by mutableFloatStateOf(0f)
     private var islandOffsetYDp by mutableFloatStateOf(0f)
     private var appOrder by mutableStateOf(emptyList<String>())
@@ -244,6 +246,8 @@ class MainActivity : ComponentActivity() {
         islandMediaPlaying = islandPrefs.getBoolean("island_media_playing", false)
         islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 126f)
         islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 37f)
+        islandExpandedWidthDp = islandPrefs.getFloat("dynamic_island_expanded_width", 340f).coerceIn(218f, 420f)
+        islandExpandedHeightDp = islandPrefs.getFloat("dynamic_island_expanded_height", 94f).coerceIn(48f, 140f)
         islandOffsetXDp = islandPrefs.getFloat("dynamic_island_x", 0f)
         islandOffsetYDp = islandPrefs.getFloat("dynamic_island_y", 0f)
         appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
@@ -297,6 +301,8 @@ class MainActivity : ComponentActivity() {
                 islandMediaPlaying = islandMediaPlaying,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
+                islandExpandedWidthDp = islandExpandedWidthDp,
+                islandExpandedHeightDp = islandExpandedHeightDp,
                 islandOffsetXDp = islandOffsetXDp,
                 islandOffsetYDp = islandOffsetYDp,
                 appOrder = appOrder,
@@ -355,8 +361,14 @@ class MainActivity : ComponentActivity() {
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putBoolean("dynamic_island_enabled", enabled).apply()
                     sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
-                    if (!enabled) runCatching {
-                        stopService(Intent(this, WippixIslandOverlayService::class.java))
+                    if (enabled) {
+                        val serviceId = android.content.ComponentName(this, WippixIslandOverlayService::class.java).flattenToString()
+                        val enabledServices = Settings.Secure.getString(
+                            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                        ).orEmpty().split(':')
+                        if (serviceId !in enabledServices) {
+                            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        }
                     }
                 },
                 onIslandSizeChanged = { width, height ->
@@ -436,18 +448,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        runCatching { stopService(Intent(this, WippixIslandOverlayService::class.java)) }
         refreshWallpaper()
         requestHighRefreshRate()
         refreshInstalledApps()
     }
 
     override fun onPause() {
-        if (dynamicIslandEnabled && Settings.canDrawOverlays(this)) {
-            runCatching { startService(Intent(this, WippixIslandOverlayService::class.java)) }
-        } else {
-            runCatching { stopService(Intent(this, WippixIslandOverlayService::class.java)) }
-        }
         super.onPause()
     }
 
@@ -1090,10 +1096,20 @@ private fun WippixLauncher(
                     wallpaper = wallpaper,
                     islandWidthDp = islandWidthDp,
                     islandHeightDp = islandHeightDp,
+                    islandExpandedWidthDp = islandExpandedWidthDp,
+                    islandExpandedHeightDp = islandExpandedHeightDp,
                     islandOffsetXDp = islandOffsetXDp,
                     islandOffsetYDp = islandOffsetYDp,
                     onEnabledChange = onDynamicIslandChanged,
                     onSizeChange = onIslandSizeChanged,
+                    onExpandedSizeChange = { width, height ->
+                        islandExpandedWidthDp = width
+                        islandExpandedHeightDp = height
+                        getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                            .putFloat("dynamic_island_expanded_width", width)
+                            .putFloat("dynamic_island_expanded_height", height).apply()
+                        sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
+                    },
                     onPositionChange = onIslandPositionChanged,
                     onBack = { showDynamicIslandSettings = false }
                 )
@@ -1199,6 +1215,7 @@ private fun IOSHomeScreen(
     islandNotificationTitle: String, islandNotificationText: String,
     islandMediaTitle: String, islandMediaArtist: String, islandMediaPackage: String, islandMediaPlaying: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
+    islandExpandedWidthDp: Float, islandExpandedHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>,
     homePageCount: Int, homePageAssignments: Map<String, Int>, homeWidgetHeightDp: Float,
@@ -1427,7 +1444,9 @@ private fun IOSHomeScreen(
                     activityTitle = islandNotificationTitle.ifBlank { islandMediaTitle },
                     activityText = islandNotificationText.ifBlank {
                         if (islandMediaArtist.isBlank()) "" else if (islandMediaPlaying) islandMediaArtist else "$islandMediaArtist · Paused"
-                    }
+                    },
+                    expandedWidthDp = islandExpandedWidthDp,
+                    expandedHeightDp = islandExpandedHeightDp
                 )
             }
         }
@@ -2812,8 +2831,10 @@ private fun DockSettingsScreen(
 @Composable
 private fun DynamicIslandSettingsScreen(
     enabled: Boolean, wallpaper: ImageBitmap?, islandWidthDp: Float, islandHeightDp: Float,
+    islandExpandedWidthDp: Float, islandExpandedHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit,
+    onExpandedSizeChange: (Float, Float) -> Unit,
     onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2836,7 +2857,7 @@ private fun DynamicIslandSettingsScreen(
         }
         if (enabled) {
             Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.TopCenter) {
-                DynamicIslandPill(islandWidthDp, islandHeightDp, Modifier.offset(x = liveX, y = liveY))
+                DynamicIslandPill(islandWidthDp, islandHeightDp, Modifier.offset(x = liveX, y = liveY), expandedWidthDp = islandExpandedWidthDp, expandedHeightDp = islandExpandedHeightDp)
             }
         } else {
             Spacer(Modifier.height(38.dp))
@@ -2853,7 +2874,7 @@ private fun DynamicIslandSettingsScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("Enable Dynamic Island", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Show or hide the centred idle island.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("One saved design across Wippix, other apps and supported system screens.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 15.sp)
                 }
                 Switch(checked = enabled, onCheckedChange = onEnabledChange)
             }
@@ -2870,6 +2891,10 @@ private fun DynamicIslandSettingsScreen(
                     Text("${islandHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                 }
                 Slider(value = islandHeightDp, onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 30f..46f)
+                Text("Expanded width · active island", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Slider(value = islandExpandedWidthDp, onValueChange = { onExpandedSizeChange(it, islandExpandedHeightDp) }, valueRange = 218f..420f)
+                Text("Expanded height · active island", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Slider(value = islandExpandedHeightDp, onValueChange = { onExpandedSizeChange(islandExpandedWidthDp, it) }, valueRange = 48f..140f)
                 Text("Position · horizontal", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -2901,18 +2926,17 @@ private fun DynamicIslandSettingsScreen(
                     .background(Color(0xFF252A35))
                     .clickable {
                         runCatching {
-                            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}")))
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         }
                     }.padding(horizontal = 13.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                     Icon(Icons.Default.Layers, contentDescription = null,
                         tint = Color.White, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Allow Display Over Other Apps", color = Color.White,
+                    Text("Enable Wippix Accessibility Overlay", color = Color.White,
                         fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text("The overlay appears above other apps only after Android grants this special permission. It returns to the in-launcher island when Wippix is foregrounded.",
+                Text("Enable this accessibility service to keep the same island above apps and on supported lock-screen and system surfaces. Wippix does not read screen content.",
                     color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
@@ -2925,15 +2949,17 @@ private fun DynamicIslandPill(
     heightDp: Float = 37f,
     modifier: Modifier = Modifier,
     activityTitle: String = "",
-    activityText: String = ""
+    activityText: String = "",
+    expandedWidthDp: Float = 340f,
+    expandedHeightDp: Float = 94f
 ) {
     val active = activityTitle.isNotBlank()
     val displayWidth by androidx.compose.animation.core.animateDpAsState(
-        if (active) 340.dp else widthDp.dp,
+        if (active) expandedWidthDp.dp else widthDp.dp,
         tween(420, easing = FastOutSlowInEasing), label = "island-width"
     )
     val displayHeight by androidx.compose.animation.core.animateDpAsState(
-        if (active) 94.dp else heightDp.dp,
+        if (active) expandedHeightDp.dp else heightDp.dp,
         tween(360, easing = FastOutSlowInEasing), label = "island-height"
     )
     val shape = RoundedCornerShape(50)
