@@ -1152,6 +1152,19 @@ private fun IOSHomeScreen(
                 else 1 + ((index - firstPageCapacity) / laterPageCapacity))
         }.toMap()
     }
+
+    // Keep persisted page assignments aligned with the apps and folders that
+    // still exist, and prevent stale assignments from pointing past the page list.
+    LaunchedEffect(gridEntries, homePageAssignments, homePageCount) {
+        val validKeys = gridEntries.mapTo(HashSet()) { entryKey(it) }
+        val lastAvailablePage = (homePageCount - 1).coerceAtLeast(0)
+        val cleanedAssignments = homePageAssignments
+            .filterKeys { it in validKeys }
+            .mapValues { (_, assignedPage) -> assignedPage.coerceIn(0, lastAvailablePage) }
+        if (cleanedAssignments != homePageAssignments) {
+            onHomePageAssignmentsChanged(cleanedAssignments)
+        }
+    }
     val entriesByPage = remember(gridEntries, effectivePageAssignments) {
         gridEntries.groupBy { entry -> effectivePageAssignments[entryKey(entry)] ?: 0 }
     }
