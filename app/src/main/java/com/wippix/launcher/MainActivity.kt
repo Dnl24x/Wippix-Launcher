@@ -4116,8 +4116,19 @@ private fun AppLibrary(
     onAppInfo: (String) -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("wippix_app_library", android.content.Context.MODE_PRIVATE) }
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var launchHistory by remember {
+        mutableStateOf(runCatching {
+            val saved = org.json.JSONObject(prefs.getString("launch_history", "{}"))
+            saved.keys().asSequence().associateWith { key ->
+                val item = saved.optJSONObject(key) ?: org.json.JSONObject()
+                item.optLong("count", 0L) to item.optLong("last", 0L)
+            }
+        }.getOrDefault(emptyMap()))
+    }
 
     fun categoryFor(app: LauncherApp): String {
         when (app.category) {
@@ -4132,175 +4143,133 @@ private fun AppLibrary(
         }
         val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
         return when {
-            listOf("whatsapp", "telegram", "messenger", "discord", "instagram", "facebook",
-                "snapchat", "signal", "tiktok", "reddit", "skype").any { it in key } -> "Social"
-            listOf("youtube", "spotify", "music", "video", "netflix", "camera", "gallery",
-                "photos", "player", "podcast").any { it in key } -> "Entertainment"
-            listOf("game", "games", "minecraft", "roblox", "playgames", "pubg").any { it in key } -> "Games"
-            listOf("maps", "navigation", "waze", "travel", "uber", "bolt").any { it in key } -> "Travel"
-            listOf("settings", "calculator", "clock", "calendar", "files", "filemanager",
-                "browser", "chrome", "weather", "mail", "gmail", "office", "docs").any { it in key } -> "Utilities"
-            listOf("bank", "wallet", "finance", "payment").any { it in key } -> "Finance"
+            listOf("whatsapp", "telegram", "messenger", "discord", "instagram", "facebook", "snapchat", "signal", "tiktok", "reddit", "skype", "viber", "wechat").any { it in key } -> "Social"
+            listOf("youtube", "spotify", "music", "video", "netflix", "camera", "gallery", "photos", "player", "podcast", "twitch", "soundcloud").any { it in key } -> "Entertainment"
+            listOf("game", "games", "minecraft", "roblox", "playgames", "pubg", "clash", "asphalt", "steam", "xbox").any { it in key } -> "Games"
+            listOf("maps", "navigation", "waze", "travel", "uber", "bolt", "booking").any { it in key } -> "Travel"
+            listOf("bank", "wallet", "finance", "payment", "pay").any { it in key } -> "Finance"
+            listOf("word", "excel", "drive", "notion", "keep", "todo", "tasks", "translate", "news", "reader", "office", "docs").any { it in key } -> "Productivity"
+            listOf("settings", "calculator", "clock", "calendar", "files", "filemanager", "browser", "chrome", "weather", "mail", "gmail", "phone", "contacts", "messages", "camera").any { it in key } -> "Utilities"
             else -> "Other"
         }
     }
 
-    val searchQuery = query.trim()
-    val categoryGroups = remember(apps) {
-        listOf("Suggestions", "Social", "Entertainment", "Utilities",
-            "Productivity", "Finance", "Travel", "Games", "Other")
-            .mapNotNull { category ->
-                val matching = when (category) {
-                    "Suggestions" -> apps.filter { app ->
-                        listOf("phone", "camera", "settings", "messages", "chrome", "clock")
-                            .any { it in (app.packageName + " " + app.label).lowercase(Locale.ROOT) }
-                    }.take(4)
-                    else -> apps.filter { categoryFor(it) == category }
-                }
-                if (matching.isEmpty()) null else category to matching
-            }
+    fun launchApp(packageName: String) {
+        val oldStats = launchHistory[packageName]
+        val next = launchHistory + (packageName to ((oldStats?.first ?: 0L) + 1L to System.currentTimeMillis()))
+        launchHistory = next
+        val json = org.json.JSONObject()
+        next.forEach { (pkg, stats) -> json.put(pkg, org.json.JSONObject().put("count", stats.first).put("last", stats.second)) }
+        prefs.edit().putString("launch_history", json.toString()).apply()
+        onLaunch(packageName)
     }
-    val visibleApps = remember(apps, searchQuery, selectedCategory) {
-        apps.filter { app ->
-            (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) ||
-                app.packageName.contains(searchQuery, ignoreCase = true)) &&
-                (selectedCategory == null || when (selectedCategory) {
-                    "Suggestions" -> listOf("phone", "camera", "settings", "messages", "chrome", "clock")
-                        .any { it in (app.packageName + " " + app.label).lowercase(Locale.ROOT) }
-                    else -> categoryFor(app) == selectedCategory
-                })
+
+    val searchQuery = query.trim()
+    val suggestions = remember(apps, launchHistory) {
+        val essentials = listOf("phone", "camera", "messages", "settings", "chrome", "clock", "calendar")
+        apps.sortedByDescending { app ->
+            val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
+            val stats = launchHistory[app.packageName]
+            val recent = stats?.second?.let { timestamp ->
+                (1.0 - ((System.currentTimeMillis() - timestamp).coerceAtLeast(0L) / 604800000.0)).coerceIn(0.0, 1.0)
+            } ?: 0.0
+            (stats?.first ?: 0L) * 2.0 + recent * 8.0 + if (essentials.any { it in key }) 2.5 else 0.0
+        }.take(4)
+    }
+    val categories = remember(apps, suggestions) {
+        listOf("Suggestions", "Social", "Entertainment", "Utilities", "Productivity", "Finance", "Travel", "Games", "Other").mapNotNull { category ->
+            val entries = if (category == "Suggestions") suggestions else apps.filter { categoryFor(it) == category }
+            if (entries.isEmpty()) null else category to entries
         }
     }
-    val showingAppGrid = searchQuery.isNotBlank() || selectedCategory != null
+    val visibleApps = remember(apps, searchQuery, selectedCategory, suggestions, launchHistory) {
+        apps.filter { app ->
+            (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) || app.packageName.contains(searchQuery, ignoreCase = true)) &&
+                (selectedCategory == null || if (selectedCategory == "Suggestions") app in suggestions else categoryFor(app) == selectedCategory)
+        }.let { matches ->
+            if (searchQuery.isNotBlank()) matches.sortedBy { it.label.lowercase(Locale.ROOT) }
+            else matches.sortedByDescending { launchHistory[it.packageName]?.second ?: 0L }
+        }
+    }
+    val showingGrid = searchQuery.isNotBlank() || selectedCategory != null
+    val screenKey = selectedCategory ?: if (searchQuery.isNotBlank()) "Search" else "Library"
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 2.7.sp)
-                Text(
-                    if (selectedCategory != null && searchQuery.isBlank()) selectedCategory!! else "App Library",
-                    color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1.1).sp
-                )
+                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.7.sp)
+                Text(if (selectedCategory != null && searchQuery.isBlank()) selectedCategory!! else "App Library", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (selectedCategory != null || searchQuery.isNotBlank()) {
-                    IOSCircleButton(Icons.Default.ChevronLeft, "Back to App Library") {
-                        selectedCategory = null
-                        query = ""
-                    }
-                }
+                if (selectedCategory != null || searchQuery.isNotBlank()) IOSCircleButton(Icons.Default.ChevronLeft, "Back to App Library") { selectedCategory = null; query = "" }
                 IOSCircleButton(Icons.Default.Close, "Close App Library", onClose)
             }
         }
-
         LiquidGlassPanel(Modifier.fillMaxWidth().height(49.dp), RoundedCornerShape(17.dp)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xEFFFFFFF),
-                    modifier = Modifier.size(18.dp))
-                BasicTextField(value = query, onValueChange = {
-                    query = it
-                    if (it.isNotBlank()) selectedCategory = null
-                }, modifier = Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                    cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    decorationBox = { inner ->
-                        if (query.isEmpty()) Text("App Library", color = Color(0xDDEEF2F8), fontSize = 14.sp)
-                        inner()
-                    })
-                if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search",
-                    tint = Color.White, modifier = Modifier.size(18.dp).clickable { query = "" })
+            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xEFFFFFFF), modifier = Modifier.size(18.dp))
+                BasicTextField(value = query, onValueChange = { query = it; if (it.isNotBlank()) selectedCategory = null }, modifier = Modifier.weight(1f), singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp), cursorBrush = SolidColor(Color.White), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    decorationBox = { inner -> if (query.isEmpty()) Text("Search apps", color = Color(0xDDEEF2F8), fontSize = 14.sp); inner() })
+                if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White, modifier = Modifier.size(18.dp).clickable { query = "" })
             }
         }
-
-        if (!showingAppGrid) {
-            Text("CATEGORIES", color = Color(0xDDEEF2F8), fontSize = 10.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp,
-                modifier = Modifier.padding(top = 17.dp, bottom = 9.dp))
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(categoryGroups, key = { it.first }) { (category, categoryApps) ->
-                    LiquidGlassPanel(
-                        Modifier.fillMaxWidth().height(166.dp).clickable { selectedCategory = category },
-                        RoundedCornerShape(22.dp)
-                    ) {
-                        Column(Modifier.fillMaxSize().padding(11.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(category, color = Color.White, fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Icon(Icons.Default.ChevronRight, contentDescription = "Open $category",
-                                    tint = Color(0xBFFFFFFF), modifier = Modifier.size(15.dp))
-                            }
-                            categoryApps.take(4).chunked(2).forEach { rowApps ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    rowApps.forEach { app ->
-                                        Column(
-                                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                                .clickable { onLaunch(app.packageName) }
-                                                .padding(vertical = 1.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Image(app.icon, contentDescription = app.label,
-                                                modifier = Modifier.size(34.dp),
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-                                            Text(app.label, color = Color(0xF5FFFFFF), fontSize = 8.sp,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center)
+        AnimatedContent(targetState = screenKey, modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = {
+                (fadeIn(tween(190, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 14 } + scaleIn(initialScale = 0.985f, animationSpec = tween(240)))
+                    .togetherWith(fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { -it / 24 })
+            }, label = "app-library-navigation") {
+            if (!showingGrid) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("CATEGORIES", color = Color(0xDDEEF2F8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                        Text(apps.size.toString() + " APPS", color = Color(0x99FFFFFF), fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                    }
+                    LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(categories, key = { it.first }) { (category, categoryApps) ->
+                            LiquidGlassPanel(Modifier.fillMaxWidth().height(166.dp).animateContentSize(tween(220)).clickable { selectedCategory = category }, RoundedCornerShape(22.dp)) {
+                                Column(Modifier.fillMaxSize().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(category, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(if (category == "Suggestions") "Picked for you" else categoryApps.size.toString() + " apps", color = Color(0xAFFFFFFF), fontSize = 9.sp)
+                                        }
+                                        Icon(Icons.Default.ChevronRight, contentDescription = "Open " + category, tint = Color(0xBFFFFFFF), modifier = Modifier.size(15.dp))
+                                    }
+                                    categoryApps.take(4).chunked(2).forEach { rowApps ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            rowApps.forEach { app ->
+                                                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { launchApp(app.packageName) }.padding(vertical = 1.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Image(app.icon, contentDescription = app.label, modifier = Modifier.size(34.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                                                    Text(app.label, color = Color(0xF5FFFFFF), fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                                }
+                                            }
+                                            if (rowApps.size == 1) Spacer(Modifier.weight(1f))
                                         }
                                     }
-                                    if (rowApps.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
-            }
-        } else if (visibleApps.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Icon(Icons.Default.Apps, contentDescription = null,
-                        tint = Color(0xBFFFFFFF), modifier = Modifier.size(30.dp))
-                    Text(
-                        if (apps.isEmpty()) "Finding your apps…"
-                        else if (searchQuery.isNotBlank()) "No apps match “$searchQuery”"
-                        else "No apps in this category",
-                        color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center
-                    )
+            } else if (visibleApps.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Icon(Icons.Default.Apps, contentDescription = null, tint = Color(0xBFFFFFFF), modifier = Modifier.size(30.dp))
+                        Text(if (apps.isEmpty()) "Finding your apps…" else if (searchQuery.isNotBlank()) "No apps match “" + searchQuery + "”" else "No apps in this category", color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    }
                 }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (searchQuery.isNotBlank()) "SEARCH RESULTS" else "APPLICATIONS",
-                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp)
-                Text("${visibleApps.size}", color = Color(0xDDEEF2F8), fontSize = 11.sp)
-            }
-            LazyVerticalGrid(columns = GridCells.Adaptive(70.dp), modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                items(visibleApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
-                    IOSAppIcon(app, onClick = { onLaunch(app.packageName) },
-                        onLongPress = { onAppInfo(app.packageName) })
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (searchQuery.isNotBlank()) "INSTANT RESULTS" else "APPLICATIONS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+                        Text(visibleApps.size.toString(), color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    }
+                    LazyVerticalGrid(columns = GridCells.Adaptive(70.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        items(visibleApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
+                            IOSAppIcon(app, onClick = { launchApp(app.packageName) }, onLongPress = { onAppInfo(app.packageName) })
+                        }
+                    }
                 }
             }
         }
