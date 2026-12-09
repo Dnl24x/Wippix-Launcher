@@ -26,6 +26,8 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -103,6 +105,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
@@ -130,7 +133,8 @@ data class LauncherApp(
     val label: String,
     val packageName: String,
     val icon: ImageBitmap,
-    val category: Int = android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED
+    val category: Int = android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED,
+    val customIconUri: String? = null
 )
 
 data class HomeFolder(
@@ -151,6 +155,7 @@ data class UpdateUiState(
 
 private val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
 private val LocalWippixIconAppearance = compositionLocalOf { "Keep Current Icons" }
+private val LocalWippixSettingsDark = compositionLocalOf { true }
 
 private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graphics.ColorFilter? {
     val tint = when (appearance) {
@@ -202,6 +207,8 @@ class MainActivity : ComponentActivity() {
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var setupRequired by mutableStateOf(false)
     private var iconAppearance by mutableStateOf("Keep Current Icons")
+    private var settingsTheme by mutableStateOf("System")
+    private var customIconUris by mutableStateOf(emptyMap<String, String>())
     private var islandWidthDp by mutableFloatStateOf(126f)
     private var islandHeightDp by mutableFloatStateOf(37f)
     private var islandExpandedWidthDp by mutableFloatStateOf(340f)
@@ -238,6 +245,8 @@ class MainActivity : ComponentActivity() {
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         setupRequired = islandPrefs.getString("setup_completed_version", "") != "0.3.0"
         iconAppearance = islandPrefs.getString("icon_appearance_choice", "Keep Current Icons") ?: "Keep Current Icons"
+        settingsTheme = islandPrefs.getString("settings_theme", "System") ?: "System"
+        customIconUris = runCatching { val saved = JSONObject(islandPrefs.getString("custom_icon_uris", "{}")); saved.keys().asSequence().mapNotNull { key -> saved.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }.toMap() }.getOrDefault(emptyMap())
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
         islandNotificationTitle = islandPrefs.getString("island_notification_title", "").orEmpty()
         islandNotificationText = islandPrefs.getString("island_notification_text", "").orEmpty()
@@ -289,6 +298,15 @@ class MainActivity : ComponentActivity() {
                 },
                 onChooseBuiltinWallpaper = ::applyBuiltinWallpaper,
                 iconAppearance = iconAppearance,
+                settingsTheme = settingsTheme,
+                onSettingsThemeChanged = { theme -> settingsTheme = theme; islandPrefs.edit().putString("settings_theme", theme).apply() },
+                customIconUris = customIconUris,
+                onCustomIconUriChanged = { packageName, uri ->
+                    customIconUris = if (uri == null) customIconUris - packageName else customIconUris + (packageName to uri)
+                    val encoded = JSONObject().apply { customIconUris.forEach { (pkg, value) -> put(pkg, value) } }.toString()
+                    islandPrefs.edit().putString("custom_icon_uris", encoded).apply()
+                    installedApps = installedApps.map { it.copy(customIconUri = customIconUris[it.packageName]) }
+                },
                 onIconAppearanceChanged = { appearance ->
                     iconAppearance = appearance
                     islandPrefs.edit().putString("icon_appearance_choice", appearance).apply()
@@ -709,7 +727,8 @@ class MainActivity : ComponentActivity() {
                     label = info.loadLabel(packageManager).toString(),
                     packageName = activityInfo.packageName,
                     icon = info.loadIcon(packageManager).toLauncherBitmap(),
-                    category = activityInfo.applicationInfo.category
+                    category = activityInfo.applicationInfo.category,
+                    customIconUri = runCatching { JSONObject(getSharedPreferences("wippix_settings", MODE_PRIVATE).getString("custom_icon_uris", "{}") ?: "{}").optString(activityInfo.packageName).takeIf { it.isNotBlank() } }.getOrNull()
                 )
             }.getOrNull()
         }.distinctBy { it.packageName }
@@ -1014,6 +1033,10 @@ private fun WippixLauncher(
     onChooseBuiltinWallpaper: () -> Unit,
     iconAppearance: String,
     onIconAppearanceChanged: (String) -> Unit,
+    settingsTheme: String,
+    onSettingsThemeChanged: (String) -> Unit,
+    customIconUris: Map<String, String>,
+    onCustomIconUriChanged: (String, String?) -> Unit,
     dynamicIslandEnabled: Boolean,
     islandNotificationTitle: String,
     islandNotificationText: String,
@@ -1057,6 +1080,7 @@ private fun WippixLauncher(
 ) {
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showCustomizeIcons by remember { mutableStateOf(false) }
     var showDynamicIslandSettings by remember { mutableStateOf(false) }
     var showDockSettings by remember { mutableStateOf(false) }
     var showLockScreenSettings by remember { mutableStateOf(false) }
@@ -1081,12 +1105,15 @@ private fun WippixLauncher(
             showDockSettings -> "dock-settings"
             showLockScreenSettings -> "lock-screen"
             showSettings -> "settings"
+            showCustomizeIcons -> "customize-icons"
             showLibrary -> "library"
             else -> "home"
         }
+        val settingsDark = when (settingsTheme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
-            LocalWippixIconAppearance provides iconAppearance
+            LocalWippixIconAppearance provides iconAppearance,
+            LocalWippixSettingsDark provides settingsDark
         ) {
         AnimatedContent(
             targetState = activeScreen,
@@ -1131,6 +1158,14 @@ private fun WippixLauncher(
                     wallpaper = wallpaper,
                     onBack = { showLockScreenSettings = false }
                 )
+                "customize-icons" -> CustomizeIconsScreen(
+                    apps = apps,
+                    customIconUris = customIconUris,
+                    iconAppearance = iconAppearance,
+                    onIconAppearanceChanged = onIconAppearanceChanged,
+                    onCustomIconUriChanged = onCustomIconUriChanged,
+                    onBack = { showCustomizeIcons = false }
+                )
                 "settings" -> SettingsScreen(
                     apps = apps,
                     dockPackages = dockPackages,
@@ -1140,6 +1175,8 @@ private fun WippixLauncher(
                     onOpenLockScreenSettings = { showLockScreenSettings = true },
                     iconAppearance = iconAppearance,
                     onIconAppearanceChanged = onIconAppearanceChanged,
+                    settingsTheme = settingsTheme,
+                    onSettingsThemeChanged = onSettingsThemeChanged,
                     onMotionSettingsChanged = { reduce, speed ->
                         reduceMotionSetting = reduce
                         animationSpeedSetting = speed
@@ -1172,6 +1209,7 @@ private fun WippixLauncher(
                     onLaunch = onLaunch,
                     onOpenLibrary = { showLibrary = true },
                     onOpenSettings = { showSettings = true },
+                    onOpenCustomizeIcons = { showCustomizeIcons = true },
                     onOpenControlCentre = { showControlCentre = true },
                     dynamicIslandEnabled = dynamicIslandEnabled,
                     islandNotificationTitle = islandNotificationTitle,
@@ -1218,7 +1256,7 @@ private fun WippixLauncher(
 @Composable
 private fun IOSHomeScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
-    onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, dynamicIslandEnabled: Boolean,
+    onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit, dynamicIslandEnabled: Boolean,
     islandNotificationTitle: String, islandNotificationText: String,
     islandMediaTitle: String, islandMediaArtist: String, islandMediaPackage: String, islandMediaPlaying: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
@@ -1443,18 +1481,33 @@ private fun IOSHomeScreen(
             },
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        if (dynamicIslandEnabled) {
-            Box(Modifier.fillMaxWidth().height(46.dp), contentAlignment = Alignment.TopCenter) {
-                DynamicIslandPill(
-                    islandWidthDp, islandHeightDp,
-                    Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp),
-                    activityTitle = islandNotificationTitle.ifBlank { islandMediaTitle },
-                    activityText = islandNotificationText.ifBlank {
-                        if (islandMediaArtist.isBlank()) "" else if (islandMediaPlaying) islandMediaArtist else "$islandMediaArtist · Paused"
-                    },
-                    expandedWidthDp = islandExpandedWidthDp,
-                    expandedHeightDp = islandExpandedHeightDp
-                )
+        if (dynamicIslandEnabled || editing) {
+            Box(Modifier.fillMaxWidth().height(46.dp)) {
+                if (dynamicIslandEnabled) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        DynamicIslandPill(
+                            islandWidthDp, islandHeightDp,
+                            Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp),
+                            activityTitle = islandNotificationTitle.ifBlank { islandMediaTitle },
+                            activityText = islandNotificationText.ifBlank {
+                                if (islandMediaArtist.isBlank()) "" else if (islandMediaPlaying) islandMediaArtist else "$islandMediaArtist · Paused"
+                            },
+                            expandedWidthDp = islandExpandedWidthDp,
+                            expandedHeightDp = islandExpandedHeightDp
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = editing, modifier = Modifier.align(Alignment.TopEnd),
+                    enter = fadeIn(tween(160)) + slideInHorizontally(tween(180)) { it / 2 },
+                    exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { it / 2 }) {
+                    Row(Modifier.clip(CircleShape).background(Color(0xFF0A84FF))
+                        .clickable(onClick = onOpenCustomizeIcons)
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Default.Palette, contentDescription = "Customize Icons", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("Customize", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
 
@@ -2051,6 +2104,8 @@ private fun IOSAppIcon(
     val iconAppearance = LocalWippixIconAppearance.current
     val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
     val iconColorFilter = wippixIconColorFilter(iconAppearance)
+    val context = LocalContext.current
+    val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
@@ -2104,12 +2159,12 @@ private fun IOSAppIcon(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
-            Image(bitmap = app.icon, contentDescription = app.label,
+            Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
                 modifier = Modifier.size(53.dp).clip(
                     if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(7.dp)
                 ),
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                colorFilter = iconColorFilter)
+                colorFilter = if (customBitmap == null) iconColorFilter else null)
             if (editing) {
                 Box(Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)
                     .size(21.dp).shadow(2.dp, CircleShape).clip(CircleShape)
@@ -2137,6 +2192,8 @@ private fun IOSDockApp(
     val iconAppearance = LocalWippixIconAppearance.current
     val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
     val iconColorFilter = wippixIconColorFilter(iconAppearance)
+    val context = LocalContext.current
+    val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
@@ -2181,12 +2238,98 @@ private fun IOSDockApp(
             },
         contentAlignment = Alignment.Center
     ) {
-        Image(bitmap = app.icon, contentDescription = app.label,
+        Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
             modifier = Modifier.size(iconSize.dp).clip(
                 if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(10.dp)
             ),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-            colorFilter = iconColorFilter)
+            colorFilter = if (customBitmap == null) iconColorFilter else null)
+    }
+}
+
+@Composable
+private fun CustomizeIconsScreen(
+    apps: List<LauncherApp>, customIconUris: Map<String, String>, iconAppearance: String,
+    onIconAppearanceChanged: (String) -> Unit, onCustomIconUriChanged: (String, String?) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val dark = LocalWippixSettingsDark.current
+    val primary = if (dark) Color.White else Color(0xFF17181C)
+    val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    var selectedPackage by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val pkg = selectedPackage
+        if (uri != null && pkg != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            onCustomIconUriChanged(pkg, uri.toString())
+        }
+        selectedPackage = null
+    }
+    Column(Modifier.fillMaxSize().background(if (dark) Color.Transparent else Color(0xFFF2F2F7))
+        .statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
+        verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
+            Spacer(Modifier.width(13.dp))
+            Column {
+                Text("HOME SCREEN", color = secondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Customize Icons", color = primary, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text("Choose a style for your app icons, or give individual apps your own image.", color = secondary, fontSize = 12.sp)
+        IOSSettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("ICON STYLE", color = secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                listOf("Keep Current Icons", "Wippix iOS-inspired appearance", "Light Icons", "Dark Icons",
+                    "Tinted · Blue", "Tinted · Violet", "Tinted · Mint", "Tinted · Rose").forEach { option ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onIconAppearanceChanged(option) }
+                        .padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(option, color = primary, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                        if (iconAppearance == option) Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF1677F8))
+                    }
+                }
+            }
+        }
+        Text("CUSTOM APP ICONS", color = secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(if (dark) Color(0x24FFFFFF) else Color.White)
+            .padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Search, null, tint = secondary)
+            Spacer(Modifier.width(8.dp))
+            BasicTextField(search, { search = it }, modifier = Modifier.weight(1f),
+                textStyle = TextStyle(color = primary, fontSize = 13.sp),
+                decorationBox = { inner -> if (search.isEmpty()) Text("Search apps", color = secondary, fontSize = 13.sp); inner() })
+        }
+        IOSSettingsGroup {
+            Column {
+                apps.filter { it.label.contains(search, true) || it.packageName.contains(search, true) }
+                    .forEachIndexed { index, app ->
+                        val uri = customIconUris[app.packageName]
+                        val customBitmap = remember(uri) { runCatching {
+                            uri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } }
+                        }.getOrNull() }
+                        Row(Modifier.fillMaxWidth().clickable {
+                            selectedPackage = app.packageName
+                            picker.launch(arrayOf("image/*"))
+                        }.padding(horizontal = 13.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                            if (customBitmap != null) Image(customBitmap, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
+                            else Image(app.icon, app.label, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label, color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(if (uri != null) "Custom image applied · Tap to replace" else "Use a custom image",
+                                    color = secondary, fontSize = 10.sp)
+                            }
+                            Icon(Icons.Default.AddPhotoAlternate, null, tint = secondary)
+                        }
+                        if (index < apps.size - 1) Box(Modifier.fillMaxWidth().height(1.dp)
+                            .background(if (dark) Color(0x28FFFFFF) else Color(0xFFD9DAE0)))
+                    }
+            }
+        }
+        Text("Custom images are saved per app and used on both the Home Screen and dock. Select a square image for the cleanest result.",
+            color = secondary, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
 
@@ -2200,6 +2343,8 @@ private fun SettingsScreen(
     onOpenLockScreenSettings: () -> Unit,
     iconAppearance: String,
     onIconAppearanceChanged: (String) -> Unit,
+    settingsTheme: String,
+    onSettingsThemeChanged: (String) -> Unit,
     onMotionSettingsChanged: (Boolean, Float) -> Unit,
     appVersion: String,
     updateState: UpdateUiState,
@@ -2214,6 +2359,11 @@ private fun SettingsScreen(
     onApplyLockScreenWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
+    val settingsDark = LocalWippixSettingsDark.current
+    val settingsPrimary = if (settingsDark) Color.White else Color(0xFF17181C)
+    val settingsSecondary = if (settingsDark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    val settingsTile = if (settingsDark) Color(0x24FFFFFF) else Color(0xFFE9EAF0)
+    val settingsDivider = if (settingsDark) Color(0x35FFFFFF) else Color(0xFFD9DAE0)
     var showUpdatesPage by remember { mutableStateOf(false) }
     val settingsPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var reduceMotion by remember { mutableStateOf(settingsPrefs.getBoolean("reduce_motion", false)) }
@@ -2239,7 +2389,7 @@ private fun SettingsScreen(
         else -> onCheckUpdates
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(if (settingsDark) Color.Transparent else Color(0xFFF2F2F7))) {
         if (showUpdatesPage) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -2249,25 +2399,25 @@ private fun SettingsScreen(
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IOSCircleButton(Icons.Default.ChevronLeft, "Back to Settings") { showUpdatesPage = false }
                     Spacer(Modifier.width(13.dp))
-                    Text("Updates", color = Color.White, fontSize = 30.sp,
+                    Text("Updates", color = settingsPrimary, fontSize = 30.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
                 }
                 AnimatedVisibility(visible = true,
                     enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(animationSpec = tween(620))) {
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                            .background(Color(0xFF050608))
-                            .border(1.dp, Color(0xFF30343D), RoundedCornerShape(26.dp))
+                            .background(if (settingsDark) Color(0xFF050608) else Color.White)
+                            .border(1.dp, if (settingsDark) Color(0xFF30343D) else Color(0xFFD8D9E0), RoundedCornerShape(26.dp))
                             .padding(horizontal = 22.dp, vertical = 25.dp),
                         verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 180))) {
-                            Text("Wippix", color = Color.White, fontSize = 34.sp,
+                            Text("Wippix", color = settingsPrimary, fontSize = 34.sp,
                                 fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.4).sp,
                                 style = TextStyle(shadow = Shadow(color = Color(0xFF4B8DFF), offset = Offset.Zero, blurRadius = 27f)))
                         }
                         AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 320))) {
-                            Text("ALPHA", color = Color.White, fontSize = 23.sp,
+                            Text("ALPHA", color = settingsPrimary, fontSize = 23.sp,
                                 fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp,
                                 style = TextStyle(shadow = Shadow(color = Color(0xFF8A70FF), offset = Offset.Zero, blurRadius = 19f)))
                         }
@@ -2284,13 +2434,13 @@ private fun SettingsScreen(
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("WIPPIX UPDATES", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+                    Text("WIPPIX UPDATES", color = settingsSecondary, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                     LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Update Wippix", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            Text("Update Wippix", color = settingsPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                             Text("Check for the latest launcher version and install available updates.",
-                                color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 17.sp)
+                                color = settingsSecondary, fontSize = 12.sp, lineHeight = 17.sp)
                             Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(15.dp))
                                 .background(if (updateState.isBusy) Color(0xFF526B91) else Color(0xFF1677F8))
                                 .clickable(enabled = !updateState.isBusy, onClick = action),
@@ -2300,7 +2450,7 @@ private fun SettingsScreen(
                                     updateState.downloadedFilePath != null -> "Install Update"
                                     updateState.updateAvailable -> "Download Update"
                                     else -> "Update Wippix"
-                                }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                }, color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                             if (updateState.message != "Check GitHub for the latest Wippix version.") {
                                 Text(updateState.message,
@@ -2309,7 +2459,7 @@ private fun SettingsScreen(
                             }
                             if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
                                 Text("Updates are downloaded from Wippix on GitHub. Android will ask you to confirm installation.",
-                                    color = Color(0xCDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+                                    color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp)
                             }
                         }
                     }
@@ -2325,14 +2475,14 @@ private fun SettingsScreen(
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                Text("WIPPIX", color = settingsSecondary, fontSize = 9.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
-                Text("Settings", color = Color.White, fontSize = 30.sp,
+                Text("Settings", color = settingsPrimary, fontSize = 30.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("PERSONALISATION", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("PERSONALISATION", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 Row(Modifier.fillMaxWidth().clickable(onClick = onOpenDockSettings)
@@ -2342,12 +2492,12 @@ private fun SettingsScreen(
                         Icon(Icons.Default.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Dock & Apps", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("${dockPackages.size} selected · Choose your dock apps", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text("Dock & Apps", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("${dockPackages.size} selected · Choose your dock apps", color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = "Dock settings", tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.ChevronRight, contentDescription = "Dock settings", tint = settingsSecondary, modifier = Modifier.size(18.dp))
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(
                     Modifier.fillMaxWidth().clickable(onClick = onOpenDynamicIsland)
                         .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -2360,63 +2510,40 @@ private fun SettingsScreen(
                             .background(Color.Black).border(1.dp, Color(0xFF45464B), CircleShape))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Dynamic Island", color = Color.White, fontSize = 14.sp,
+                        Text("Dynamic Island", color = settingsPrimary, fontSize = 14.sp,
                             fontWeight = FontWeight.Medium)
                         Text(if (dynamicIslandEnabled) "Enabled across supported screens and apps" else "Turned off",
-                            color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                            color = settingsSecondary, fontSize = 11.sp)
                     }
                     Icon(Icons.Default.ChevronRight, contentDescription = "Dynamic Island settings",
-                        tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp))
+                        tint = settingsSecondary, modifier = Modifier.size(18.dp))
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("APPEARANCE", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("APPEARANCE", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("App icon appearance", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Text("Choose a launcher-wide icon treatment. Tinted styles preserve the icon's shading while applying a single colour.",
-                        color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
-                    listOf(
-                        "Keep Current Icons",
-                        "Wippix iOS-inspired appearance",
-                        "Light Icons",
-                        "Dark Icons",
-                        "Tinted · Blue",
-                        "Tinted · Violet",
-                        "Tinted · Mint",
-                        "Tinted · Rose"
-                    ).forEach { option ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .clickable { onIconAppearanceChanged(option) }
-                            .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(27.dp).clip(RoundedCornerShape(8.dp))
-                                .background(when (option) {
-                                    "Light Icons" -> Color(0xFFECEFF4)
-                                    "Dark Icons" -> Color(0xFF343943)
-                                    "Tinted · Blue" -> Color(0xFF7CA7FF)
-                                    "Tinted · Violet" -> Color(0xFFB69AFF)
-                                    "Tinted · Mint" -> Color(0xFF75E0C0)
-                                    "Tinted · Rose" -> Color(0xFFFF9AB5)
-                                    else -> Color(0x33FFFFFF)
-                                }), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Apps, contentDescription = null,
-                                    tint = if (option == "Dark Icons") Color.White else Color(0xFF20232A),
-                                    modifier = Modifier.size(16.dp))
+                    Text("Settings appearance", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Choose whether Wippix follows your phone or stays in light or dark mode.",
+                        color = settingsSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+                    Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf("System", "Light", "Dark").forEach { option ->
+                            val selected = settingsTheme == option
+                            Column(Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
+                                .background(if (selected) Color(0xFF1677F8) else settingsTile)
+                                .clickable { onSettingsThemeChanged(option) }.padding(vertical = 11.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(when (option) { "System" -> Icons.Default.BrightnessAuto; "Light" -> Icons.Default.LightMode; else -> Icons.Default.DarkMode },
+                                    contentDescription = null, tint = if (selected) Color.White else settingsPrimary, modifier = Modifier.size(18.dp))
+                                Text(option, color = if (selected) Color.White else settingsPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Text(option, color = Color(0xDDEEF2F8), fontSize = 12.sp,
-                                modifier = Modifier.weight(1f))
-                            Text(if (iconAppearance == option) "✓" else "○",
-                                color = if (iconAppearance == option) Color(0xFF8FC5FF) else Color(0x88FFFFFF),
-                                fontSize = 14.sp)
                         }
                     }
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onPickWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2425,32 +2552,32 @@ private fun SettingsScreen(
                         Icon(Icons.Default.Wallpaper, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Choose Wallpaper", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Use an image from your device", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text("Choose Wallpaper", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Use an image from your device", color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0x99FFFFFF))
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary)
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onResetWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Default.RestartAlt, contentDescription = null, tint = Color(0xDDEEF2F8), modifier = Modifier.size(22.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Reset Wallpaper", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Return to your Android system wallpaper", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text("Reset Wallpaper", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Return to your Android system wallpaper", color = settingsSecondary, fontSize = 11.sp)
                     }
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("LOCK SCREEN", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("LOCK SCREEN", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 IOSSettingsRow(Icons.Default.Lock, Color(0xFF3478F6),
                     "Customise Lock Screen", "Clock styles, stretch, glass and companion widgets",
                     onClick = onOpenLockScreenSettings)
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onApplyLockScreenWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2459,38 +2586,38 @@ private fun SettingsScreen(
                         Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Apply Wippix Wallpaper", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Set your selected image as the Android lock-screen wallpaper", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text("Apply Wippix Wallpaper", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Set your selected image as the Android lock-screen wallpaper", color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0x99FFFFFF))
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary)
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("HOME SCREEN", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("HOME SCREEN", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Widget size", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("${homeWidgetHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                        Text("Widget size", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${homeWidgetHeightDp.toInt()} dp", color = settingsSecondary, fontSize = 12.sp)
                     }
                     Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f)
-                    Text("Set the preferred height for Android widgets on your first page. Each widget keeps its provider's minimum size.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+                    Text("Set the preferred height for Android widgets on your first page. Each widget keeps its provider's minimum size.", color = settingsSecondary, fontSize = 11.sp, lineHeight = 16.sp)
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("ANIMATIONS & MOTION", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("ANIMATIONS & MOTION", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Reduce Motion", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Reduce decorative movement and transitions", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text("Reduce Motion", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Reduce decorative movement and transitions", color = settingsSecondary, fontSize = 11.sp)
                     }
                     Switch(checked = reduceMotion, onCheckedChange = {
                         reduceMotion = it
@@ -2498,11 +2625,11 @@ private fun SettingsScreen(
                         onMotionSettingsChanged(reduceMotion, animationSpeed)
                     })
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Animation Speed", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text((animationSpeed * 100).toInt().toString() + "%", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                        Text("Animation Speed", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text((animationSpeed * 100).toInt().toString() + "%", color = settingsSecondary, fontSize = 12.sp)
                     }
                     Slider(value = animationSpeed, onValueChange = {
                         animationSpeed = it
@@ -2510,13 +2637,13 @@ private fun SettingsScreen(
                         onMotionSettingsChanged(reduceMotion, animationSpeed)
                     }, valueRange = 0.5f..1.5f)
                     Text("Saved as a preference; individual existing transitions still need to be wired to it.",
-                        color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+                        color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp)
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("ACCOUNT", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("ACCOUNT", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 IOSSettingsRow(Icons.Default.AccountCircle, Color(0xFF5865F2),
@@ -2525,7 +2652,7 @@ private fun SettingsScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("DIAGNOSTICS", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("DIAGNOSTICS", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 IOSSettingsRow(Icons.Default.Info, Color(0xFF30A46C),
@@ -2533,38 +2660,38 @@ private fun SettingsScreen(
                     onClick = { showDiagnostics = !showDiagnostics })
                 if (showDiagnostics) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("Launcher version: " + appVersion, color = Color.White, fontSize = 11.sp)
+                        Text("Launcher version: " + appVersion, color = settingsPrimary, fontSize = 11.sp)
                         Text("Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")",
-                            color = Color(0xDDEEF2F8), fontSize = 11.sp)
-                        Text("Launchable apps: " + apps.size, color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                            color = settingsSecondary, fontSize = 11.sp)
+                        Text("Launchable apps: " + apps.size, color = settingsSecondary, fontSize = 11.sp)
                         Text("Overlay permission: " + if (Settings.canDrawOverlays(context)) "Granted" else "Not granted",
-                            color = Color(0xDDEEF2F8), fontSize = 11.sp)
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                            color = settingsSecondary, fontSize = 11.sp)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                         val notificationCount = notificationGroups.sumOf { it.second.size }
                         Text("Notifications · $notificationCount active · grouped by app",
-                            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            color = settingsPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         if (notificationGroups.isEmpty()) {
                             Text("No active notifications have been captured.",
-                                color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                                color = settingsSecondary, fontSize = 10.sp)
                         }
                         notificationGroups.forEach { (appName, group) ->
                             Column(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
-                                    .background(Color(0x22FFFFFF)).padding(10.dp),
+                                    .background(settingsTile).padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(appName, color = Color.White, fontSize = 11.sp,
+                                    Text(appName, color = settingsPrimary, fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    Text(group.size.toString(), color = Color(0xDDEEF2F8), fontSize = 10.sp)
+                                    Text(group.size.toString(), color = settingsSecondary, fontSize = 10.sp)
                                 }
                                 group.sortedByDescending { it.optLong("posted_at") }.take(4).forEach { item ->
                                     Text(item.optString("title").ifBlank { appName },
-                                        color = Color(0xF0FFFFFF), fontSize = 10.sp,
+                                        color = settingsPrimary, fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium, maxLines = 1)
                                     val message = item.optString("text")
                                     if (message.isNotBlank()) {
-                                        Text(message, color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                                        Text(message, color = settingsSecondary, fontSize = 10.sp,
                                             lineHeight = 14.sp, maxLines = 2)
                                     }
                                 }
@@ -2572,7 +2699,7 @@ private fun SettingsScreen(
                         }
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.BugReport, Color(0xFFFF9F0A),
                     "Report a Bug", "Open the Wippix issue tracker",
                     onClick = {
@@ -2585,7 +2712,7 @@ private fun SettingsScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("SYSTEM", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("SYSTEM", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 IOSSettingsRow(Icons.Default.Home, Color(0xFF0A84FF),
@@ -2593,13 +2720,13 @@ private fun SettingsScreen(
                     onClick = {
                         runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
                     })
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.Apps, Color(0xFF8E8E93),
                     "Manage Installed Apps", "${apps.size} launchable apps · Android app settings",
                     onClick = {
                         runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) }
                     })
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.SystemUpdate, Color(0xFF1677F8),
                     "Updates", "Wippix version $appVersion",
                     onClick = { showUpdatesPage = true })
@@ -2607,12 +2734,12 @@ private fun SettingsScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("ABOUT", color = Color(0xE8FFFFFF), fontSize = 10.sp,
+            Text("ABOUT", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
                 IOSSettingsRow(Icons.Default.Apps, Color(0xFF8E8E93),
                     "Wippix Launcher", "Made by Dnl24x")
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.Info, Color(0xFF30A46C), "Version", appVersion)
             }
         }
@@ -3084,9 +3211,11 @@ private fun DynamicIslandPill(
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(), RoundedCornerShape(22.dp)) {
+    val dark = LocalWippixSettingsDark.current
+    if (dark) LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(), RoundedCornerShape(22.dp)) {
         Column(Modifier.fillMaxWidth(), content = content)
-    }
+    } else Column(Modifier.fillMaxWidth().animateContentSize().clip(RoundedCornerShape(22.dp))
+        .background(Color.White).border(1.dp, Color(0xFFE0E1E7), RoundedCornerShape(22.dp)), content = content)
 }
 
 private val DesktopGlassShaderSource = """
@@ -3334,6 +3463,9 @@ private fun IOSSettingsRow(
     subtitle: String,
     onClick: (() -> Unit)? = null
 ) {
+    val dark = LocalWippixSettingsDark.current
+    val primary = if (dark) Color.White else Color(0xFF17181C)
+    val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
     val rowModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
     Row(Modifier.fillMaxWidth().then(rowModifier).padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -3341,10 +3473,10 @@ private fun IOSSettingsRow(
             Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = Color(0xDDEEF2F8), fontSize = 11.sp)
+            Text(title, color = primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = secondary, fontSize = 11.sp)
         }
-        Icon(Icons.Default.ChevronLeft, contentDescription = null, tint = Color(0x99FFFFFF), modifier = Modifier.size(17.dp))
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = secondary, modifier = Modifier.size(17.dp))
     }
 }
 
