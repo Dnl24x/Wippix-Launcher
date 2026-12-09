@@ -4499,6 +4499,12 @@ internal fun LiquidGlassPanel(
             listOf(Color(0xA6FFFFFF), Color(0x24FFFFFF), Color(0x72D7EEFF), Color(0x55FFFFFF))
         ), shape)
     ) {
+        if (shader == null) {
+            // Clear, edge-lit fallback when a live wallpaper shader is unavailable.
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(
+                listOf(Color(0x28FFFFFF), Color(0x0AFFFFFF), Color(0x1CFFFFFF))
+            )))
+        }
         androidx.compose.foundation.Canvas(
             Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
         ) {
