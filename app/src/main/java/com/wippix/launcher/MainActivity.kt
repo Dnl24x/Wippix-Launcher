@@ -2190,6 +2190,82 @@ private fun IOSDockApp(
 }
 
 @Composable
+private fun SettingsFlipBackdrop() {
+    val transition = rememberInfiniteTransition(label = "settings-flip-background")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(18000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "settings-background-flip"
+    )
+    val drift by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(11000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "settings-background-drift"
+    )
+    val alternateSide = rotation > 180f
+    val palette = if (alternateSide) {
+        listOf(Color(0xFF18233F), Color(0xFF30234B), Color(0xFF102E3A), Color(0xFF101725))
+    } else {
+        listOf(Color(0xFF101B32), Color(0xFF1E3551), Color(0xFF24213F), Color(0xFF0B1424))
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        rotationY = rotation
+        cameraDistance = 34f * density
+    }) {
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.linearGradient(
+                    colors = palette,
+                    start = Offset(0f, 0f),
+                    end = Offset(1200f + drift * 260f, 1900f)
+                )
+            )
+        )
+        Box(
+            Modifier.offset(x = (drift * 95f).dp, y = 110.dp)
+                .size(330.dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Color(0x665DA9FF), Color(0x225DA9FF), Color.Transparent)
+                    ),
+                    CircleShape
+                )
+        )
+        Box(
+            Modifier.align(Alignment.BottomEnd)
+                .offset(x = (drift * -85f).dp, y = (-90).dp)
+                .size(390.dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Color(0x557F6BFF), Color(0x1E7F6BFF), Color.Transparent)
+                    ),
+                    CircleShape
+                )
+        )
+        Box(
+            Modifier.align(Alignment.CenterEnd).offset(x = 110.dp, y = 30.dp)
+                .size(230.dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Color(0x3338D6C5), Color.Transparent),
+                        radius = 340f
+                    ),
+                    CircleShape
+                )
+        )
+        Box(Modifier.fillMaxSize().background(Color(0x2607111F)))
+    }
+}
+
+@Composable
 private fun SettingsScreen(
     apps: List<LauncherApp>,
     dockPackages: List<String>,
@@ -2237,11 +2313,13 @@ private fun SettingsScreen(
         else -> onCheckUpdates
     }
 
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
-        verticalArrangement = Arrangement.spacedBy(19.dp)
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        SettingsFlipBackdrop()
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
+            verticalArrangement = Arrangement.spacedBy(19.dp)
+        ) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
@@ -2565,6 +2643,7 @@ private fun SettingsScreen(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
                 IOSSettingsRow(Icons.Default.Info, Color(0xFF30A46C), "Version", appVersion)
             }
+        }
         }
     }
 }
