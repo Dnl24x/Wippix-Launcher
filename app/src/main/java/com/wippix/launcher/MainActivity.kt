@@ -379,6 +379,14 @@ class MainActivity : ComponentActivity() {
                         .putFloat("dynamic_island_height", height).apply()
                     sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
                 },
+                onIslandExpandedSizeChanged = { width, height ->
+                    islandExpandedWidthDp = width
+                    islandExpandedHeightDp = height
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putFloat("dynamic_island_expanded_width", width)
+                        .putFloat("dynamic_island_expanded_height", height).apply()
+                    sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
+                },
                 onIslandPositionChanged = { x, y ->
                     islandOffsetXDp = x
                     islandOffsetYDp = y
@@ -1014,6 +1022,8 @@ private fun WippixLauncher(
     islandMediaPlaying: Boolean,
     islandWidthDp: Float,
     islandHeightDp: Float,
+    islandExpandedWidthDp: Float,
+    islandExpandedHeightDp: Float,
     islandOffsetXDp: Float,
     islandOffsetYDp: Float,
     appOrder: List<String>,
@@ -1034,6 +1044,7 @@ private fun WippixLauncher(
     onAppOrderChanged: (List<String>) -> Unit,
     onDynamicIslandChanged: (Boolean) -> Unit,
     onIslandSizeChanged: (Float, Float) -> Unit,
+    onIslandExpandedSizeChanged: (Float, Float) -> Unit,
     onIslandPositionChanged: (Float, Float) -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
@@ -1102,14 +1113,7 @@ private fun WippixLauncher(
                     islandOffsetYDp = islandOffsetYDp,
                     onEnabledChange = onDynamicIslandChanged,
                     onSizeChange = onIslandSizeChanged,
-                    onExpandedSizeChange = { width, height ->
-                        islandExpandedWidthDp = width
-                        islandExpandedHeightDp = height
-                        getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
-                            .putFloat("dynamic_island_expanded_width", width)
-                            .putFloat("dynamic_island_expanded_height", height).apply()
-                        sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
-                    },
+                    onExpandedSizeChange = onIslandExpandedSizeChanged,
                     onPositionChange = onIslandPositionChanged,
                     onBack = { showDynamicIslandSettings = false }
                 )
@@ -1177,6 +1181,8 @@ private fun WippixLauncher(
                     islandMediaPlaying = islandMediaPlaying,
                     islandWidthDp = islandWidthDp,
                     islandHeightDp = islandHeightDp,
+                    islandExpandedWidthDp = islandExpandedWidthDp,
+                    islandExpandedHeightDp = islandExpandedHeightDp,
                     islandOffsetXDp = islandOffsetXDp,
                     islandOffsetYDp = islandOffsetYDp,
                     appOrder = appOrder,
