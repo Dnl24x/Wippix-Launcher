@@ -648,12 +648,15 @@ private fun LockCycleChoice(label: String, value: String, modifier: Modifier = M
 
 @Composable
 private fun LockSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = Color.White, fontSize = 12.sp)
-            Text((value * 100).toInt().toString() + "%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), dockStyle = true) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text((value * 100).toInt().toString() + "%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+            }
+            Slider(value = value, onValueChange = onChange, valueRange = range)
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
     }
 }
 
