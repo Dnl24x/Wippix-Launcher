@@ -26,6 +26,8 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ProgressBar
+import android.widget.Chronometer
 
 /**
  * Animated Dynamic Island-style overlay. Notifications expand the black capsule
@@ -49,7 +51,13 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var mediaTitle = ""
     private var mediaArtist = ""
     private var mediaPlaying = false
+    private var activityKind = "notification"
+    private var activityProgress = 0
+    private var activityProgressMax = 0
+    private var activityIndeterminate = false
     private var mediaControls: LinearLayout? = null
+    private lateinit var activityProgressBar: ProgressBar
+    private lateinit var activityChronometer: Chronometer
     private var chargingText = ""
     private var collapseRunnable: Runnable? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -164,6 +172,22 @@ class WippixIslandOverlayService : AccessibilityService() {
         appName.visibility = View.GONE
         labels.addView(titleText)
         labels.addView(messageText)
+        activityProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(65, 65, 70))
+            visibility = View.GONE
+        }
+        labels.addView(activityProgressBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(3)
+        ).apply { topMargin = dp(5) })
+        activityChronometer = Chronometer(this).apply {
+            setTextColor(Color.rgb(220, 220, 225))
+            textSize = 10f
+            visibility = View.GONE
+        }
+        labels.addView(activityChronometer)
         expandedRow.addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         mediaControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -315,17 +339,55 @@ class WippixIslandOverlayService : AccessibilityService() {
         mediaTitle = prefs.getString("island_media_title", "").orEmpty()
         mediaArtist = prefs.getString("island_media_artist", "").orEmpty()
         mediaPlaying = prefs.getBoolean("island_media_playing", false)
+        activityKind = prefs.getString("island_activity_kind", "notification").orEmpty()
+        activityProgress = prefs.getInt("island_activity_progress", 0)
+        activityProgressMax = prefs.getInt("island_activity_progress_max", 0)
+        activityIndeterminate = prefs.getBoolean("island_activity_indeterminate", false)
         val hasNotification = currentTitle.isNotBlank() && currentPackage.isNotBlank()
         val hasMedia = mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
         val shouldExpand = hasNotification || hasMedia || chargingText.isNotBlank()
 
         if (hasNotification) {
-            appName.text = prefs.getString("island_notification_app", "").orEmpty()
+            val appLabel = prefs.getString("island_notification_app", "").orEmpty()
+            appName.text = when (activityKind) {
+                "download" -> "DOWNLOADING"
+                "timer" -> "TIMER"
+                "navigation" -> "NAVIGATION"
+                "delivery" -> "DELIVERY"
+                else -> appLabel
+            }
             titleText.text = currentTitle
-            messageText.text = currentMessage
-            messageText.visibility = if (currentMessage.isBlank()) View.GONE else View.VISIBLE
+            messageText.text = when {
+                activityKind == "download" && activityProgressMax > 0 ->
+                    "$currentMessage${if (currentMessage.isBlank()) "" else " · "}${(activityProgress * 100 / activityProgressMax).coerceIn(0, 100)}%"
+                else -> currentMessage
+            }
+            messageText.visibility = if (messageText.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            activityProgressBar.visibility = if (activityKind == "download") View.VISIBLE else View.GONE
+            activityProgressBar.isIndeterminate = activityIndeterminate
+            if (!activityIndeterminate && activityProgressMax > 0) {
+                activityProgressBar.progress = (activityProgress * 100 / activityProgressMax).coerceIn(0, 100)
+            }
+            val showChronometer = activityKind == "timer" &&
+                prefs.getBoolean("island_activity_chronometer", false)
+            if (showChronometer) {
+                val whenMillis = prefs.getLong("island_activity_when", 0L)
+                val base = android.os.SystemClock.elapsedRealtime() + (whenMillis - System.currentTimeMillis())
+                activityChronometer.base = base
+                if (Build.VERSION.SDK_INT >= 24) {
+                    activityChronometer.isCountDown = prefs.getBoolean("island_activity_countdown", false)
+                }
+                activityChronometer.visibility = View.VISIBLE
+                activityChronometer.start()
+            } else {
+                activityChronometer.stop()
+                activityChronometer.visibility = View.GONE
+            }
             appIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(currentPackage) }.getOrNull())
         } else if (hasMedia) {
+            activityProgressBar.visibility = View.GONE
+            activityChronometer.stop()
+            activityChronometer.visibility = View.GONE
             currentPackage = mediaPackage
             appName.text = if (mediaArtist.isBlank()) "NOW PLAYING" else mediaArtist
             titleText.text = mediaTitle
@@ -333,6 +395,9 @@ class WippixIslandOverlayService : AccessibilityService() {
             messageText.visibility = View.VISIBLE
             appIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(mediaPackage) }.getOrNull())
         } else if (chargingText.isNotBlank()) {
+            activityProgressBar.visibility = View.GONE
+            activityChronometer.stop()
+            activityChronometer.visibility = View.GONE
             appName.text = "BATTERY"
             titleText.text = chargingText
             messageText.text = ""

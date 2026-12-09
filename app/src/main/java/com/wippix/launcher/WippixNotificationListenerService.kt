@@ -170,10 +170,37 @@ class WippixNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
         val extras = sbn.notification.extras ?: return
+        val notification = sbn.notification
         val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
         val message = (extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(android.app.Notification.EXTRA_TEXT))?.toString().orEmpty()
         if (title.isBlank() && message.isBlank()) return
+
+        val combined = "$title $message".lowercase()
+        val packageNameLower = sbn.packageName.lowercase()
+        val progressMax = extras.getInt(android.app.Notification.EXTRA_PROGRESS_MAX, 0)
+        val progress = extras.getInt(android.app.Notification.EXTRA_PROGRESS, 0)
+        val indeterminate = extras.getBoolean(android.app.Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        val isProgress = indeterminate || progressMax > 0 ||
+            combined.contains("downloading") || combined.contains("download")
+        val isTimer = notification.category == android.app.Notification.CATEGORY_ALARM ||
+            extras.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER, false) ||
+            listOf("timer", "countdown", "stopwatch").any { combined.contains(it) } ||
+            listOf("clock", "timer").any { packageNameLower.contains(it) }
+        val isNavigation = notification.category == android.app.Notification.CATEGORY_NAVIGATION ||
+            listOf("turn left", "turn right", "continue for", "arrive at", "navigation", "remaining",
+                "destination", "traffic", "rerouting").any { combined.contains(it) } ||
+            listOf("maps", "waze", "navigation").any { packageNameLower.contains(it) }
+        val isDelivery = listOf("out for delivery", "delivered", "delivery", "arriving",
+            "your order", "on its way", "driver is", "pickup ready").any { combined.contains(it) } ||
+            listOf("food", "deliver", "bolt", "uber", "glovo").any { packageNameLower.contains(it) }
+        val activityKind = when {
+            isProgress -> "download"
+            isTimer -> "timer"
+            isNavigation -> "navigation"
+            isDelivery -> "delivery"
+            else -> "notification"
+        }
 
         val appLabel = runCatching {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
@@ -204,6 +231,13 @@ class WippixNotificationListenerService : NotificationListenerService() {
             .putString("island_notification_app", appLabel)
             .putString("island_notification_package", sbn.packageName)
             .putString("island_notification_key", sbn.key)
+            .putString("island_activity_kind", activityKind)
+            .putInt("island_activity_progress", progress.coerceAtLeast(0))
+            .putInt("island_activity_progress_max", progressMax.coerceAtLeast(0))
+            .putBoolean("island_activity_indeterminate", indeterminate)
+            .putLong("island_activity_when", notification.`when`)
+            .putBoolean("island_activity_chronometer", extras.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER, false))
+            .putBoolean("island_activity_countdown", extras.getBoolean(android.app.Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
             .putString("notification_history", bounded.toString())
             .apply()
         sendIslandUpdate()
@@ -226,6 +260,13 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 .remove("island_notification_app")
                 .remove("island_notification_package")
                 .remove("island_notification_key")
+                .remove("island_activity_kind")
+                .remove("island_activity_progress")
+                .remove("island_activity_progress_max")
+                .remove("island_activity_indeterminate")
+                .remove("island_activity_when")
+                .remove("island_activity_chronometer")
+                .remove("island_activity_countdown")
         }
         editor.apply()
         sendIslandUpdate()
