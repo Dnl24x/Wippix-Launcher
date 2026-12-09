@@ -485,6 +485,9 @@ class MainActivity : ComponentActivity() {
                 updateFlowActive = false
             )
         }
+        refreshWallpaper()
+        requestHighRefreshRate()
+        refreshInstalledApps()
     }
 
     override fun onStart() {
@@ -522,12 +525,6 @@ class MainActivity : ComponentActivity() {
         islandMediaPlaying = prefs.getBoolean("island_media_playing", false)
     }
 
-    override fun onResume() {
-        super.onResume()
-        refreshWallpaper()
-        requestHighRefreshRate()
-        refreshInstalledApps()
-    }
 
     override fun onPause() {
         super.onPause()
