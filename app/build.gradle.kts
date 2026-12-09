@@ -46,6 +46,18 @@ android {
     }
 }
 
+// Keep the launcher icon available in every build environment, including the
+// Hub-managed local checkout (which does not execute the GitHub Actions setup step).
+val installWippixLauncherIcon by tasks.registering(Copy::class) {
+    from(rootProject.file("Icon (1).png"))
+    into(layout.projectDirectory.dir("src/main/res/drawable-nodpi"))
+    rename { "ic_launcher.png" }
+}
+
+tasks.named("preBuild") {
+    dependsOn(installWippixLauncherIcon)
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
