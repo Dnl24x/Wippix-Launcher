@@ -150,7 +150,9 @@ data class UpdateUiState(
     val isBusy: Boolean = false,
     val updateAvailable: Boolean = false,
     val apkUrl: String? = null,
-    val downloadedFilePath: String? = null
+    val downloadedFilePath: String? = null,
+    val downloadProgress: Int = 0,
+    val updateFlowActive: Boolean = false
 )
 
 private val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
@@ -192,6 +194,7 @@ class MainActivity : ComponentActivity() {
     private var installedApps by mutableStateOf(emptyList<LauncherApp>())
     private var lastAppsRefreshAt = 0L
     private var updateUi by mutableStateOf(UpdateUiState())
+    private var pendingInstallAfterPermission = false
     private var islandNotificationTitle by mutableStateOf("")
     private var islandNotificationText by mutableStateOf("")
     private var islandMediaTitle by mutableStateOf("")
@@ -439,6 +442,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingInstallAfterPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.canRequestPackageInstalls()) {
+            pendingInstallAfterPermission = false
+            window.decorView.post { installUpdate() }
         }
     }
 
@@ -787,11 +799,15 @@ class MainActivity : ComponentActivity() {
                     else
                         "Wippix ${release.versionName} is available. $integrityReport.$skippedNote$changedFilesNote"
                     updateUi = UpdateUiState(
-                        message = updateMessage,
+                        message = if (cachedUpdate != null) "Preparing the downloaded update…" else "Preparing your Wippix update…",
+                        isBusy = true,
                         updateAvailable = true,
                         apkUrl = release.apkUrl,
-                        downloadedFilePath = cachedUpdate?.absolutePath
+                        downloadedFilePath = cachedUpdate?.absolutePath,
+                        downloadProgress = if (cachedUpdate != null) 100 else 0,
+                        updateFlowActive = true
                     )
+                    if (cachedUpdate != null) installUpdate() else downloadUpdate()
                 } else {
                     updateUi = UpdateUiState(message = "You're already on the latest version. $integrityReport; release history is up to date.")
                 }
@@ -880,23 +896,30 @@ class MainActivity : ComponentActivity() {
     private fun downloadUpdate() {
         val url = updateUi.apkUrl ?: return
         lifecycleScope.launch {
-            updateUi = updateUi.copy(message = "Checking for an existing download…", isBusy = true)
+            updateUi = updateUi.copy(message = "Downloading your update…", isBusy = true, updateFlowActive = true, downloadProgress = 0)
             try {
                 val file = withContext(Dispatchers.IO) {
                     val expectedVersion = Regex("-build-(\\d+)").find(url)
                         ?.groupValues?.get(1)?.toLongOrNull()
-                    (expectedVersion?.let { findCachedUpdate(it) }) ?: downloadAndVerifyApk(url)
+                    (expectedVersion?.let { findCachedUpdate(it) }) ?: downloadAndVerifyApk(url) { progress ->
+                        updateUi = updateUi.copy(downloadProgress = progress, message = "Downloading Wippix…")
+                    }
                 }
                 updateUi = updateUi.copy(
-                    message = "Download complete. Tap Install update to continue.",
-                    isBusy = false,
-                    downloadedFilePath = file.absolutePath
+                    message = "Download complete. Preparing installation…",
+                    isBusy = true,
+                    downloadProgress = 100,
+                    downloadedFilePath = file.absolutePath,
+                    updateFlowActive = true
                 )
+                delay(650)
+                installUpdate()
             } catch (error: Exception) {
                 updateUi = updateUi.copy(
                     message = "The update couldn't be downloaded or verified. Please try again.",
                     isBusy = false,
-                    downloadedFilePath = null
+                    downloadedFilePath = null,
+                    updateFlowActive = false
                 )
             }
         }
@@ -919,7 +942,7 @@ class MainActivity : ComponentActivity() {
     }.getOrNull()
 
     @Suppress("DEPRECATION")
-    private fun downloadAndVerifyApk(url: String): File {
+    private fun downloadAndVerifyApk(url: String, onProgress: (Int) -> Unit): File {
         val directory = File(cacheDir, "updates").apply { mkdirs() }
         val temporary = File(directory, "Wippix-Launcher.apk.part")
         val target = File(directory, "Wippix-Launcher.apk")
@@ -932,9 +955,22 @@ class MainActivity : ComponentActivity() {
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException("Download failed with HTTP ${connection.responseCode}")
             }
+            val totalBytes = connection.contentLengthLong
             connection.inputStream.use { input ->
-                temporary.outputStream().buffered().use { output -> input.copyTo(output) }
+                temporary.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var downloaded = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        downloaded += count
+                        if (totalBytes > 0L) onProgress(((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99))
+                    }
+                    output.flush()
+                }
             }
+            onProgress(99)
         } finally {
             connection.disconnect()
         }
@@ -984,13 +1020,15 @@ class MainActivity : ComponentActivity() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            updateUi = updateUi.copy(message = "Allow Wippix to install this update, then return here and tap Install update.")
+            pendingInstallAfterPermission = true
+            updateUi = updateUi.copy(message = "Allow Wippix to install updates. Wippix will continue automatically when you return.", isBusy = true, updateFlowActive = true)
             startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
             )
             return
         }
 
+        updateUi = updateUi.copy(message = "Opening Android's secure installer…", isBusy = true, updateFlowActive = true, downloadProgress = 100)
         val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
@@ -1255,6 +1293,9 @@ private fun WippixLauncher(
                 onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
                 onFinished = onSetupFinished
             )
+        }
+        if (updateState.updateFlowActive) {
+            WippixUpdateExperience(updateState = updateState)
         }
     }
 }
@@ -2519,6 +2560,92 @@ private fun CustomizeIconsScreen(
 }
 
 @Composable
+private fun WippixUpdateExperience(updateState: UpdateUiState) {
+    val infinite = rememberInfiniteTransition(label = "wippix-update-orbit")
+    val rotation by infinite.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing)),
+        label = "update-orbit-rotation"
+    )
+    val pulse by infinite.animateFloat(
+        initialValue = 0.82f, targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(1250, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "update-orbit-pulse"
+    )
+    val progress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = updateState.downloadProgress.coerceIn(0, 100) / 100f,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "update-progress"
+    )
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFF080D1B), Color(0xFF111B36), Color(0xFF070A12)))
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f - 65.dp.toPx())
+            val radius = size.minDimension * 0.39f
+            drawCircle(Color(0x123F8CFF), radius * 1.45f, center)
+            drawCircle(Color(0x104E70FF), radius * 1.12f, center)
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 30.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Box(Modifier.size(184.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 2.5.dp.toPx()
+                    drawArc(Color(0x334F8DFF), -90f, 360f, false,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                    drawArc(
+                        Brush.sweepGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF), Color(0xFF61C8FF))),
+                        -90f, 285f, false,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    )
+                    val orbitAngle = Math.toRadians(rotation.toDouble())
+                    val dot = Offset(
+                        center.x + kotlin.math.cos(orbitAngle).toFloat() * (size.minDimension * 0.43f),
+                        center.y + kotlin.math.sin(orbitAngle).toFloat() * (size.minDimension * 0.43f)
+                    )
+                    drawCircle(Color(0xFFB9E8FF), 4.dp.toPx(), dot)
+                }
+                Box(
+                    Modifier.size(104.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF6FCBFF), Color(0xFF596CFF), Color(0xFF9B6BFF))))
+                        .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(32.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("W", color = Color.White, fontSize = 57.sp, fontWeight = FontWeight.Black,
+                        style = TextStyle(shadow = Shadow(Color(0xAAFFFFFF), Offset.Zero, 22f)))
+                }
+            }
+            Text("WIPPIX", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+            Text("Updating your experience", color = Color.White, fontSize = 25.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, textAlign = TextAlign.Center)
+            Text(
+                updateState.message,
+                color = Color(0xFFD0D9EF), fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(2.dp))
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0x334F8DFF))) {
+                Box(Modifier.fillMaxWidth(progress.coerceIn(0.025f, 1f)).fillMaxHeight()
+                    .clip(CircleShape).background(Brush.horizontalGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF)))))
+            }
+            Text(
+                if (updateState.downloadProgress >= 100) "Preparing secure installation"
+                else "Downloading  ·  ${updateState.downloadProgress}%",
+                color = Color(0xFFB8C6E4), fontSize = 11.sp, fontWeight = FontWeight.Medium
+            )
+            Text("Keep Wippix open while the update is prepared.", color = Color(0xFF8290AD),
+                fontSize = 10.sp, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
 private fun SettingsScreen(
     apps: List<LauncherApp>,
     dockPackages: List<String>,
@@ -2562,17 +2689,8 @@ private fun SettingsScreen(
             .toList()
             .sortedByDescending { (_, group) -> group.maxOfOrNull { it.optLong("posted_at") } ?: 0L }
     }
-    val actionLabel = when {
-        updateState.isBusy -> "Checking for Updates…"
-        updateState.downloadedFilePath != null -> "Install Update"
-        updateState.updateAvailable -> "Download Update"
-        else -> "Check for Updates"
-    }
-    val action = when {
-        updateState.downloadedFilePath != null -> onInstallUpdate
-        updateState.updateAvailable -> onDownloadUpdate
-        else -> onCheckUpdates
-    }
+    val actionLabel = if (updateState.isBusy) "Updating Wippix…" else "Check for Updates"
+    val action = onCheckUpdates
 
     Box(Modifier.fillMaxSize().background(if (settingsDark) Color(0xFF101216) else Color(0xFFF2F2F7))) {
         if (showUpdatesPage) {
@@ -2631,10 +2749,9 @@ private fun SettingsScreen(
                                 .clickable(enabled = !updateState.isBusy, onClick = action),
                                 contentAlignment = Alignment.Center) {
                                 Text(when {
-                                    updateState.isBusy -> "Checking for Updates…"
-                                    updateState.downloadedFilePath != null -> "Install Update"
-                                    updateState.updateAvailable -> "Download Update"
-                                    else -> "Update Wippix"
+                                    updateState.isBusy -> "Updating Wippix…"
+                                    updateState.updateAvailable -> "Update in progress…"
+                                    else -> "Check for Updates"
                                 }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                             if (updateState.message != "Check GitHub for the latest Wippix version.") {
@@ -2643,7 +2760,7 @@ private fun SettingsScreen(
                                     fontSize = 12.sp, lineHeight = 17.sp)
                             }
                             if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
-                                Text("Updates are downloaded from Wippix on GitHub. Android will ask you to confirm installation.",
+                                Text("Wippix downloads and verifies updates automatically. Android will show its secure installation confirmation.",
                                     color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp)
                             }
                         }
