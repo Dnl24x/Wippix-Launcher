@@ -1,17 +1,172 @@
 package com.wippix.launcher
 
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Reads notification titles locally so Wippix can show the latest supported
- * activity in its on-launcher Dynamic Island. Notification content is never
- * uploaded or sent outside the device.
+ * Reads notification and media-session details locally for Wippix Dynamic Island.
+ * Activity metadata and notification content remain on the device.
  */
 class WippixNotificationListenerService : NotificationListenerService() {
+    private var mediaSessionManager: MediaSessionManager? = null
+    private var mediaReceiverRegistered = false
+    private val mediaControllers = LinkedHashMap<String, MediaController>()
+
+    private val mediaCallback = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            refreshActiveMedia()
+        }
+
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            refreshActiveMedia()
+        }
+
+        override fun onSessionDestroyed() {
+            refreshActiveMedia()
+        }
+    }
+
+    private val activeSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+        refreshMediaControllers(controllers.orEmpty())
+    }
+
+    private val mediaControlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val target = intent?.getStringExtra(EXTRA_MEDIA_PACKAGE).orEmpty()
+            val action = intent?.getStringExtra(EXTRA_MEDIA_ACTION).orEmpty()
+            val controller = mediaControllers[target] ?: mediaControllers.values.firstOrNull() ?: return
+            runCatching {
+                when (action) {
+                    "play_pause" -> {
+                        val state = controller.playbackState?.state
+                        if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
+                            controller.transportControls.pause()
+                        } else {
+                            controller.transportControls.play()
+                        }
+                    }
+                    "next" -> controller.transportControls.skipToNext()
+                    "previous" -> controller.transportControls.skipToPrevious()
+                }
+            }
+        }
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        mediaSessionManager = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+        runCatching {
+            mediaSessionManager?.addOnActiveSessionsChangedListener(
+                activeSessionsListener,
+                ComponentName(this, WippixNotificationListenerService::class.java),
+                Handler(Looper.getMainLooper())
+            )
+        }
+        val filter = IntentFilter(ACTION_MEDIA_CONTROL)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(mediaControlReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(mediaControlReceiver, filter)
+        }
+        mediaReceiverRegistered = true
+        refreshActiveMedia()
+    }
+
+    override fun onListenerDisconnected() {
+        runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(activeSessionsListener) }
+        mediaControllers.values.forEach { controller ->
+            runCatching { controller.unregisterCallback(mediaCallback) }
+        }
+        mediaControllers.clear()
+        if (mediaReceiverRegistered) runCatching { unregisterReceiver(mediaControlReceiver) }
+        mediaReceiverRegistered = false
+        clearMediaState()
+        super.onListenerDisconnected()
+    }
+
+    private fun refreshActiveMedia() {
+        val controllers = runCatching {
+            mediaSessionManager?.getActiveSessions(
+                ComponentName(this, WippixNotificationListenerService::class.java)
+            )
+        }.getOrNull() ?: return
+        refreshMediaControllers(controllers)
+    }
+
+    private fun refreshMediaControllers(controllers: List<MediaController>) {
+        val activePackages = controllers.map { it.packageName }.toSet()
+        mediaControllers.keys.filterNot { it in activePackages }.toList().forEach { packageName ->
+            mediaControllers.remove(packageName)?.let { controller ->
+                runCatching { controller.unregisterCallback(mediaCallback) }
+            }
+        }
+        controllers.forEach { controller ->
+            if (mediaControllers[controller.packageName] !== controller) {
+                mediaControllers.put(controller.packageName, controller)?.let { previous ->
+                    runCatching { previous.unregisterCallback(mediaCallback) }
+                }
+                runCatching {
+                    controller.registerCallback(mediaCallback, Handler(Looper.getMainLooper()))
+                }
+            }
+        }
+
+        val selected = controllers.firstOrNull { controller ->
+            val state = controller.playbackState?.state
+            state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        } ?: controllers.firstOrNull { controller ->
+            controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().isNotBlank()
+        }
+
+        if (selected == null) {
+            clearMediaState()
+            return
+        }
+
+        val metadata = selected.metadata
+        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty()
+        val state = selected.playbackState?.state
+        val playing = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+            .putString("island_media_package", selected.packageName)
+            .putString("island_media_title", title)
+            .putString("island_media_artist", artist.orEmpty())
+            .putBoolean("island_media_playing", playing)
+            .apply()
+        sendIslandUpdate()
+    }
+
+    private fun clearMediaState() {
+        getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+            .remove("island_media_package")
+            .remove("island_media_title")
+            .remove("island_media_artist")
+            .putBoolean("island_media_playing", false)
+            .apply()
+        sendIslandUpdate()
+    }
+
+    private fun sendIslandUpdate() {
+        sendBroadcast(Intent(ACTION_NOTIFICATION_UPDATED).setPackage(packageName))
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
         val extras = sbn.notification.extras ?: return
@@ -27,7 +182,6 @@ class WippixNotificationListenerService : NotificationListenerService() {
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         val history = runCatching { JSONArray(prefs.getString("notification_history", "[]")) }
             .getOrDefault(JSONArray())
-        // Replace an updated notification with the same key instead of creating duplicates.
         val retained = JSONArray()
         for (index in 0 until history.length()) {
             val item = history.optJSONObject(index) ?: continue
@@ -43,6 +197,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
         val bounded = JSONArray()
         val first = (retained.length() - MAX_HISTORY_ITEMS).coerceAtLeast(0)
         for (index in first until retained.length()) bounded.put(retained.getJSONObject(index))
+
         prefs.edit()
             .putString("island_notification_title", title.ifBlank { appLabel })
             .putString("island_notification_text", message)
@@ -51,7 +206,8 @@ class WippixNotificationListenerService : NotificationListenerService() {
             .putString("island_notification_key", sbn.key)
             .putString("notification_history", bounded.toString())
             .apply()
-        sendBroadcast(Intent(ACTION_NOTIFICATION_UPDATED).setPackage(packageName))
+        sendIslandUpdate()
+        refreshActiveMedia()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -72,10 +228,14 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 .remove("island_notification_key")
         }
         editor.apply()
-        sendBroadcast(Intent(ACTION_NOTIFICATION_UPDATED).setPackage(packageName))
+        sendIslandUpdate()
+        refreshActiveMedia()
     }
 
     companion object {
+        const val ACTION_MEDIA_CONTROL = "com.wippix.launcher.MEDIA_CONTROL"
+        const val EXTRA_MEDIA_PACKAGE = "media_package"
+        const val EXTRA_MEDIA_ACTION = "media_action"
         const val ACTION_NOTIFICATION_UPDATED = "com.wippix.launcher.NOTIFICATION_UPDATED"
         private const val MAX_HISTORY_ITEMS = 40
     }

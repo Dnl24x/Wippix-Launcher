@@ -42,6 +42,11 @@ class WippixIslandOverlayService : Service() {
     private var currentPackage = ""
     private var currentTitle = ""
     private var currentMessage = ""
+    private var mediaPackage = ""
+    private var mediaTitle = ""
+    private var mediaArtist = ""
+    private var mediaPlaying = false
+    private var mediaControls: LinearLayout? = null
     private var chargingText = ""
     private var collapseRunnable: Runnable? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -63,6 +68,7 @@ class WippixIslandOverlayService : Service() {
                     status == android.os.BatteryManager.BATTERY_STATUS_FULL
                 chargingText = if (charging && level >= 0) "Charging · ${(level * 100) / scale}%" else ""
             }
+            if (intent?.action == ACTION_SETTINGS_UPDATED) applyLayoutSettings()
             refreshIsland(intent?.action == WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
         }
     }
@@ -77,6 +83,7 @@ class WippixIslandOverlayService : Service() {
         createIsland()
         val filter = IntentFilter().apply {
             addAction(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
+            addAction(ACTION_SETTINGS_UPDATED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -98,12 +105,23 @@ class WippixIslandOverlayService : Service() {
             scaleX = 1f
             scaleY = 1f
         }
-        compactDot = View(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.rgb(32, 32, 36))
-            }
+        compactDot = FrameLayout(this).apply {
             visibility = View.GONE
+            val lens = View(this@WippixIslandOverlayService).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(12, 13, 16))
+                    setStroke(dp(1), Color.rgb(66, 70, 78))
+                }
+            }
+            addView(lens, FrameLayout.LayoutParams(dp(9), dp(9), Gravity.CENTER))
+            val glint = View(this@WippixIslandOverlayService).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(92, 99, 112))
+                }
+            }
+            addView(glint, FrameLayout.LayoutParams(dp(2), dp(2), Gravity.CENTER))
         }
         val expandedRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -150,10 +168,37 @@ class WippixIslandOverlayService : Service() {
         labels.addView(titleText)
         labels.addView(messageText)
         expandedRow.addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        mediaControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            val buttonStyle = { symbol: String, action: String ->
+                TextView(this@WippixIslandOverlayService).apply {
+                    text = symbol
+                    setTextColor(Color.WHITE)
+                    textSize = 18f
+                    gravity = Gravity.CENTER
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL)
+                            .setPackage(packageName)
+                            .putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage)
+                            .putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, action))
+                    }
+                }
+            }
+            addView(buttonStyle("‹", "previous"), LinearLayout.LayoutParams(dp(25), dp(42)))
+            addView(buttonStyle("Ⅱ", "play_pause"), LinearLayout.LayoutParams(dp(25), dp(42)))
+            addView(buttonStyle("›", "next"), LinearLayout.LayoutParams(dp(25), dp(42)))
+        }
+        expandedRow.addView(mediaControls, LinearLayout.LayoutParams(dp(78), dp(42)))
         root.addView(expandedRow, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
-        root.addView(compactDot, FrameLayout.LayoutParams(dp(7), dp(7), Gravity.CENTER))
+        root.addView(compactDot, FrameLayout.LayoutParams(dp(18), dp(18),
+            Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(12) })
         var touchStartY = 0f
         root.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -166,7 +211,7 @@ class WippixIslandOverlayService : Service() {
                     if (kotlin.math.abs(deltaY) > dp(24)) {
                         if (deltaY < 0f) collapseIsland() else if (!expanded) expandIsland()
                     } else if (!expanded) {
-                        if (currentTitle.isNotBlank() || chargingText.isNotBlank()) expandIsland()
+                        if (currentTitle.isNotBlank() || chargingText.isNotBlank() || mediaTitle.isNotBlank()) expandIsland()
                     } else {
                         openCurrentApp()
                     }
@@ -179,9 +224,9 @@ class WippixIslandOverlayService : Service() {
         island = root
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         idleWidthDp = islandPrefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat())
-            .toInt().coerceIn(88, 150)
+            .toInt().coerceIn(112, 160)
         idleHeightDp = islandPrefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat())
-            .toInt().coerceIn(23, 40)
+            .toInt().coerceIn(30, 46)
         params = WindowManager.LayoutParams(
             dp(idleWidthDp), dp(idleHeightDp),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -191,10 +236,15 @@ class WippixIslandOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = dp(islandPrefs.getFloat("dynamic_island_x", 0f).toInt())
-            y = dp(5 + islandPrefs.getFloat("dynamic_island_y", 0f).toInt())
+            x = dp(islandPrefs.getFloat("dynamic_island_x", 0f))
+            y = statusBarHeightPx() + dp(islandPrefs.getFloat("dynamic_island_y", 0f))
         }
         runCatching { windowManager.addView(root, params) }.onFailure { stopSelf() }
+        root.alpha = 0f
+        root.scaleX = 0.88f
+        root.scaleY = 0.88f
+        root.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(360L).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start()
     }
 
     private fun capsuleBackground() = GradientDrawable().apply {
@@ -205,8 +255,27 @@ class WippixIslandOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        applyLayoutSettings()
         refreshIsland(false)
         return START_STICKY
+    }
+
+    private fun statusBarHeightPx(): Int {
+        val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else dp(24)
+    }
+
+    private fun applyLayoutSettings() {
+        val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        idleWidthDp = prefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat()).toInt().coerceIn(112, 160)
+        idleHeightDp = prefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat()).toInt().coerceIn(30, 46)
+        val target = params ?: return
+        target.x = dp(prefs.getFloat("dynamic_island_x", 0f))
+        target.y = statusBarHeightPx() + dp(prefs.getFloat("dynamic_island_y", 0f))
+        runCatching { windowManager.updateViewLayout(island, target) }
+        val targetWidth = if (expanded) maxOf(idleWidthDp, EXPANDED_WIDTH) else idleWidthDp
+        val targetHeight = if (expanded) maxOf(idleHeightDp, EXPANDED_HEIGHT) else idleHeightDp
+        animateSize(target.width, dp(targetWidth), target.height, dp(targetHeight), 300L)
     }
 
     private fun refreshIsland(fromNotification: Boolean) {
@@ -219,7 +288,12 @@ class WippixIslandOverlayService : Service() {
         currentTitle = prefs.getString("island_notification_title", "").orEmpty()
         currentMessage = prefs.getString("island_notification_text", "").orEmpty()
         currentPackage = prefs.getString("island_notification_package", "").orEmpty()
+        mediaPackage = prefs.getString("island_media_package", "").orEmpty()
+        mediaTitle = prefs.getString("island_media_title", "").orEmpty()
+        mediaArtist = prefs.getString("island_media_artist", "").orEmpty()
+        mediaPlaying = prefs.getBoolean("island_media_playing", false)
         val hasNotification = currentTitle.isNotBlank() && currentPackage.isNotBlank()
+        val hasMedia = mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
         val shouldExpand = hasNotification || chargingText.isNotBlank()
 
         if (hasNotification) {
@@ -227,9 +301,14 @@ class WippixIslandOverlayService : Service() {
             titleText.text = currentTitle
             messageText.text = currentMessage
             messageText.visibility = if (currentMessage.isBlank()) View.GONE else View.VISIBLE
-            appIcon.setImageDrawable(runCatching {
-                packageManager.getApplicationIcon(currentPackage)
-            }.getOrNull())
+            appIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(currentPackage) }.getOrNull())
+        } else if (hasMedia) {
+            currentPackage = mediaPackage
+            appName.text = if (mediaArtist.isBlank()) "NOW PLAYING" else mediaArtist
+            titleText.text = mediaTitle
+            messageText.text = if (mediaPlaying) "Now playing" else "Paused"
+            messageText.visibility = View.VISIBLE
+            appIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(mediaPackage) }.getOrNull())
         } else if (chargingText.isNotBlank()) {
             appName.text = "BATTERY"
             titleText.text = chargingText
@@ -237,6 +316,7 @@ class WippixIslandOverlayService : Service() {
             messageText.visibility = View.GONE
             appIcon.setImageResource(android.R.drawable.ic_lock_idle_charging)
         }
+        mediaControls?.visibility = if (hasMedia && !hasNotification) View.VISIBLE else View.GONE
 
         if (fromNotification && hasNotification) {
             expandIsland()
@@ -246,6 +326,9 @@ class WippixIslandOverlayService : Service() {
             collapseIsland()
         }
         compactDot.visibility = if (expanded) View.GONE else View.VISIBLE
+        compactDot.alpha = if (hasMedia && mediaPlaying) 1f else 0.78f
+        compactDot.scaleX = if (hasMedia && mediaPlaying) 1.08f else 1f
+        compactDot.scaleY = if (hasMedia && mediaPlaying) 1.08f else 1f
     }
 
     private fun expandIsland() {
@@ -258,10 +341,13 @@ class WippixIslandOverlayService : Service() {
         row.visibility = View.VISIBLE
         val startWidth = target.width
         val startHeight = target.height
-        animateSize(startWidth, dp(EXPANDED_WIDTH), startHeight, dp(EXPANDED_HEIGHT), 430L) {
-            row.animate().alpha(1f).setDuration(180).start()
+        mediaControls?.visibility = if (mediaTitle.isNotBlank() && currentTitle.isBlank()) View.VISIBLE else View.GONE
+        animateSize(startWidth, dp(EXPANDED_WIDTH), startHeight, dp(EXPANDED_HEIGHT), 440L) {
+            row.animate().alpha(1f).setDuration(190)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
-        root.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
+        root.animate().scaleX(1f).scaleY(1f).setDuration(220)
+            .setInterpolator(OvershootInterpolator(0.35f)).start()
         if (currentTitle.isNotBlank()) {
             collapseRunnable = Runnable { collapseIsland() }.also { handler.postDelayed(it, NOTIFICATION_DISPLAY_MS) }
         }
@@ -279,7 +365,7 @@ class WippixIslandOverlayService : Service() {
             row.visibility = View.GONE
             compactDot.visibility = View.VISIBLE
         }.start()
-        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 360L)
+        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 390L)
     }
 
     private fun animateSize(fromW: Int, toW: Int, fromH: Int, toH: Int, duration: Long, end: (() -> Unit)? = null) {
@@ -322,6 +408,7 @@ class WippixIslandOverlayService : Service() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         collapseRunnable?.let(handler::removeCallbacks)
@@ -336,10 +423,11 @@ class WippixIslandOverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private const val IDLE_WIDTH = 112
-        private const val IDLE_HEIGHT = 31
-        private const val EXPANDED_WIDTH = 326
-        private const val EXPANDED_HEIGHT = 88
-        private const val NOTIFICATION_DISPLAY_MS = 4800L
+        const val ACTION_SETTINGS_UPDATED = "com.wippix.launcher.ISLAND_SETTINGS_UPDATED"
+        private const val IDLE_WIDTH = 126
+        private const val IDLE_HEIGHT = 37
+        private const val EXPANDED_WIDTH = 340
+        private const val EXPANDED_HEIGHT = 94
+        private const val NOTIFICATION_DISPLAY_MS = 5200L
     }
 }

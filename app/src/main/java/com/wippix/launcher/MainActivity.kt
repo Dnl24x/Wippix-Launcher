@@ -186,6 +186,10 @@ class MainActivity : ComponentActivity() {
     private var updateUi by mutableStateOf(UpdateUiState())
     private var islandNotificationTitle by mutableStateOf("")
     private var islandNotificationText by mutableStateOf("")
+    private var islandMediaTitle by mutableStateOf("")
+    private var islandMediaArtist by mutableStateOf("")
+    private var islandMediaPackage by mutableStateOf("")
+    private var islandMediaPlaying by mutableStateOf(false)
     private var notificationReceiverRegistered = false
     private val notificationReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -195,8 +199,8 @@ class MainActivity : ComponentActivity() {
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var setupRequired by mutableStateOf(false)
     private var iconAppearance by mutableStateOf("Keep Current Icons")
-    private var islandWidthDp by mutableFloatStateOf(112f)
-    private var islandHeightDp by mutableFloatStateOf(31f)
+    private var islandWidthDp by mutableFloatStateOf(126f)
+    private var islandHeightDp by mutableFloatStateOf(37f)
     private var islandOffsetXDp by mutableFloatStateOf(0f)
     private var islandOffsetYDp by mutableFloatStateOf(0f)
     private var appOrder by mutableStateOf(emptyList<String>())
@@ -232,8 +236,12 @@ class MainActivity : ComponentActivity() {
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
         islandNotificationTitle = islandPrefs.getString("island_notification_title", "").orEmpty()
         islandNotificationText = islandPrefs.getString("island_notification_text", "").orEmpty()
-        islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 112f)
-        islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 31f)
+        islandMediaTitle = islandPrefs.getString("island_media_title", "").orEmpty()
+        islandMediaArtist = islandPrefs.getString("island_media_artist", "").orEmpty()
+        islandMediaPackage = islandPrefs.getString("island_media_package", "").orEmpty()
+        islandMediaPlaying = islandPrefs.getBoolean("island_media_playing", false)
+        islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 126f)
+        islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 37f)
         islandOffsetXDp = islandPrefs.getFloat("dynamic_island_x", 0f)
         islandOffsetYDp = islandPrefs.getFloat("dynamic_island_y", 0f)
         appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
@@ -281,6 +289,10 @@ class MainActivity : ComponentActivity() {
                 dynamicIslandEnabled = dynamicIslandEnabled,
                 islandNotificationTitle = islandNotificationTitle,
                 islandNotificationText = islandNotificationText,
+                islandMediaTitle = islandMediaTitle,
+                islandMediaArtist = islandMediaArtist,
+                islandMediaPackage = islandMediaPackage,
+                islandMediaPlaying = islandMediaPlaying,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
                 islandOffsetXDp = islandOffsetXDp,
@@ -340,6 +352,7 @@ class MainActivity : ComponentActivity() {
                     dynamicIslandEnabled = enabled
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putBoolean("dynamic_island_enabled", enabled).apply()
+                    sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
                     if (!enabled) runCatching {
                         stopService(Intent(this, WippixIslandOverlayService::class.java))
                     }
@@ -350,6 +363,7 @@ class MainActivity : ComponentActivity() {
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putFloat("dynamic_island_width", width)
                         .putFloat("dynamic_island_height", height).apply()
+                    sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
                 },
                 onIslandPositionChanged = { x, y ->
                     islandOffsetXDp = x
@@ -357,6 +371,7 @@ class MainActivity : ComponentActivity() {
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putFloat("dynamic_island_x", x)
                         .putFloat("dynamic_island_y", y).apply()
+                    sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(packageName))
                 },
                 onCheckUpdates = ::checkForUpdates,
                 onDownloadUpdate = ::downloadUpdate,
@@ -411,6 +426,10 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         islandNotificationTitle = prefs.getString("island_notification_title", "").orEmpty()
         islandNotificationText = prefs.getString("island_notification_text", "").orEmpty()
+        islandMediaTitle = prefs.getString("island_media_title", "").orEmpty()
+        islandMediaArtist = prefs.getString("island_media_artist", "").orEmpty()
+        islandMediaPackage = prefs.getString("island_media_package", "").orEmpty()
+        islandMediaPlaying = prefs.getBoolean("island_media_playing", false)
     }
 
     override fun onResume() {
@@ -904,6 +923,10 @@ private fun WippixLauncher(
     dynamicIslandEnabled: Boolean,
     islandNotificationTitle: String,
     islandNotificationText: String,
+    islandMediaTitle: String,
+    islandMediaArtist: String,
+    islandMediaPackage: String,
+    islandMediaPlaying: Boolean,
     islandWidthDp: Float,
     islandHeightDp: Float,
     islandOffsetXDp: Float,
@@ -1053,6 +1076,10 @@ private fun WippixLauncher(
                     dynamicIslandEnabled = dynamicIslandEnabled,
                     islandNotificationTitle = islandNotificationTitle,
                     islandNotificationText = islandNotificationText,
+                    islandMediaTitle = islandMediaTitle,
+                    islandMediaArtist = islandMediaArtist,
+                    islandMediaPackage = islandMediaPackage,
+                    islandMediaPlaying = islandMediaPlaying,
                     islandWidthDp = islandWidthDp,
                     islandHeightDp = islandHeightDp,
                     islandOffsetXDp = islandOffsetXDp,
@@ -1091,6 +1118,7 @@ private fun IOSHomeScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, dynamicIslandEnabled: Boolean,
     islandNotificationTitle: String, islandNotificationText: String,
+    islandMediaTitle: String, islandMediaArtist: String, islandMediaPackage: String, islandMediaPlaying: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     appOrder: List<String>, dockPackages: List<String>, homeFolders: List<HomeFolder>,
@@ -1317,8 +1345,10 @@ private fun IOSHomeScreen(
                 DynamicIslandPill(
                     islandWidthDp, islandHeightDp,
                     Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp),
-                    activityTitle = islandNotificationTitle,
-                    activityText = islandNotificationText
+                    activityTitle = islandNotificationTitle.ifBlank { islandMediaTitle },
+                    activityText = islandNotificationText.ifBlank {
+                        if (islandMediaArtist.isBlank()) "" else if (islandMediaPlaying) islandMediaArtist else "$islandMediaArtist · Paused"
+                    }
                 )
             }
         }
@@ -2755,12 +2785,12 @@ private fun DynamicIslandSettingsScreen(
                     Text("Width", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandWidthDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                 }
-                Slider(value = islandWidthDp, onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 88f..150f)
+                Slider(value = islandWidthDp, onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 112f..160f)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Height", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                 }
-                Slider(value = islandHeightDp, onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 23f..40f)
+                Slider(value = islandHeightDp, onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 30f..46f)
                 Text("Position · horizontal", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -2812,40 +2842,64 @@ private fun DynamicIslandSettingsScreen(
 
 @Composable
 private fun DynamicIslandPill(
-    widthDp: Float = 112f,
-    heightDp: Float = 31f,
+    widthDp: Float = 126f,
+    heightDp: Float = 37f,
     modifier: Modifier = Modifier,
     activityTitle: String = "",
     activityText: String = ""
 ) {
-    val islandShape = RoundedCornerShape(50)
     val active = activityTitle.isNotBlank()
     val displayWidth by androidx.compose.animation.core.animateDpAsState(
-        if (active) maxOf(widthDp, 190f).dp else widthDp.dp, tween(260), label = "island-activity-width"
+        if (active) maxOf(widthDp, 218f).dp else widthDp.dp,
+        tween(420, easing = FastOutSlowInEasing), label = "island-width"
     )
     val displayHeight by androidx.compose.animation.core.animateDpAsState(
-        if (active) maxOf(heightDp, 43f).dp else heightDp.dp, tween(260), label = "island-activity-height"
+        if (active) maxOf(heightDp, 48f).dp else heightDp.dp,
+        tween(360, easing = FastOutSlowInEasing), label = "island-height"
     )
-    Box(modifier.width(displayWidth).height(displayHeight)
-        .graphicsLayer { shape = islandShape; shadowElevation = 7.dp.toPx(); clip = true }
-        .background(Color.Black, islandShape)
-        .border(1.dp, Color(0xFF292B30), islandShape)) {
+    val pulse by rememberInfiniteTransition(label = "island-idle-pulse").animateFloat(
+        initialValue = 0.42f, targetValue = 0.82f,
+        animationSpec = infiniteRepeatable(tween(1450, easing = LinearEasing), RepeatMode.Reverse),
+        label = "island-lens-pulse"
+    )
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier.width(displayWidth).height(displayHeight)
+            .animateContentSize(tween(300, easing = FastOutSlowInEasing))
+             .shadow(8.dp, shape).clip(shape)
+            .background(Color.Black, shape)
+            .border(1.dp, Color(0xFF303238), shape)
+    ) {
+        Box(Modifier.fillMaxSize().border(0.7.dp, Color(0x18FFFFFF), shape))
         if (active) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF4CD964)))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                    Text(activityTitle, color = Color.White, fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (activityText.isNotBlank()) {
-                        Text(activityText, color = Color(0xFFD5D7DC), fontSize = 8.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(Modifier.size(29.dp).clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF25272C)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Notifications, contentDescription = null,
+                        tint = Color(0xFFE9EBF0), modifier = Modifier.size(16.dp))
                 }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                    Text(activityTitle, color = Color.White, fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (activityText.isNotBlank()) Text(activityText, color = Color(0xFFB9BBC2),
+                        fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF70DFA2)))
             }
         } else {
-            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.68f).height(1.dp)
-                .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0x553F4147), Color.Transparent))))
+            Row(Modifier.align(Alignment.CenterEnd).padding(end = 13.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF15171B)))
+                Box(Modifier.size(9.dp).clip(CircleShape)
+                    .background(Color(0xFF111318))
+                    .border(1.dp, Color(0xFF353941), CircleShape))
+                Box(Modifier.size(3.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = pulse * 0.22f)))
+            }
         }
     }
 }
