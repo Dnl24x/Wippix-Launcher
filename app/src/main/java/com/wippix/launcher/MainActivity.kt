@@ -1627,37 +1627,20 @@ private fun IOSHomeScreen(
             enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 }
         ) {
-            LiquidGlassPanel(Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(18.dp)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(Modifier.weight(1f).clickable(onClick = onOpenSettings), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Icon(Icons.Default.Settings, contentDescription = "Wippix Settings", tint = Color.White, modifier = Modifier.size(20.dp))
-                    Text("Wippix Settings", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            LiquidGlassPanel(Modifier.fillMaxWidth().height(66.dp), RoundedCornerShape(21.dp), dockStyle = true) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                    EditTrayAction(Icons.Default.Settings, "Settings", onOpenSettings, Modifier.weight(1.2f))
+                    EditTrayAction(Icons.Default.Tune, "Controls", onOpenControlCentre, Modifier.weight(1f))
+                    EditTrayAction(Icons.Default.GridView, "Grid", { showGridSettings = true }, Modifier.weight(0.9f))
+                    EditTrayAction(Icons.Default.ViewCarousel, "Pages", { showPageManager = true }, Modifier.weight(0.9f))
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(15.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF4DA3FF), Color(0xFF0878F9))))
+                        .border(1.dp, Color(0x88FFFFFF), RoundedCornerShape(15.dp))
+                        .clickable { editing = false }, contentAlignment = Alignment.Center) {
+                        Text("Done", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
-                Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
-                    .clickable(onClick = onOpenControlCentre).padding(horizontal = 9.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Tune, contentDescription = "Control Centre", tint = Color.White, modifier = Modifier.size(17.dp))
-                }
-                Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
-                    .clickable { showGridSettings = true }.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.GridView, contentDescription = "Customize grid", tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text("Grid", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Row(Modifier.clip(CircleShape).background(Color(0x35FFFFFF))
-                    .clickable { showPageManager = true }.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.ViewCarousel, contentDescription = "Manage pages", tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text("Pages", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Box(Modifier.clip(CircleShape).background(Color(0xFF0A84FF)).clickable { editing = false }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
             }
         }
 
@@ -2010,6 +1993,20 @@ private fun IOSFolderIcon(
 
 
 @Composable
+private fun EditTrayAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    LiquidGlassPanel(modifier.fillMaxHeight().padding(horizontal = 2.dp).clickable(onClick = onClick),
+        RoundedCornerShape(15.dp), dockStyle = true) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.height(3.dp))
+            Text(label, color = Color(0xF2FFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+@Composable
 private fun HomeWidgetsSection(
     host: AppWidgetHost,
     widgetIds: List<Int>,
@@ -2021,48 +2018,155 @@ private fun HomeWidgetsSection(
     val context = LocalContext.current
     val manager = remember(context) { AppWidgetManager.getInstance(context) }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            SmartWidgetCard(Modifier.weight(1f), "Weather", listOf("Weather", "Maps", "Battery")) {
+                openSmartWidget(context, it)
+            }
+            SmartWidgetCard(Modifier.weight(1f), "Calendar", listOf("Calendar", "Maps", "Weather")) {
+                openSmartWidget(context, it)
+            }
+        }
         widgetIds.forEach { widgetId ->
             val provider = remember(widgetId) { manager.getAppWidgetInfo(widgetId) }
             if (provider != null) {
                 LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
                     Box(Modifier.fillMaxWidth().padding(6.dp)) {
-                    AndroidView(
-                        factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
-                        modifier = Modifier.fillMaxWidth()
-                            .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(230).dp)
-                    )
-                    if (editing) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp)
+                        AndroidView(
+                            factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
+                            modifier = Modifier.fillMaxWidth()
+                                .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(230).dp)
+                        )
+                        if (editing) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp)
                                 .clip(CircleShape).background(Color(0xE522242A))
-                                .clickable { onRemoveWidget(widgetId) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Remove widget",
-                                tint = Color.White, modifier = Modifier.size(15.dp))
+                                .clickable { onRemoveWidget(widgetId) }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove widget",
+                                    tint = Color.White, modifier = Modifier.size(15.dp))
+                            }
                         }
                     }
-                }
                 }
             }
         }
         if (editing) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp))
-                    .background(Color(0x35FFFFFF))
-                    .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(17.dp))
-                    .clickable(onClick = onAddWidget)
-                    .padding(horizontal = 13.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White,
-                    modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(7.dp))
-                Text("Add Android Widget", color = Color.White, fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold)
+            LiquidGlassPanel(Modifier.fillMaxWidth().height(45.dp).clickable(onClick = onAddWidget),
+                RoundedCornerShape(16.dp), dockStyle = true) {
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Add Android Widget", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SmartWidgetCard(
+    modifier: Modifier,
+    initialWidget: String,
+    widgets: List<String>,
+    onOpen: (String) -> Unit
+) {
+    var selectedIndex by remember(initialWidget) {
+        mutableIntStateOf(widgets.indexOf(initialWidget).coerceAtLeast(0))
+    }
+    val selected = widgets[selectedIndex.coerceIn(widgets.indices)]
+    val context = LocalContext.current
+    val batteryPercent = remember {
+        runCatching {
+            val battery = context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+            battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        }.getOrDefault(-1)
+    }
+    val today = remember {
+        SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date())
+    }
+    LiquidGlassPanel(
+        modifier.height(112.dp).pointerInput(selectedIndex) {
+            var distance = 0f
+            detectVerticalDragGestures(
+                onVerticalDrag = { change, amount -> distance += amount; change.consume() },
+                onDragEnd = {
+                    if (distance > 18.dp.toPx()) selectedIndex = (selectedIndex + 1) % widgets.size
+                    else if (distance < -18.dp.toPx()) selectedIndex = (selectedIndex - 1 + widgets.size) % widgets.size
+                    distance = 0f
+                },
+                onDragCancel = { distance = 0f }
+            )
+        }.clickable { onOpen(selected) },
+        RoundedCornerShape(22.dp), dockStyle = true
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                AnimatedContent(targetState = selected, label = "smart-widget-icon") { item ->
+                    Icon(
+                        when (item) {
+                            "Weather" -> Icons.Default.WbSunny
+                            "Maps" -> Icons.Default.Map
+                            "Calendar" -> Icons.Default.CalendarToday
+                            else -> Icons.Default.BatteryChargingFull
+                        },
+                        contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text("${selectedIndex + 1}/${widgets.size}", color = Color(0xBFFFFFFF),
+                    fontSize = 9.sp, fontWeight = FontWeight.Medium)
+            }
+            AnimatedContent(
+                targetState = selected,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + slideInVertically(tween(210)) { it / 3 }) togetherWith
+                        (fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 4 })
+                },
+                label = "smart-widget-content"
+            ) { item ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    when (item) {
+                        "Weather" -> {
+                            Text("Weather", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Tap for local forecast", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        "Maps" -> {
+                            Text("Nearby places", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Google Maps", color = Color(0xDDEEF2F8), fontSize = 9.sp)
+                        }
+                        "Calendar" -> {
+                            Text(today, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Open your calendar", color = Color(0xDDEEF2F8), fontSize = 9.sp)
+                        }
+                        else -> {
+                            Text(if (batteryPercent in 0..100) "$batteryPercent% battery" else "Battery",
+                                color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Device status", color = Color(0xDDEEF2F8), fontSize = 9.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun openSmartWidget(context: Context, widget: String) {
+    val intent = when (widget) {
+        "Maps" -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=nearby"))
+            .setPackage("com.google.android.apps.maps")
+        "Calendar" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
+        else -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=weather"))
+    }
+    try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+        val fallback = when (widget) {
+            "Maps" -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=nearby"))
+            "Calendar" -> Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time"))
+            else -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=weather"))
+        }
+        runCatching { context.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
 
