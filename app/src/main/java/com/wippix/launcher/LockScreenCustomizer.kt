@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
+import android.widget.Toast
 import org.json.JSONArray
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -427,8 +428,20 @@ private fun LockNotificationCard(title: String, message: String, fullScreen: Boo
 
 @Composable
 private fun LockShortcut(label: String, fullScreen: Boolean = false) {
+    val context = LocalContext.current
     Box(Modifier.size(if (fullScreen) 54.dp else 42.dp).clip(CircleShape)
-        .background(Color(0x3AFFFFFF)).border(1.dp, Color(0x77FFFFFF), CircleShape),
+        .background(Color(0x3AFFFFFF)).border(1.dp, Color(0x77FFFFFF), CircleShape)
+        .clickable {
+            val intent = when (label) {
+                "Camera" -> Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                "Timer" -> Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, 60)
+                    .putExtra(AlarmClock.EXTRA_MESSAGE, "Wippix timer").putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                "Voice Memos" -> Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION)
+                else -> null
+            }
+            if (intent != null) runCatching { context.startActivity(intent) }
+            else Toast.makeText(context, "Use Android Quick Settings for the flashlight", Toast.LENGTH_SHORT).show()
+        },
         contentAlignment = Alignment.Center) {
         Text(when (label) {
             "Flashlight" -> "◉"
