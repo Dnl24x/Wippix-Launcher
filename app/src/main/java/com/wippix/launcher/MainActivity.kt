@@ -1497,7 +1497,7 @@ private fun IOSHomeScreen(
                         )
                     }
                 }
-                AnimatedVisibility(visible = editing, modifier = Modifier.align(Alignment.TopEnd),
+                this@Column.AnimatedVisibility(visible = editing, modifier = Modifier.align(Alignment.TopEnd),
                     enter = fadeIn(tween(160)) + slideInHorizontally(tween(180)) { it / 2 },
                     exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { it / 2 }) {
                     Row(Modifier.clip(CircleShape).background(Color(0xFF0A84FF))
