@@ -1611,13 +1611,39 @@ private fun IOSHomeScreen(
             }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            repeat(pageCount) { index ->
-                Box(Modifier.width(24.dp).height(30.dp)
-                    .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() },
-                    contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(if (page == index) 7.dp else 5.dp).clip(CircleShape)
-                        .background(if (page == index) Color.White else Color(0x77FFFFFF)))
+        LiquidGlassPanel(
+            Modifier.wrapContentWidth().height(30.dp),
+            RoundedCornerShape(50),
+            dockStyle = true
+        ) {
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(pageCount) { index ->
+                    val active = page == index
+                    val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = if (active) 13.dp else 5.dp,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        label = "home-page-indicator-width"
+                    )
+                    val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (active) 1f else 0.48f,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "home-page-indicator-alpha"
+                    )
+                    Box(
+                        Modifier.width(20.dp).height(20.dp)
+                            .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier.width(indicatorWidth).height(5.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = indicatorAlpha))
+                        )
+                    }
                 }
             }
         }
