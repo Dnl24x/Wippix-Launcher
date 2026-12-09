@@ -93,13 +93,13 @@ class WippixNotificationListenerService : NotificationListenerService() {
             registerReceiver(mediaControlReceiver, filter)
         }
         mediaReceiverRegistered = true
-        refreshActiveMedia()
         runCatching {
-            activeNotifications
-                ?.filterNot { it.packageName == packageName }
-                ?.maxByOrNull { it.postTime }
-                ?.let { onNotificationPosted(it) }
+            activeNotifications.orEmpty()
+                .filterNot { it.packageName == packageName }
+                .sortedBy { it.postTime }
+                .forEach { storeNotification(it, refreshMedia = false) }
         }
+        refreshActiveMedia()
     }
 
     override fun onListenerDisconnected() {
@@ -183,6 +183,10 @@ class WippixNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        storeNotification(sbn, refreshMedia = true)
+    }
+
+    private fun storeNotification(sbn: StatusBarNotification, refreshMedia: Boolean) {
         if (sbn.packageName == packageName) return
         val extras = sbn.notification.extras ?: return
         val notification = sbn.notification
@@ -258,7 +262,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
             .putString("notification_history", bounded.toString())
             .apply()
         sendIslandUpdate()
-        refreshActiveMedia()
+        if (refreshMedia) refreshActiveMedia()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
