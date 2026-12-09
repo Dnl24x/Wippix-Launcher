@@ -1,5 +1,7 @@
 package com.wippix.launcher
 
+// Build verification: update completion callback now routes through the activity.
+
 import android.Manifest
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetHost
