@@ -181,7 +181,7 @@ internal fun SetupWizardOverlay(
                             Spacer(Modifier.size(48.dp, 1.dp))
                         }
                         LiquidGlassPanel(
-                            Modifier.height(52.dp).widthIn(min = 142.dp).clip(CircleShape)
+                            Modifier.size(142.dp, 52.dp).clip(CircleShape)
                                 .clickable { step = (step + 1).coerceAtMost(4) },
                             CircleShape,
                             dockStyle = true
