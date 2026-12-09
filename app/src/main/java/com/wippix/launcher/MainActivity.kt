@@ -322,7 +322,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onSetupFinished = { iconChoice, themeChoice, islandChoice ->
                     islandPrefs.edit()
-                        .putString("setup_completed_version", "0.3.5")
+                        .putString("setup_completed_version", "0.4.0")
                         .putString("icon_appearance_choice", iconChoice)
                         .putString("settings_theme", themeChoice)
                         .putBoolean("dynamic_island_enabled", islandChoice)
@@ -836,19 +836,18 @@ class MainActivity : ComponentActivity() {
                         " $it source file(s) changed since your installed build."
                     } ?: " Source-file comparison wasn't available."
                     val updateMessage = if (cachedUpdate != null)
-                        "Wippix ${release.versionName} is downloaded and ready to install. $integrityReport.$skippedNote$changedFilesNote"
+                        "Wippix ${release.versionName} is downloaded and ready. $integrityReport.$skippedNote$changedFilesNote"
                     else
                         "Wippix ${release.versionName} is available. $integrityReport.$skippedNote$changedFilesNote"
                     updateUi = UpdateUiState(
-                        message = if (cachedUpdate != null) "Preparing the downloaded update…" else "Preparing your Wippix update…",
-                        isBusy = true,
+                        message = updateMessage,
+                        isBusy = false,
                         updateAvailable = true,
                         apkUrl = release.apkUrl,
                         downloadedFilePath = cachedUpdate?.absolutePath,
                         downloadProgress = if (cachedUpdate != null) 100 else 0,
-                        updateFlowActive = true
+                        updateFlowActive = false
                     )
-                    if (cachedUpdate != null) installUpdate() else downloadUpdate()
                 } else {
                     updateUi = UpdateUiState(message = "You're already on the latest version. $integrityReport; release history is up to date.")
                 }
@@ -3105,8 +3104,17 @@ private fun SettingsScreen(
             .toList()
             .sortedByDescending { (_, group) -> group.maxOfOrNull { it.optLong("posted_at") } ?: 0L }
     }
-    val actionLabel = if (updateState.isBusy) "Updating Wippix…" else "Check for Updates"
-    val action = onCheckUpdates
+    val actionLabel = when {
+        updateState.isBusy -> "Checking for updates…"
+        updateState.updateAvailable && updateState.downloadedFilePath != null -> "Install Wippix 0.4.0"
+        updateState.updateAvailable -> "Download & Install Wippix 0.4.0"
+        else -> "Check for Updates"
+    }
+    val action = when {
+        updateState.updateAvailable && updateState.downloadedFilePath != null -> onInstallUpdate
+        updateState.updateAvailable -> onDownloadUpdate
+        else -> onCheckUpdates
+    }
 
     Box(Modifier.fillMaxSize().background(if (settingsDark) Color(0xFF101216) else Color(0xFFF2F2F7))) {
         if (showUpdatesPage) {
@@ -3164,11 +3172,7 @@ private fun SettingsScreen(
                                 .background(if (updateState.isBusy) Color(0xFF526B91) else Color(0xFF1677F8))
                                 .clickable(enabled = !updateState.isBusy, onClick = action),
                                 contentAlignment = Alignment.Center) {
-                                Text(when {
-                                    updateState.isBusy -> "Updating Wippix…"
-                                    updateState.updateAvailable -> "Update in progress…"
-                                    else -> "Check for Updates"
-                                }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text(actionLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                             if (updateState.message != "Check GitHub for the latest Wippix version.") {
                                 Text(updateState.message,
@@ -3176,8 +3180,13 @@ private fun SettingsScreen(
                                     fontSize = 12.sp, lineHeight = 17.sp)
                             }
                             if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
-                                Text("Wippix downloads and verifies updates automatically. Android will show its secure installation confirmation.",
-                                    color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp)
+                                Text(
+                                    if (updateState.downloadedFilePath != null)
+                                        "The verified update is ready. Tap Install Wippix 0.4.0 to open Android's secure installer."
+                                    else
+                                        "Tap Download & Install Wippix 0.4.0 to download, verify and prepare the update. Android will ask you to confirm installation.",
+                                    color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp
+                                )
                             }
                         }
                     }
@@ -3943,7 +3952,7 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                                 val id = findFlashCamera()
                                 if (id != null) {
                                     val max = runCatching { cameraManager.getCameraCharacteristics(id)
-                                        .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAX_LEVEL) ?: 1 }.getOrDefault(1)
+                                        .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1 }.getOrDefault(1)
                                     setTorchLevel((value * max).toInt().coerceIn(1, max))
                                 }
                             },
@@ -4777,12 +4786,15 @@ private fun SpotlightSearchScreen(
         contacts = if (!contactsAllowed || q.length < 2) emptyList() else withContext(Dispatchers.IO) {
             runCatching {
                 val result = mutableListOf<SpotlightContact>()
-                val c = android.provider.ContactsContract.Contacts
-                context.contentResolver.query(c.CONTENT_URI, arrayOf(c._ID, c.LOOKUP_KEY, c.DISPLAY_NAME),
-                    c.DISPLAY_NAME + " LIKE ?", arrayOf("%$q%"), c.DISPLAY_NAME + " COLLATE NOCASE ASC")?.use { cursor ->
-                    val id = cursor.getColumnIndexOrThrow(c._ID)
-                    val key = cursor.getColumnIndexOrThrow(c.LOOKUP_KEY)
-                    val name = cursor.getColumnIndexOrThrow(c.DISPLAY_NAME)
+                val contactsUri = android.provider.ContactsContract.Contacts.CONTENT_URI
+                val idColumn = android.provider.ContactsContract.Contacts._ID
+                val lookupColumn = android.provider.ContactsContract.Contacts.LOOKUP_KEY
+                val nameColumn = android.provider.ContactsContract.Contacts.DISPLAY_NAME
+                context.contentResolver.query(contactsUri, arrayOf(idColumn, lookupColumn, nameColumn),
+                    "$nameColumn LIKE ?", arrayOf("%$q%"), "$nameColumn COLLATE NOCASE ASC")?.use { cursor ->
+                    val id = cursor.getColumnIndexOrThrow(idColumn)
+                    val key = cursor.getColumnIndexOrThrow(lookupColumn)
+                    val name = cursor.getColumnIndexOrThrow(nameColumn)
                     while (cursor.moveToNext() && result.size < 6) result += SpotlightContact(cursor.getLong(id), cursor.getString(key).orEmpty(), cursor.getString(name).orEmpty())
                 }
                 result

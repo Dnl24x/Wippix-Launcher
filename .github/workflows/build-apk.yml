@@ -6,7 +6,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher improvements and bug fixes."
+        default: "Wippix Launcher 0.4.0: launcher refinements, update controls and reliability fixes."
         type: string
 
 permissions:
@@ -85,8 +85,8 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.3.5-build-${{ github.run_number }}
-          name: Wippix Launcher 0.3.5 (build ${{ github.run_number }})
+          tag_name: v0.4.0-build-${{ github.run_number }}
+          name: Wippix Launcher 0.4.0 (build ${{ github.run_number }})
           body: |
             ${{ inputs.release_notes }}
 
