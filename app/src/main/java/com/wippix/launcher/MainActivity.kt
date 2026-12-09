@@ -1165,15 +1165,15 @@ private fun IOSHomeScreen(
     }
     val dockApps = dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(4)
 
-    fun moveAppToPage(packageName: String, destinationPage: Int) {
-        val target = gridEntries.firstOrNull { it.app?.packageName == packageName } ?: return
-        val currentPage = effectivePageAssignments[entryKey(target)] ?: 0
+    fun moveHomeEntryToPage(key: String, destinationPage: Int) {
+        val target = gridEntries.firstOrNull { entryKey(it) == key } ?: return
+        val currentPage = effectivePageAssignments[key] ?: 0
         if (currentPage == destinationPage || destinationPage !in 0 until pageCount) return
         val capacity = if (destinationPage == 0) firstPageCapacity else laterPageCapacity
-        val occupied = entriesByPage[destinationPage].orEmpty().count { it.app?.packageName != packageName }
+        val occupied = entriesByPage[destinationPage].orEmpty().count { entryKey(it) != key }
         if (occupied >= capacity) return
         val updated = effectivePageAssignments.toMutableMap()
-        updated[packageName] = destinationPage
+        updated[key] = destinationPage
         onHomePageAssignmentsChanged(updated)
     }
 
@@ -1213,7 +1213,7 @@ private fun IOSHomeScreen(
             it.key.startsWith("page:") && it.value.contains(dropPoint)
         }?.key?.removePrefix("page:")?.toIntOrNull()
         if (pageTarget != null) {
-            moveAppToPage(packageName, pageTarget)
+            moveHomeEntryToPage(packageName, pageTarget)
             return
         }
         if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.contains(dropPoint)) {
@@ -1591,16 +1591,26 @@ private fun IOSHomeScreen(
                         }
                     }
                 }
-                Text("MOVE APPS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Text("MOVE APPS & FOLDERS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                 gridEntries.forEach { entry ->
-                    val app = entry.app ?: return@forEach
-                    val currentPage = effectivePageAssignments[app.packageName] ?: 0
+                    val key = entryKey(entry)
+                    val app = entry.app
+                    val folder = entry.folder
+                    val itemName = app?.label ?: folder?.name ?: "Folder"
+                    val currentPage = effectivePageAssignments[key] ?: 0
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color(0x22FFFFFF))
                         .padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(32.dp),
-                                colorFilter = wippixIconColorFilter(LocalWippixIconAppearance.current))
-                            Text(app.label, color = Color.White, fontSize = 12.sp, maxLines = 1,
+                            if (app != null) {
+                                Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(32.dp),
+                                    colorFilter = wippixIconColorFilter(LocalWippixIconAppearance.current))
+                            } else {
+                                Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(Color(0x30FFFFFF)),
+                                    contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Folder, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                                }
+                            }
+                            Text(itemName, color = Color.White, fontSize = 12.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text("Page ${currentPage + 1}", color = Color(0xDDEEF2F8), fontSize = 10.sp)
                         }
@@ -1612,7 +1622,7 @@ private fun IOSHomeScreen(
                                 Box(Modifier.clip(CircleShape)
                                     .background(if (destination == currentPage) Color(0xFF0A84FF) else Color(0x35FFFFFF))
                                     .border(1.dp, if (destination == currentPage) Color(0xFF80B8FF) else Color(0x40FFFFFF), CircleShape)
-                                    .clickable(enabled = !full) { moveAppToPage(app.packageName, destination) }
+                                    .clickable(enabled = !full) { moveHomeEntryToPage(key, destination) }
                                     .padding(horizontal = 11.dp, vertical = 6.dp)) {
                                     Text("${destination + 1}", color = if (full) Color(0x66FFFFFF) else Color.White,
                                         fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
