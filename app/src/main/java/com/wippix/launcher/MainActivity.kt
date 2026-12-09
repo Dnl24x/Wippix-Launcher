@@ -3022,6 +3022,9 @@ private fun DynamicIslandSettingsScreen(
     onPositionChange: (Float, Float) -> Unit, onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val dark = LocalWippixSettingsDark.current
+    val primary = if (dark) Color.White else Color(0xFF17181C)
+    val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
     var previewExpandedWidth by remember(islandExpandedWidthDp) { mutableFloatStateOf(islandExpandedWidthDp) }
     var previewExpandedHeight by remember(islandExpandedHeightDp) { mutableFloatStateOf(islandExpandedHeightDp) }
     val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
@@ -3034,10 +3037,10 @@ private fun DynamicIslandSettingsScreen(
             verticalAlignment = Alignment.CenterVertically) {
             DesktopLiquidGlassSample(wallpaper)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("WIPPIX DESKTOP MATERIAL", color = Color(0xEFFFFFFF), fontSize = 9.sp,
+                Text("WIPPIX DESKTOP MATERIAL", color = primary, fontSize = 9.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                Text("Liquid Glass", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text("Clear surface · optical rim · cool reflections", color = Color(0xDDEEF2F8),
+                Text("Liquid Glass", color = primary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Clear surface · optical rim · cool reflections", color = secondary,
                     fontSize = 10.sp, lineHeight = 14.sp)
             }
         }
@@ -3052,15 +3055,15 @@ private fun DynamicIslandSettingsScreen(
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text("WIPPIX SETTINGS", color = Color(0xDDEEF2F8), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Dynamic Island", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+                Text("WIPPIX SETTINGS", color = secondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Dynamic Island", color = primary, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
         IOSSettingsGroup {
             Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("Enable Dynamic Island", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("One saved design across Wippix, other apps and supported system screens.", color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("Enable Dynamic Island", color = primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("One saved design across Wippix, other apps and supported system screens.", color = secondary, fontSize = 11.sp, lineHeight = 15.sp)
                 }
                 Switch(checked = enabled, onCheckedChange = onEnabledChange)
             }
@@ -3068,19 +3071,19 @@ private fun DynamicIslandSettingsScreen(
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Width", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Text("${islandWidthDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    Text("Width", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("${islandWidthDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
                 Slider(value = islandWidthDp, onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 112f..160f)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Height", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Text("${islandHeightDp.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    Text("Height", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("${islandHeightDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
                 Slider(value = islandHeightDp, onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 30f..46f)
-                Text("Stretched width · preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("Stretched width · preview", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Expanded width", color = Color(0xDDEEF2F8), fontSize = 11.sp)
-                    Text("${previewExpandedWidth.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    Text("Expanded width", color = secondary, fontSize = 11.sp)
+                    Text("${previewExpandedWidth.toInt()} dp", color = secondary, fontSize = 11.sp)
                 }
                 Slider(
                     value = previewExpandedWidth,
@@ -3088,10 +3091,10 @@ private fun DynamicIslandSettingsScreen(
                     onValueChangeFinished = { onExpandedSizeChange(previewExpandedWidth, previewExpandedHeight) },
                     valueRange = 218f..420f
                 )
-                Text("Stretched height · preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("Stretched height · preview", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Expanded height", color = Color(0xDDEEF2F8), fontSize = 11.sp)
-                    Text("${previewExpandedHeight.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                    Text("Expanded height", color = secondary, fontSize = 11.sp)
+                    Text("${previewExpandedHeight.toInt()} dp", color = secondary, fontSize = 11.sp)
                 }
                 Slider(
                     value = previewExpandedHeight,
@@ -3110,20 +3113,20 @@ private fun DynamicIslandSettingsScreen(
                     )
                 }
                 Text("This preview changes while you drag. The real Dynamic Island updates only when you release the slider.",
-                    color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
-                Text("Position · horizontal", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
+                Text("Position · horizontal", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
-                Text("Position · vertical", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -80f..45f)
-                Text("The island above moves in real time as you adjust these controls. Changes are saved automatically.",
-                    color = Color(0xDDEEF2F8), fontSize = 11.sp, lineHeight = 16.sp)
+                Text("Position · vertical", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -180f..100f)
+                Text("Vertical range: 180 dp higher to 100 dp lower. The island moves without changing its size.",
+                    color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
             }
         }
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("ACTIVITIES", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                Text("ACTIVITIES", color = primary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                 Text("Allow notification access to show supported notification and media activity inside the black Dynamic Island while Wippix is open. Notification content stays on this device.",
-                    color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 18.sp)
+                    color = secondary, fontSize = 12.sp, lineHeight = 18.sp)
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF0A84FF))
                     .clickable {
@@ -3135,7 +3138,7 @@ private fun DynamicIslandSettingsScreen(
                     Icon(Icons.Default.NotificationsActive, contentDescription = null,
                         tint = Color.White, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Open Notification Access Settings", color = Color.White,
+                    Text("Open Notification Access Settings", color = primary,
                         fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -3149,7 +3152,7 @@ private fun DynamicIslandSettingsScreen(
                     Icon(Icons.Default.Layers, contentDescription = null,
                         tint = Color.White, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Enable Wippix Accessibility Overlay", color = Color.White,
+                    Text("Enable Wippix Accessibility Overlay", color = primary,
                         fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text("Enable this accessibility service to keep the same island above apps and on supported lock-screen and system surfaces. Wippix does not read screen content.",
