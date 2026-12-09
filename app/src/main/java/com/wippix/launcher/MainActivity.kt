@@ -1218,6 +1218,7 @@ private fun WippixLauncher(
                 )
                 "lock-screen" -> LockScreenCustomizer(
                     wallpaper = wallpaper,
+                    onPickWallpaper = onPickWallpaper,
                     onBack = { showLockScreenSettings = false }
                 )
                 "customize-icons" -> CustomizeIconsScreen(
