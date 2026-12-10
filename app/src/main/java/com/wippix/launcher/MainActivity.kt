@@ -1469,7 +1469,7 @@ private fun IOSHomeScreen(
     var showGridSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val gridPrefs = remember(context) { context.getSharedPreferences("wippix_settings", android.content.Context.MODE_PRIVATE) }
-    var dockIconSize by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_icon_size", 55f).coerceIn(42f, 58f)) }
+    var dockIconSize by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_icon_size", 57f).coerceIn(42f, 58f)) }
     var dockSpacing by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_spacing", 5f).coerceIn(0f, 10f)) }
     var dockOpacity by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_opacity", 0.92f).coerceIn(0.55f, 1f)) }
     var dockCorner by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
@@ -2577,7 +2577,7 @@ private fun IOSAppIcon(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
-            val homeIconSize = if (hideLabel) 59.dp else 53.dp
+            val homeIconSize = if (hideLabel) 61.dp else 56.dp
             val iconShape = RoundedCornerShape(if (iOSInspiredIcons) homeIconSize * 0.22f else 7.dp)
             if (iconAppearance == "Clear Glass") {
                 Box(Modifier.size(homeIconSize).shadow(9.dp, iconShape).clip(iconShape)
@@ -2609,7 +2609,7 @@ private fun IOSAppIcon(
                 }
             }
         }
-        if (!hideLabel) Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1,
+        if (!hideLabel) Text(app.label, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
     }
@@ -4347,7 +4347,11 @@ private val DesktopGlassShaderSource = """
         float2 paneOffset = (aspectP * 0.0085 + liquidFlow) * glassPower;
         half3 background = backdrop.eval(screenPixel + paneOffset * resolution.y).rgb;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
+        half3 refractedRed = backdrop.eval(screenPixel + edgeOffset + float2(0.7, 0.0) * glassPower).rgb;
+        half3 refractedBlue = backdrop.eval(screenPixel + edgeOffset - float2(0.7, 0.0) * glassPower).rgb;
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
+        color.r = mix(color.r, refractedRed.r, inside * bevelProfile * 0.18);
+        color.b = mix(color.b, refractedBlue.b, inside * bevelProfile * 0.18);
 
         float bodyAmount = inside * mix(0.018, 0.082, glassOpacity);
         half3 glassTint = half3(tintColor.x, tintColor.y, tintColor.z);
@@ -4357,9 +4361,12 @@ private val DesktopGlassShaderSource = """
         float paneSweep = exp(-pow((aspectP.x * 0.72 + aspectP.y * 0.48 + 0.20 + sin(time * 0.18) * 0.035) / 0.24, 2.0))
             * exp(-pow((aspectP.y - 0.14) / 0.58, 2.0));
         float liquidRidge = 1.0 - smoothstep(0.08, 0.72, abs(waveA * 0.48 + waveB * 0.34 + waveC * 0.18));
+        float caustic = exp(-pow((aspectP.x * 0.38 - aspectP.y * 0.74 + sin(time * 0.31) * 0.025) / 0.18, 2.0))
+            * exp(-pow((aspectP.y - 0.12) / 0.52, 2.0));
         color += half3(0.62, 0.76, 0.88) * reflection * inside * mix(0.045, 0.11, glassOpacity);
         color += half3(0.78, 0.88, 1.0) * paneSweep * inside * mix(0.08, 0.20, glassOpacity);
         color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.075;
+        color += half3(0.48, 0.72, 1.00) * caustic * inside * 0.045;
 
         float rim = (1.0 - smoothstep(aa, aa + 0.0028, abs(d))) * inside;
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
@@ -4384,8 +4391,18 @@ internal fun LiquidGlassPanel(
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    // The desktop Lens Test is static; avoid a permanent animation per glass panel.
-    val liquidTime = 0f
+    val liquidTransition = rememberInfiniteTransition(label = "liquid-glass-flow")
+    val liquidTimeState: State<Float> = if (dockStyle) {
+        liquidTransition.animateFloat(
+            0f,
+            6.28318f,
+            infiniteRepeatable(tween(9000, easing = LinearEasing), repeatMode = RepeatMode.Restart),
+            label = "liquid-glass-time"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+    val liquidTime = liquidTimeState.value
     val glassPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val glassOpacity = glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)
     val glassTint = glassPrefs.getString("glass_tint", "cool").orEmpty()
