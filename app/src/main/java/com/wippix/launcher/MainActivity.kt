@@ -1775,11 +1775,7 @@ private fun IOSHomeScreen(
             }
         }
 
-        LiquidGlassPanel(
-            Modifier.wrapContentWidth().height(30.dp),
-            RoundedCornerShape(50),
-            dockStyle = true
-        ) {
+        Box(Modifier.wrapContentWidth().height(30.dp), contentAlignment = Alignment.Center) {
             Row(
                 Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -1836,38 +1832,30 @@ private fun IOSHomeScreen(
             }
         }
 
-        Box(Modifier.fillMaxWidth().height(96.dp)
+        Box(Modifier.fillMaxWidth().height(90.dp)
             .onGloballyPositioned { dockBounds = it.boundsInRoot() },
             contentAlignment = Alignment.Center) {
-            // A floating, inset dock with a brighter optical rim and a soft inner glow.
-            Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(88.dp)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(82.dp)
                 .graphicsLayer { alpha = dockOpacity }) {
-                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true) {
-                    Box(Modifier.fillMaxSize()) {
-                        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.78f).height(22.dp)
-                            .background(Brush.verticalGradient(listOf(Color(0x24FFFFFF), Color.Transparent))))
-                        Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            repeat(4) { index ->
-                                val app = dockApps.getOrNull(index)
-                                if (app != null) {
-                                    IOSDockApp(
-                                        app = app,
-                                        onLaunch = onLaunch,
-                                        onPosition = { appBounds["dock:${app.packageName}"] = it },
-                                        onMove = { delta -> finishDockAppMove(app.packageName, delta) },
-                                        iconSize = dockIconSize
-                                    )
-                                } else {
-                                    Box(Modifier.size((dockIconSize + 13f).dp).clip(RoundedCornerShape((dockCorner * 0.62f).dp))
-                                        .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x12FFFFFF))))
-                                        .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(21.dp))
-                                        .clickable(onClick = onOpenSettings),
-                                        contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.Add, contentDescription = "Add dock app", tint = Color(0xDFFFFFFF),
-                                            modifier = Modifier.size(23.dp))
-                                    }
+                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true, cornerRadiusDp = dockCorner) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        repeat(4) { index ->
+                            val app = dockApps.getOrNull(index)
+                            if (app != null) {
+                                IOSDockApp(
+                                    app = app,
+                                    onLaunch = onLaunch,
+                                    onPosition = { appBounds["dock:" + app.packageName] = it },
+                                    onMove = { delta -> finishDockAppMove(app.packageName, delta) },
+                                    iconSize = dockIconSize
+                                )
+                            } else {
+                                Box(Modifier.size((dockIconSize + 13f).dp).clickable(onClick = onOpenSettings),
+                                    contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Add, contentDescription = "Add dock app", tint = Color(0xDFFFFFFF),
+                                        modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
@@ -2239,17 +2227,17 @@ private fun WeatherWidgetCard(modifier: Modifier) {
     }, RoundedCornerShape(22.dp), dockStyle = true) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD36A), modifier = Modifier.size(16.dp))
-                    Text("WEATHER", color = Color(0xEFFFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD36A), modifier = Modifier.size(19.dp))
+                    Text("Weather", color = Color(0xF5FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Icon(Icons.Default.Refresh, "Refresh weather", tint = Color(0xBFFFFFFF), modifier = Modifier.size(14.dp))
+                Icon(Icons.Default.Refresh, "Refresh weather", tint = Color(0xCFFFFFFF), modifier = Modifier.size(16.dp))
             }
             if (weather != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(weather!!.temperature.toString() + "°", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Light)
-                    Text(weather!!.condition, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(weather!!.location, color = Color(0xCFFFFFFF), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(weather!!.temperature.toString() + "°", color = Color.White, fontSize = 39.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.5).sp)
+                    Text(weather!!.condition, color = Color(0xF5FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(weather!!.location, color = Color(0xDFFFFFFF), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Feels " + weather!!.feelsLike + "°", color = Color(0xDFFFFFFF), fontSize = 9.sp)
@@ -2277,21 +2265,10 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
     val offset = (month.get(Calendar.DAY_OF_WEEK) + 5) % 7
     val days = month.getActualMaximum(Calendar.DAY_OF_MONTH)
     val cellCount = ((offset + days + 6) / 7) * 7
-    LiquidGlassPanel(modifier.aspectRatio(1f), RoundedCornerShape(22.dp), dockStyle = true) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    LiquidGlassPanel(modifier.aspectRatio(1f), RoundedCornerShape(22.dp), dockStyle = true, cornerRadiusDp = 22f) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 11.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text("CALENDAR", color = Color(0xEFFFFFFF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ChevronLeft, "Previous month", tint = Color.White, modifier = Modifier.size(20.dp).clickable {
-                        displayedMonth = Calendar.getInstance().apply { timeInMillis = displayedMonth; add(Calendar.MONTH, -1) }.timeInMillis
-                    })
-                    Icon(Icons.Default.ChevronRight, "Next month", tint = Color.White, modifier = Modifier.size(20.dp).clickable {
-                        displayedMonth = Calendar.getInstance().apply { timeInMillis = displayedMonth; add(Calendar.MONTH, 1) }.timeInMillis
-                    })
-                }
+                Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
             }
             Row(Modifier.fillMaxWidth()) {
                 listOf("M", "T", "W", "T", "F", "S", "S").forEach {
@@ -2321,19 +2298,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(0x2AFFFFFF)).clickable {
-                val start = Calendar.getInstance().apply { timeInMillis = selectedDay; set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
-                val intent = Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI)
-                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
-                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, start + 3600000L)
-                runCatching { context.startActivity(intent) }
-            }.padding(vertical = 5.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Add event · " + SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(selectedDay)),
-                    color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Medium)
-            }
-        }
+         }
     }
 }
 
@@ -4340,6 +4305,7 @@ internal fun LiquidGlassPanel(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
     dockStyle: Boolean = false,
+    cornerRadiusDp: Float = 22f,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -4354,10 +4320,17 @@ internal fun LiquidGlassPanel(
             val metrics = context.resources.displayMetrics
             val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             val matrix = Matrix().apply {
-                setScale(
-                    bitmap.width / metrics.widthPixels.toFloat().coerceAtLeast(1f),
-                    bitmap.height / metrics.heightPixels.toFloat().coerceAtLeast(1f)
-                )
+                val screenWidth = metrics.widthPixels.toFloat().coerceAtLeast(1f)
+                val screenHeight = metrics.heightPixels.toFloat().coerceAtLeast(1f)
+                val cropScale = maxOf(screenWidth / bitmap.width, screenHeight / bitmap.height)
+                val cropX = (bitmap.width * cropScale - screenWidth) / 2f
+                val cropY = (bitmap.height * cropScale - screenHeight) / 2f
+                val inverseScale = 1f / cropScale
+                setValues(floatArrayOf(
+                    inverseScale, 0f, cropX * inverseScale,
+                    0f, inverseScale, cropY * inverseScale,
+                    0f, 0f, 1f
+                ))
             }
             bitmapShader.setLocalMatrix(matrix)
             RuntimeShader(DesktopGlassShaderSource).apply {
@@ -4369,7 +4342,7 @@ internal fun LiquidGlassPanel(
     Box(
         modifier.clip(shape).graphicsLayer {
             this.shape = shape
-            shadowElevation = 11.dp.toPx()
+            shadowElevation = if (dockStyle) 15.dp.toPx() else 11.dp.toPx()
             clip = true
         }
     ) {
@@ -4384,7 +4357,7 @@ internal fun LiquidGlassPanel(
         ) {
             val current = shader
             if (current != null && Build.VERSION.SDK_INT >= 33) {
-                val radius = minOf(size.width, size.height) * 0.24f
+                val radius = cornerRadiusDp.dp.toPx().coerceIn(0f, minOf(size.width, size.height) / 2f)
                 current.setFloatUniform("resolution", size.width, size.height)
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
