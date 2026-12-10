@@ -4238,16 +4238,12 @@ private fun IOSSettingsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Un
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    val dark = LocalWippixSettingsDark.current
-    if (dark) {
-        LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(), RoundedCornerShape(22.dp)) {
-            Column(
-                Modifier.fillMaxWidth().background(Color(0xD9101218)),
-                content = content
-            )
-        }
-    } else Column(Modifier.fillMaxWidth().animateContentSize().clip(RoundedCornerShape(22.dp))
-        .background(Color.White).border(1.dp, Color(0xFFE0E1E7), RoundedCornerShape(22.dp)), content = content)
+    LiquidGlassPanel(
+        Modifier.fillMaxWidth().animateContentSize(),
+        RoundedCornerShape(22.dp)
+    ) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
 }
 
 private val DesktopGlassShaderSource = """
@@ -4267,9 +4263,8 @@ private val DesktopGlassShaderSource = """
         float2 aspectP = (p - resolution * 0.5) / resolution.y;
         float2 halfSize = float2(resolution.x * 0.5 / resolution.y, 0.5);
         float d = roundedBox(aspectP, halfSize, cornerRadius / resolution.y);
-        float aa = max(fwidth(d), 0.0005);
+        float aa = max(fwidth(d) * 1.25, 0.0007);
         float inside = 1.0 - smoothstep(-aa, aa, d);
-
         float2 q = abs(aspectP) - halfSize + cornerRadius / resolution.y;
         float2 outsideCorner = max(q, float2(0.0));
         float2 sdfGradient;
@@ -4282,37 +4277,50 @@ private val DesktopGlassShaderSource = """
         }
         float2 surfaceNormal = normalize(sdfGradient + float2(0.000001));
 
-        // Match lens-test.html: refraction is confined to the outer 24 physical pixels.
+        // Wippix Desktop rounded-SDF bevel and optical edge refraction.
         float bevelDepthPx = max(-d * resolution.y, 0.0);
         float bevelProfile = smoothstep(0.0, 4.0, bevelDepthPx)
-            * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx));
+            * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx)) * inside;
         float2 screenPixel = origin + p;
-        half3 background = backdrop.eval(screenPixel).rgb;
-        // Match lens-test.html exactly: one clean refraction sample, no RGB splitting.
-        float2 edgeOffset = -surfaceNormal * (0.0105 * bevelProfile) * resolution.y;
+        float2 edgeOffset = -surfaceNormal * (0.018 * glassPower * bevelProfile) * resolution.y;
+
+        // Port of Wippix Desktop's full-pane lensing and layered liquid-flow field.
+        float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
+        float waveB = sin(aspectP.y * 13.0 - aspectP.x * 4.5 - time * 0.38);
+        float waveC = sin((aspectP.x - aspectP.y) * 22.0 + time * 0.24);
+        float2 liquidFlow = float2(
+            sin(aspectP.y * 9.0 + aspectP.x * 4.0 + time * 0.32) * 0.0042
+                + sin(aspectP.y * 19.0 - aspectP.x * 6.0 - time * 0.22) * 0.0018,
+            cos(aspectP.x * 8.0 - aspectP.y * 3.0 - time * 0.28) * 0.0036
+                + cos(aspectP.x * 18.0 + aspectP.y * 5.0 + time * 0.19) * 0.0017
+        );
+        float2 paneOffset = (aspectP * 0.0085 + liquidFlow) * glassPower;
+        half3 background = backdrop.eval(screenPixel + paneOffset * resolution.y).rgb;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
-        half3 color = mix(background, edgeRefracted, inside);
+        half3 color = mix(background, edgeRefracted, inside * bevelProfile);
 
-        // Keep the body almost completely clear; the optical treatment lives at the edge.
         float bodyAmount = inside * 0.055;
-        color = mix(color, color * half3(0.91, 0.965, 1.02) + half3(0.012, 0.019, 0.027), bodyAmount);
-
+        color = mix(color, color * half3(0.84, 0.92, 1.045) + half3(0.014, 0.027, 0.048), bodyAmount);
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
+        float paneSweep = exp(-pow((aspectP.x * 0.72 + aspectP.y * 0.48 + 0.20 + sin(time * 0.18) * 0.035) / 0.24, 2.0))
+            * exp(-pow((aspectP.y - 0.14) / 0.58, 2.0));
+        float liquidRidge = 1.0 - smoothstep(0.08, 0.72, abs(waveA * 0.48 + waveB * 0.34 + waveC * 0.18));
         color += half3(0.62, 0.76, 0.88) * reflection * inside * 0.085;
+        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * 0.17;
+        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.075;
 
-        float rim = 1.0 - smoothstep(aa, aa + 0.0028, abs(d));
+        float rim = (1.0 - smoothstep(aa, aa + 0.0028, abs(d))) * inside;
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
         float upperHighlight = pow(facingLight, 7.0) * rim;
         float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
         color += half3(0.82, 0.94, 1.0) * upperHighlight * 0.34;
         color -= half3(0.10, 0.15, 0.20) * lowerShade * 0.13;
-
         float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
         color += half3(0.30, 0.43, 0.53) * innerBevel * 0.075;
         return half4(clamp(color, half3(0.0), half3(1.0)), 1.0);
     }
-""".trimIndent()
+"""
 
 @Composable
 internal fun LiquidGlassPanel(
