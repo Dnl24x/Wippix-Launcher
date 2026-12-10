@@ -162,6 +162,7 @@ data class UpdateUiState(
     val message: String = "Check GitHub for the latest Wippix version.",
     val isBusy: Boolean = false,
     val updateAvailable: Boolean = false,
+    val availableVersionName: String? = null,
     val apkUrl: String? = null,
     val downloadedFilePath: String? = null,
     val downloadProgress: Int = 0,
@@ -199,7 +200,8 @@ private data class LatestRelease(
     val versionName: String,
     val apkUrl: String,
     val skippedReleaseCount: Int = 0,
-    val changedFileCount: Int? = null
+    val changedFileCount: Int? = null,
+    val changeSummary: String? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -327,7 +329,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onSetupFinished = { iconChoice, themeChoice, islandChoice ->
                     islandPrefs.edit()
-                        .putString("setup_completed_version", "0.4.0")
+                        .putString("setup_completed_version", getInstalledVersionLabel())
                         .putString("icon_appearance_choice", iconChoice)
                         .putString("settings_theme", themeChoice)
                         .putBoolean("dynamic_island_enabled", islandChoice)
@@ -837,9 +839,8 @@ class MainActivity : ComponentActivity() {
                     val skippedNote = if (release.skippedReleaseCount > 0)
                         " ${release.skippedReleaseCount} earlier release(s) were skipped; the latest APK includes the cumulative update."
                     else ""
-                    val changedFilesNote = release.changedFileCount?.let {
-                        " $it source file(s) changed since your installed build."
-                    } ?: " Source-file comparison wasn't available."
+                    val changedFilesNote = release.changeSummary?.let { " Changes since your installed build: $it." }
+                        ?: " Source-file comparison wasn't available."
                     val updateMessage = if (cachedUpdate != null)
                         "Wippix ${release.versionName} is downloaded and ready. $integrityReport.$skippedNote$changedFilesNote"
                     else
@@ -848,6 +849,7 @@ class MainActivity : ComponentActivity() {
                         message = updateMessage,
                         isBusy = false,
                         updateAvailable = true,
+                        availableVersionName = release.versionName,
                         apkUrl = release.apkUrl,
                         downloadedFilePath = cachedUpdate?.absolutePath,
                         downloadProgress = if (cachedUpdate != null) 100 else 0,
@@ -908,10 +910,10 @@ class MainActivity : ComponentActivity() {
                     }
                 } finally { historyConnection.disconnect() }
             }.getOrDefault(0)
-            val changedFileCount = runCatching {
+            val comparisonDetails = runCatching {
                 val installedBuild = getInstalledVersionCode()
-                val baseTag = "v${getInstalledVersionLabel()}-build-$installedBuild"
-                val compareUrl = "https://api.github.com/repos/Dnl24x/Wippix-Launcher/compare/$baseTag...$tag"
+                val baseTag = "v" + getInstalledVersionLabel() + "-build-" + installedBuild
+                val compareUrl = "https://api.github.com/repos/Dnl24x/Wippix-Launcher/compare/" + baseTag + "..." + tag
                 val compareConnection = (URL(compareUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8000
                     readTimeout = 8000
@@ -921,17 +923,28 @@ class MainActivity : ComponentActivity() {
                 try {
                     if (compareConnection.responseCode !in 200..299) null
                     else {
-                        val comparison = JSONObject(compareConnection.inputStream.bufferedReader().use { it.readText() })
-                        comparison.optJSONArray("files")?.length()
+                        val files = JSONObject(compareConnection.inputStream.bufferedReader().use { it.readText() }).optJSONArray("files") ?: JSONArray()
+                        val added = (0 until files.length()).count { files.optJSONObject(it)?.optString("status") == "added" }
+                        val modified = (0 until files.length()).count { files.optJSONObject(it)?.optString("status") in setOf("modified", "renamed", "changed") }
+                        val removed = (0 until files.length()).count { files.optJSONObject(it)?.optString("status") == "removed" }
+                        val summary = listOfNotNull(
+                            added.takeIf { it > 0 }?.let { "$it added" },
+                            modified.takeIf { it > 0 }?.let { "$it modified" },
+                            removed.takeIf { it > 0 }?.let { "$it removed" }
+                        ).joinToString(", ").ifBlank { "no source-file changes" }
+                        files.length() to summary
                     }
                 } finally { compareConnection.disconnect() }
             }.getOrNull()
+            val changedFileCount = comparisonDetails?.first
+            val changeSummary = comparisonDetails?.second
             return LatestRelease(
                 versionCode = buildCode,
                 versionName = tag.removePrefix("v").substringBeforeLast("-build-"),
                 apkUrl = "https://github.com/Dnl24x/Wippix-Launcher/releases/download/$tag/Wippix-Launcher.apk",
                 skippedReleaseCount = skippedCount,
-                changedFileCount = changedFileCount
+                changedFileCount = changedFileCount,
+                changeSummary = changeSummary
             )
         } finally {
             connection.disconnect()
@@ -2774,7 +2787,7 @@ private fun WippixUpdateWelcome(
             }
             Text("WIPPIX", color = Color(0xFFDCEBFF), fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Text("Welcome to", color = Color(0xFFD6E0F2), fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Text("Updated to WIPPIX", color = Color(0xFFD6E0F2), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(version, color = Color.White, fontSize = 43.sp, fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-1.8).sp,
                 style = TextStyle(shadow = Shadow(Color(0xAA5C9DFF), Offset.Zero, 24f)))
@@ -2782,7 +2795,7 @@ private fun WippixUpdateWelcome(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("A fresh Wippix experience", color = Color.White, fontSize = 15.sp,
+                    Text("Version $version is ready", color = Color.White, fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold)
                     Text("Updated from $previousVersion · Your apps and settings are still here.",
                         color = Color(0xDDEAF2FF), fontSize = 11.sp,
@@ -2795,7 +2808,7 @@ private fun WippixUpdateWelcome(
                     Modifier.fillMaxSize().clickable(onClick = onContinue),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Continue", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -2989,10 +3002,11 @@ private fun SettingsScreen(
             .toList()
             .sortedByDescending { (_, group) -> group.maxOfOrNull { it.optLong("posted_at") } ?: 0L }
     }
+    val offeredVersion = updateState.availableVersionName ?: appVersion
     val actionLabel = when {
         updateState.isBusy -> "Checking for updates…"
-        updateState.updateAvailable && updateState.downloadedFilePath != null -> "Install Wippix 0.4.0"
-        updateState.updateAvailable -> "Download & Install Wippix 0.4.0"
+        updateState.updateAvailable && updateState.downloadedFilePath != null -> "Install Wippix $offeredVersion"
+        updateState.updateAvailable -> "Download & Install Wippix $offeredVersion"
         else -> "Check for Updates"
     }
     val action = when {
@@ -3067,9 +3081,9 @@ private fun SettingsScreen(
                             if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
                                 Text(
                                     if (updateState.downloadedFilePath != null)
-                                        "The verified update is ready. Tap Install Wippix 0.4.0 to open Android's secure installer."
+                                        "The verified Wippix $offeredVersion update is ready. Tap Install Wippix $offeredVersion to open Android's secure installer."
                                     else
-                                        "Tap Download & Install Wippix 0.4.0 to download, verify and prepare the update. Android will ask you to confirm installation.",
+                                        "Download Wippix $offeredVersion, verify its package and signature, then confirm installation in Android.",
                                     color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp
                                 )
                             }
