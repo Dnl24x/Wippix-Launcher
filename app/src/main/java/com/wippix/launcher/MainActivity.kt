@@ -1892,27 +1892,8 @@ private fun IOSHomeScreen(
                     }
                     IOSCircleButton(Icons.Default.Close, "Close grid settings") { showGridSettings = false }
                 }
-                Text("Choose how many icons fit on each page. The first page keeps space for your clock and widgets.",
+                Text("Choose how many app icons fit on each page. Your first page keeps room for two square widgets.",
                     color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 17.sp)
-                Text("Clock format", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x20FFFFFF)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf(true to "24-hour", false to "12-hour").forEach { (is24, label) ->
-                        Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (clock24Hour == is24) Color(0xFF0A84FF) else Color.Transparent).clickable {
-                            clock24Hour = is24
-                            gridPrefs.edit().putBoolean("home_clock_24h", is24).apply()
-                        }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Show weekday", color = Color.White, fontSize = 12.sp)
-                    Switch(checked = showClockDay, onCheckedChange = { showClockDay = it; gridPrefs.edit().putBoolean("home_clock_show_day", it).apply() })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Show date", color = Color.White, fontSize = 12.sp)
-                    Switch(checked = showClockDate, onCheckedChange = { showClockDate = it; gridPrefs.edit().putBoolean("home_clock_show_date", it).apply() })
-                }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x30FFFFFF)))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Columns", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
