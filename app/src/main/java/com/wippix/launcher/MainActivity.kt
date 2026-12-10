@@ -175,7 +175,8 @@ private val LocalWippixSettingsDark = compositionLocalOf { true }
 
 private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graphics.ColorFilter? {
     val tint = when (appearance) {
-        "Light Icons" -> Color.White
+        "Clear Glass" -> return null
+    "Light Icons" -> Color.White
         "Dark Icons" -> Color(0xFF17191F)
         "Tinted · Blue" -> Color(0xFF7CA7FF)
         "Tinted · Violet" -> Color(0xFFB69AFF)
@@ -1472,6 +1473,9 @@ private fun IOSHomeScreen(
     var dockSpacing by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_spacing", 5f).coerceIn(0f, 10f)) }
     var dockOpacity by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_opacity", 0.92f).coerceIn(0.55f, 1f)) }
     var dockCorner by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
+    var glassOpacity by remember { mutableFloatStateOf(gridPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)) }
+    var glassTint by remember { mutableStateOf(gridPrefs.getString("glass_tint", "cool").orEmpty().ifBlank { "cool" }) }
+    var hideHomeLabels by remember { mutableStateOf(gridPrefs.getBoolean("home_hide_labels", false)) }
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     var hiddenHomeApps by remember { mutableStateOf(gridPrefs.getString("home_hidden_apps", "").orEmpty().split("|").filter { it.isNotBlank() }.toSet()) }
@@ -1754,6 +1758,7 @@ private fun IOSHomeScreen(
                                             IOSAppIcon(
                                                 app = app,
                                                 editing = editing,
+                                                hideLabel = hideHomeLabels,
                                                 onClick = { if (!editing) onLaunch(app.packageName) },
                                                 onPosition = { appBounds[app.packageName] = it },
                                                 onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
@@ -1884,6 +1889,40 @@ private fun IOSHomeScreen(
                 }
                 Text("Choose how many app icons fit on each page. Your first page keeps room for two square widgets.",
                     color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 17.sp)
+                Text("LIQUID GLASS", color = Color(0xCDEEF2F8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("clear" to "Clear", "cool" to "Balanced", "frosted" to "Frosted").forEach { (value, label) ->
+                        val selected = glassTint == value
+                        Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) Color(0xFF1677F8) else Color(0x28FFFFFF))
+                            .border(1.dp, if (selected) Color(0xAAFFFFFF) else Color(0x30FFFFFF), RoundedCornerShape(12.dp))
+                            .clickable {
+                                glassTint = value
+                                glassOpacity = when (value) { "clear" -> 0.48f; "frosted" -> 1f; else -> 0.82f }
+                                gridPrefs.edit().putString("glass_tint", value).putFloat("glass_opacity", glassOpacity).apply()
+                            }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Glass opacity", color = Color.White, fontSize = 12.sp)
+                    Text("${(glassOpacity * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                }
+                Slider(value = glassOpacity, onValueChange = {
+                    glassOpacity = it
+                    gridPrefs.edit().putFloat("glass_opacity", it).apply()
+                }, valueRange = 0.35f..1f)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Large icons", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Hide app labels on the Home Screen", color = Color(0xBFFFFFFF), fontSize = 10.sp)
+                    }
+                    Switch(checked = hideHomeLabels, onCheckedChange = {
+                        hideHomeLabels = it
+                        gridPrefs.edit().putBoolean("home_hide_labels", it).apply()
+                    })
+                }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x30FFFFFF)))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Columns", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -2239,11 +2278,14 @@ private fun WeatherWidgetCard(modifier: Modifier) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(weather!!.temperature.toString() + "°", color = Color.White, fontSize = 39.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.5).sp)
                     Text(weather!!.condition, color = Color(0xF5FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(weather!!.location, color = Color(0xDFFFFFFF), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(weather!!.location, color = Color(0xDFFFFFFF), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Feels " + weather!!.feelsLike + "°", color = Color(0xDFFFFFFF), fontSize = 9.sp)
-                    Text("Humidity " + weather!!.humidity + "%", color = Color(0xDFFFFFFF), fontSize = 9.sp)
+                    Text("Feels " + weather!!.feelsLike + "°", color = Color(0xDFFFFFFF), fontSize = 9.sp,
+                        style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+                    Text("Humidity " + weather!!.humidity + "%", color = Color(0xDFFFFFFF), fontSize = 9.sp,
+                        style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -2268,7 +2310,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
     val days = month.getActualMaximum(Calendar.DAY_OF_MONTH)
     val cellCount = ((offset + days + 6) / 7) * 7
     LiquidGlassPanel(modifier.aspectRatio(1f), RoundedCornerShape(22.dp), dockStyle = true, cornerRadiusDp = 22f) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 11.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxSize().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
             }
@@ -2278,7 +2320,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
                 }
             }
             repeat(cellCount / 7) { week ->
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     repeat(7) { weekday ->
                         val number = week * 7 + weekday - offset + 1
                         val valid = number in 1..days
@@ -2291,7 +2333,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
                             val now = Calendar.getInstance(); c.timeInMillis = millis
                             c.get(Calendar.YEAR) == now.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
                         }
-                        Box(Modifier.weight(1f).height(17.dp).padding(horizontal = 1.dp).clip(CircleShape)
+                        Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 1.dp, vertical = 1.dp).clip(CircleShape)
                             .background(if (selected) Color(0xFF1687FF) else if (today) Color(0x447DBBFF) else Color.Transparent)
                             .clickable(enabled = valid) { selectedDay = millis }, contentAlignment = Alignment.Center) {
                             if (valid) Text(number.toString(), color = Color.White, fontSize = 9.sp,
@@ -2456,6 +2498,7 @@ private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Uni
 private fun IOSAppIcon(
     app: LauncherApp,
     editing: Boolean = false,
+    hideLabel: Boolean = false,
     onClick: () -> Unit,
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onMove: (Offset) -> Unit = {},
@@ -2534,11 +2577,14 @@ private fun IOSAppIcon(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
+            val iconShape = RoundedCornerShape(if (iOSInspiredIcons) 13.dp else 7.dp)
             Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
-                modifier = Modifier.size(53.dp).clip(
-                    if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(7.dp)
-                ),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.size(53.dp).clip(iconShape).graphicsLayer {
+                    scaleX = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
+                    scaleY = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
+                }.then(if (iconAppearance == "Clear Glass") Modifier.border(1.dp,
+                    Brush.linearGradient(listOf(Color(0xBFFFFFFF), Color(0x25FFFFFF))), iconShape) else Modifier),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 colorFilter = if (customBitmap == null) iconColorFilter else null)
             if (editing) {
                 Box(Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)
@@ -2551,8 +2597,9 @@ private fun IOSAppIcon(
                 }
             }
         }
-        Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (!hideLabel) Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
     }
 }
 
@@ -2615,9 +2662,9 @@ private fun IOSDockApp(
     ) {
         Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
             modifier = Modifier.size(iconSize.dp).clip(
-                if (iOSInspiredIcons) RoundedCornerShape(15.dp) else RoundedCornerShape(10.dp)
+                if (iOSInspiredIcons) RoundedCornerShape((iconSize * 0.22f).dp) else RoundedCornerShape(10.dp)
             ),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             colorFilter = if (customBitmap == null) iconColorFilter else null)
     }
 }
@@ -2658,7 +2705,7 @@ private fun CustomizeIconsScreen(
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("ICON STYLE", color = secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                 listOf("Keep Current Icons", "Wippix iOS-inspired appearance", "Light Icons", "Dark Icons",
-                    "Tinted · Blue", "Tinted · Violet", "Tinted · Mint", "Tinted · Rose").forEach { option ->
+                    "Clear Glass", "Tinted · Blue", "Tinted · Violet", "Tinted · Mint", "Tinted · Rose").forEach { option ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onIconAppearanceChanged(option) }
                         .padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(option, color = primary, modifier = Modifier.weight(1f), fontSize = 13.sp)
@@ -4241,6 +4288,8 @@ private val DesktopGlassShaderSource = """
     uniform float2 origin;
     uniform float cornerRadius;
     uniform float glassPower;
+    uniform float glassOpacity;
+    uniform float3 tintColor;
     uniform float time;
 
     float roundedBox(float2 p, float2 halfSize, float radius) {
@@ -4288,15 +4337,16 @@ private val DesktopGlassShaderSource = """
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
 
-        float bodyAmount = inside * 0.055;
-        color = mix(color, color * half3(0.84, 0.92, 1.045) + half3(0.014, 0.027, 0.048), bodyAmount);
+        float bodyAmount = inside * mix(0.018, 0.082, glassOpacity);
+        half3 glassTint = half3(tintColor.x, tintColor.y, tintColor.z);
+        color = mix(color, color * glassTint + half3(0.014, 0.027, 0.048) * glassOpacity, bodyAmount);
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
         float paneSweep = exp(-pow((aspectP.x * 0.72 + aspectP.y * 0.48 + 0.20 + sin(time * 0.18) * 0.035) / 0.24, 2.0))
             * exp(-pow((aspectP.y - 0.14) / 0.58, 2.0));
         float liquidRidge = 1.0 - smoothstep(0.08, 0.72, abs(waveA * 0.48 + waveB * 0.34 + waveC * 0.18));
-        color += half3(0.62, 0.76, 0.88) * reflection * inside * 0.085;
-        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * 0.17;
+        color += half3(0.62, 0.76, 0.88) * reflection * inside * mix(0.045, 0.11, glassOpacity);
+        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * mix(0.08, 0.20, glassOpacity);
         color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.075;
 
         float rim = (1.0 - smoothstep(aa, aa + 0.0028, abs(d))) * inside;
@@ -4324,6 +4374,16 @@ internal fun LiquidGlassPanel(
     var origin by remember { mutableStateOf(Offset.Zero) }
     // The desktop Lens Test is static; avoid a permanent animation per glass panel.
     val liquidTime = 0f
+    val glassPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    val glassOpacity = glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)
+    val glassTint = glassPrefs.getString("glass_tint", "cool").orEmpty()
+    val tintColor = when (glassTint) {
+        "clear" -> Color(0xFFFFFFFF)
+        "frosted" -> Color(0xFFDCEBFF)
+        "violet" -> Color(0xFFE8DFFF)
+        "warm" -> Color(0xFFFFE8D2)
+        else -> Color(0xFFD8E8FF)
+    }
     val shader = remember(wallpaper) {
         if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
         else runCatching {
@@ -4347,6 +4407,8 @@ internal fun LiquidGlassPanel(
             RuntimeShader(DesktopGlassShaderSource).apply {
                 setInputShader("backdrop", bitmapShader)
                 setFloatUniform("glassPower", 1f)
+                setFloatUniform("glassOpacity", glassOpacity)
+                setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
             }
         }.getOrNull()
     }
@@ -4360,7 +4422,7 @@ internal fun LiquidGlassPanel(
         if (shader == null) {
             // Clear, edge-lit fallback when a live wallpaper shader is unavailable.
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-                listOf(Color(0x28FFFFFF), Color(0x0AFFFFFF), Color(0x1CFFFFFF))
+                listOf(Color.White.copy(alpha = 0.34f * glassOpacity), Color.White.copy(alpha = 0.07f * glassOpacity), Color(0x1CFFFFFF).copy(alpha = glassOpacity))
             )))
         }
         androidx.compose.foundation.Canvas(
