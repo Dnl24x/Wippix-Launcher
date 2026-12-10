@@ -756,6 +756,18 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putString("dock_packages", dockPackages.joinToString("|")).apply()
                 }
             }
+            if (!prefs.getBoolean("camera_dock_migrated", false)) {
+                val cameraPackage = loaded.firstOrNull { it.label.contains("camera", true) }?.packageName
+                val musicIndex = dockPackages.indexOfFirst { packageName ->
+                    loaded.firstOrNull { it.packageName == packageName }?.label?.contains("music", true) == true
+                }
+                if (cameraPackage != null && musicIndex >= 0 && cameraPackage !in dockPackages) {
+                    val updatedDock = dockPackages.toMutableList().apply { set(musicIndex, cameraPackage) }
+                    dockPackages = updatedDock
+                    prefs.edit().putString("dock_packages", updatedDock.joinToString("|")).apply()
+                }
+                prefs.edit().putBoolean("camera_dock_migrated", true).apply()
+            }
         }
     }
 
@@ -1469,6 +1481,7 @@ private fun IOSHomeScreen(
     var editing by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
     var openedFolderId by remember { mutableStateOf<String?>(null) }
+    var selectedHomeApp by remember { mutableStateOf<LauncherApp?>(null) }
     var showGridSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val gridPrefs = remember(context) { context.getSharedPreferences("wippix_settings", android.content.Context.MODE_PRIVATE) }
@@ -1656,6 +1669,15 @@ private fun IOSHomeScreen(
         }
     }
 
+    fun removeAppFromHome(packageName: String) {
+        hiddenHomeApps = hiddenHomeApps + packageName
+        gridPrefs.edit().putString("home_hidden_apps", hiddenHomeApps.joinToString("|")).apply()
+        onHomeFoldersChanged(homeFolders.mapNotNull { folder ->
+            val remaining = folder.packages - packageName
+            if (remaining.size >= 2) folder.copy(packages = remaining) else null
+        })
+    }
+
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = 19.dp)
@@ -1722,14 +1744,18 @@ private fun IOSHomeScreen(
                 ) {
                     // Keep the compact widget row inside page zero so pager measurement stays stable.
                     if (visiblePage == 0) {
-                        HomeWidgetsSection()
+                        HomeWidgetsSection(
+                            appWidgetHost = appWidgetHost,
+                            homeWidgetIds = homeWidgetIds,
+                            widgetHeightDp = homeWidgetHeightDp,
+                            editing = editing,
+                            onRemoveWidget = onRemoveWidget
+                        )
                     }
                     // A fixed grid avoids nested lazy-scroll gesture handling inside the pager.
                     // Each page has a fixed number of rows, so horizontal swipes belong to the pager.
                     Column(
-                        Modifier.weight(1f).fillMaxWidth().pointerInput(editing) {
-                            detectTapGestures(onLongPress = { if (!editing) editing = true })
-                        },
+                        Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         val rowCount = if (visiblePage == 0) (gridRows - 1).coerceAtLeast(1) else gridRows
@@ -1766,14 +1792,8 @@ private fun IOSHomeScreen(
                                                 onPosition = { appBounds[app.packageName] = it },
                                                 onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
                                                 onLongPress = { editing = true },
-                                                onRemoveFromHome = { packageName ->
-                                                    hiddenHomeApps = hiddenHomeApps + packageName
-                                                    gridPrefs.edit().putString("home_hidden_apps", hiddenHomeApps.joinToString("|")).apply()
-                                                    onHomeFoldersChanged(homeFolders.mapNotNull { folder ->
-                                                        val remaining = folder.packages - packageName
-                                                        if (remaining.size >= 2) folder.copy(packages = remaining) else null
-                                                    })
-                                                }
+                                                onContextMenu = { selectedHomeApp = app },
+                                                onRemoveFromHome = { packageName -> removeAppFromHome(packageName) }
                                             )
                                         }
                                     }
@@ -1830,6 +1850,7 @@ private fun IOSHomeScreen(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
                     EditTrayAction(Icons.Default.Settings, "Settings", onOpenSettings, Modifier.weight(1.2f))
                     EditTrayAction(Icons.Default.Tune, "Controls", onOpenControlCentre, Modifier.weight(1f))
+                    EditTrayAction(Icons.Default.Add, "Widget", onAddWidget, Modifier.weight(0.9f))
                     EditTrayAction(Icons.Default.GridView, "Grid", { showGridSettings = true }, Modifier.weight(0.9f))
                     EditTrayAction(Icons.Default.ViewCarousel, "Pages", { showPageManager = true }, Modifier.weight(0.9f))
                     Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(15.dp))
@@ -2122,6 +2143,48 @@ private fun IOSHomeScreen(
             }
         }
     }
+
+    selectedHomeApp?.let { app ->
+        Dialog(onDismissRequest = { selectedHomeApp = null }) {
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(44.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Home Screen actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
+                        }
+                        IOSCircleButton(Icons.Default.Close, "Close app actions") { selectedHomeApp = null }
+                    }
+                    HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White) {
+                        selectedHomeApp = null
+                        onLaunch(app.packageName)
+                    }
+                    HomeAppAction(Icons.Default.Info, "App info", Color.White) {
+                        selectedHomeApp = null
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:${app.packageName}")
+                        })
+                    }
+                    HomeAppAction(Icons.Default.Edit, "Edit Home Screen", Color.White) {
+                        selectedHomeApp = null
+                        editing = true
+                    }
+                    HomeAppAction(Icons.Default.Remove, "Remove from Home Screen", Color(0xFFFFB4AB)) {
+                        selectedHomeApp = null
+                        removeAppFromHome(app.packageName)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -2220,14 +2283,90 @@ private fun rememberWippixWobble(enabled: Boolean, label: String): Float {
 }
 
 @Composable
-private fun HomeWidgetsSection() {
+private fun HomeWidgetsSection(
+    appWidgetHost: AppWidgetHost,
+    homeWidgetIds: List<Int>,
+    widgetHeightDp: Float,
+    editing: Boolean,
+    onRemoveWidget: (Int) -> Unit
+) {
+    if (homeWidgetIds.isEmpty()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            WeatherWidgetCard(Modifier.weight(1f))
+            InteractiveCalendarWidgetCard(Modifier.weight(1f))
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val widgetManager = remember(context) { AppWidgetManager.getInstance(context) }
+    val availableWidthDp = (context.resources.configuration.screenWidthDp - 38).coerceAtLeast(160)
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.Top
     ) {
-        WeatherWidgetCard(Modifier.weight(1f))
-        InteractiveCalendarWidgetCard(Modifier.weight(1f))
+        homeWidgetIds.forEach { widgetId ->
+            val info = remember(widgetId) { widgetManager.getAppWidgetInfo(widgetId) }
+            val preferredWidth = (info?.minWidth ?: 170).coerceAtLeast(160)
+            val width = (if (widgetHeightDp <= 120f) preferredWidth else maxOf(availableWidthDp, preferredWidth)).dp
+            val height = maxOf(widgetHeightDp, (info?.minHeight ?: 0).toFloat()).dp
+            LaunchedEffect(widgetId, width, height, info) {
+                if (info != null) {
+                    widgetManager.updateAppWidgetOptions(widgetId, android.os.Bundle().apply {
+                        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width.value.toInt())
+                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, width.value.toInt())
+                        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, height.value.toInt())
+                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, height.value.toInt())
+                    })
+                }
+            }
+            Box(Modifier.width(width + 6.dp).height(height + 6.dp)) {
+                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(21.dp), dockStyle = true) {
+                    if (info != null) {
+                        androidx.compose.runtime.key(widgetId) {
+                            AndroidView(
+                                factory = { appWidgetHost.createView(it, widgetId, info) },
+                                modifier = Modifier.fillMaxSize().padding(3.dp)
+                                    .clip(RoundedCornerShape(17.dp))
+                            )
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Widget unavailable", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        }
+                    }
+                }
+                if (editing) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp)
+                            .clip(CircleShape).background(Color(0xDDFF453A))
+                            .clickable { onRemoveWidget(widgetId) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Close, "Remove widget", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAppAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+            .background(Color(0x24FFFFFF)).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -2506,6 +2645,7 @@ private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Uni
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun IOSAppIcon(
     app: LauncherApp,
     editing: Boolean = false,
@@ -2514,6 +2654,7 @@ private fun IOSAppIcon(
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onMove: (Offset) -> Unit = {},
     onLongPress: () -> Unit = {},
+    onContextMenu: () -> Unit = {},
     onRemoveFromHome: (String) -> Unit = {}
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
@@ -2534,6 +2675,7 @@ private fun IOSAppIcon(
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentOnContextMenu by rememberUpdatedState(onContextMenu)
     val currentEditing by rememberUpdatedState(editing)
     val wobbleAngle = rememberWippixWobble(editing, "home-icon-wobble")
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
@@ -2546,11 +2688,12 @@ private fun IOSAppIcon(
     )
     Column(
         Modifier.fillMaxWidth()
-            .clickable(
+            .combinedClickable(
                 enabled = !editing,
                 interactionSource = pressInteraction,
                 indication = null,
-                onClick = { currentOnClick() }
+                onClick = { currentOnClick() },
+                onLongClick = { currentOnContextMenu() }
             )
             .pointerInput(app.packageName) {
                 detectDragGesturesAfterLongPress(
@@ -3509,7 +3652,22 @@ private fun SettingsScreen(
                         Text("${homeWidgetHeightDp.toInt()} dp", color = settingsSecondary, fontSize = 12.sp)
                     }
                     Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f, colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color(0xFF1677F8), activeTrackColor = Color(0xFF1677F8), inactiveTrackColor = if (settingsDark) Color(0xFF454A55) else Color(0xFFD1D3DA)))
-                    Text("Set the preferred height for Android widgets on your first page. Each widget keeps its provider's minimum size.", color = settingsSecondary, fontSize = 11.sp, lineHeight = 16.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf("Small" to 110f, "Medium" to 160f, "Large" to 220f).forEach { (label, height) ->
+                        val selected = kotlin.math.abs(homeWidgetHeightDp - height) < 12f
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Color(0xFF1677F8) else settingsTile)
+                                .clickable { onWidgetHeightChanged(height) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, color = if (selected) Color.White else settingsPrimary,
+                                fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                    Text("Small widgets keep their provider width; Medium and Large use the full screen width. Each widget keeps its provider's minimum size.", color = settingsSecondary, fontSize = 11.sp, lineHeight = 16.sp)
                 }
             }
         }
@@ -3715,7 +3873,7 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(11.dp)) {
                         groups.forEach { (appName, items) ->
-                            val expanded = expandedApps[appName] ?: true
+                            val expanded = expandedApps[appName] ?: false
                             LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(),
                                 RoundedCornerShape(21.dp), dockStyle = true) {
                                 Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -4438,6 +4596,7 @@ private val DesktopGlassShaderSource = """
     uniform float2 resolution;
     uniform float2 origin;
     uniform float cornerRadius;
+    uniform float density;
     uniform float glassPower;
     uniform float glassOpacity;
     uniform float3 tintColor;
@@ -4466,55 +4625,63 @@ private val DesktopGlassShaderSource = """
         }
         float2 surfaceNormal = normalize(sdfGradient + float2(0.000001));
 
-        // Wippix Desktop rounded-SDF bevel and optical edge refraction.
+        // Keep refraction and dispersion within the outer 14% of the rounded edge.
         float bevelDepthPx = max(-d * resolution.y, 0.0);
-        float bevelProfile = smoothstep(0.0, 4.0, bevelDepthPx)
-            * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx)) * inside;
+        float meniscusWidthPx = max(cornerRadius * 0.14, 8.0 * density);
+        float bevelProfile = smoothstep(0.0, meniscusWidthPx * 0.42, bevelDepthPx)
+            * (1.0 - smoothstep(meniscusWidthPx * 0.65, meniscusWidthPx, bevelDepthPx));
         float2 screenPixel = origin + p;
-        float2 edgeOffset = -surfaceNormal * (0.03 * glassPower * bevelProfile) * resolution.y;
-
-        // Port of Wippix Desktop's full-pane lensing and layered liquid-flow field.
-        float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
-        float waveB = sin(aspectP.y * 13.0 - aspectP.x * 4.5 - time * 0.38);
-        float waveC = sin((aspectP.x - aspectP.y) * 22.0 + time * 0.24);
         float2 liquidFlow = float2(
             sin(aspectP.y * 9.0 + aspectP.x * 4.0 + time * 0.32) * 0.0042
                 + sin(aspectP.y * 19.0 - aspectP.x * 6.0 - time * 0.22) * 0.0018,
             cos(aspectP.x * 8.0 - aspectP.y * 3.0 - time * 0.28) * 0.0036
                 + cos(aspectP.x * 18.0 + aspectP.y * 5.0 + time * 0.19) * 0.0017
         );
-        float2 paneOffset = (aspectP * 0.013 + liquidFlow) * glassPower;
-        half3 background = backdrop.eval(screenPixel + paneOffset * resolution.y).rgb;
+        float2 edgeOffset = (-surfaceNormal * 0.004 + liquidFlow * 0.10)
+            * glassPower * resolution.y * bevelProfile;
+        half3 background = backdrop.eval(screenPixel).rgb;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
-        half3 refractedRed = backdrop.eval(screenPixel + edgeOffset + float2(1.2, 0.0) * glassPower).rgb;
-        half3 refractedBlue = backdrop.eval(screenPixel + edgeOffset - float2(1.2, 0.0) * glassPower).rgb;
-        half3 color = mix(background, edgeRefracted, inside * bevelProfile);
-        color.r = mix(color.r, refractedRed.r, inside * bevelProfile * 0.3);
-        color.b = mix(color.b, refractedBlue.b, inside * bevelProfile * 0.3);
+        float2 dispersionOffset = surfaceNormal * 1.5;
+        half3 refractedRed = backdrop.eval(screenPixel + edgeOffset + dispersionOffset).rgb;
+        half3 refractedBlue = backdrop.eval(screenPixel + edgeOffset - dispersionOffset).rgb;
+        float edgeMask = inside * bevelProfile;
+        half3 color = mix(background, edgeRefracted, edgeMask);
+        color.r = mix(color.r, refractedRed.r, edgeMask);
+        color.g = mix(color.g, edgeRefracted.g, edgeMask);
+        color.b = mix(color.b, refractedBlue.b, edgeMask);
 
         float bodyAmount = inside * mix(0.035, 0.14, glassOpacity);
         half3 glassTint = half3(tintColor.x, tintColor.y, tintColor.z);
         color = mix(color, color * glassTint + half3(0.014, 0.027, 0.048) * glassOpacity, bodyAmount);
+        half3 contrastColor = (color - half3(0.5)) * 1.04 + half3(0.5);
+        color = mix(color, contrastColor, inside);
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
         float paneSweep = exp(-pow((aspectP.x * 0.72 + aspectP.y * 0.48 + 0.20 + sin(time * 0.18) * 0.035) / 0.24, 2.0))
             * exp(-pow((aspectP.y - 0.14) / 0.58, 2.0));
+        float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
+        float waveB = sin(aspectP.y * 13.0 - aspectP.x * 4.5 - time * 0.38);
+        float waveC = sin((aspectP.x - aspectP.y) * 22.0 + time * 0.24);
         float liquidRidge = 1.0 - smoothstep(0.08, 0.72, abs(waveA * 0.48 + waveB * 0.34 + waveC * 0.18));
         float caustic = exp(-pow((aspectP.x * 0.38 - aspectP.y * 0.74 + sin(time * 0.31) * 0.025) / 0.18, 2.0))
             * exp(-pow((aspectP.y - 0.12) / 0.52, 2.0));
-        color += half3(0.62, 0.76, 0.88) * reflection * inside * mix(0.045, 0.11, glassOpacity);
-        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * mix(0.14, 0.31, glassOpacity);
-        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.12;
-        color += half3(0.48, 0.72, 1.00) * caustic * inside * 0.095;
+        color += half3(0.62, 0.76, 0.88) * reflection * inside * mix(0.04, 0.08, glassOpacity);
+        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * mix(0.055, 0.11, glassOpacity);
+        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.075;
+        color += half3(0.48, 0.72, 1.00) * caustic * inside * 0.07;
 
-        float rim = (1.0 - smoothstep(aa, aa + 0.0028, abs(d))) * inside;
+        float rimWidth = max(density / resolution.y, aa);
+        float rim = (1.0 - smoothstep(rimWidth * 0.45, rimWidth * 1.45, abs(d))) * inside;
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
-        float upperHighlight = pow(facingLight, 7.0) * rim;
+        float rimIntensity = 0.25 + 0.40 * pow(facingLight, 3.0);
         float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
-        color += half3(0.82, 0.94, 1.0) * upperHighlight * 0.52;
+        color += half3(0.82, 0.94, 1.0) * rim * rimIntensity;
         color -= half3(0.10, 0.15, 0.20) * lowerShade * 0.13;
+        float innerDepthPx = max(-d * resolution.y, 0.0);
+        float innerCaustic = exp(-pow((innerDepthPx - 4.0 * density) / (1.25 * density), 2.0)) * inside;
+        color += half3(0.48, 0.68, 0.88) * innerCaustic * 0.12;
         float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
-        color += half3(0.30, 0.43, 0.53) * innerBevel * 0.12;
+        color += half3(0.30, 0.43, 0.53) * innerBevel * 0.08;
         return half4(clamp(color, half3(0.0), half3(1.0)), 1.0);
     }
 """
@@ -4577,6 +4744,7 @@ internal fun LiquidGlassPanel(
             RuntimeShader(DesktopGlassShaderSource).apply {
                 setInputShader("backdrop", bitmapShader)
                 setFloatUniform("glassPower", 1f)
+                setFloatUniform("density", metrics.density)
             }
         }.getOrNull()
     }
@@ -4606,6 +4774,7 @@ internal fun LiquidGlassPanel(
                 current.setFloatUniform("resolution", size.width, size.height)
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
+                current.setFloatUniform("density", context.resources.displayMetrics.density)
                 current.setFloatUniform("time", liquidTime)
                 current.setFloatUniform("glassOpacity", glassOpacity)
                 current.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
@@ -4664,6 +4833,7 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
             RuntimeShader(DesktopGlassShaderSource).apply {
                 setInputShader("backdrop", bitmapShader)
                 setFloatUniform("glassPower", 0.64f)
+                setFloatUniform("density", metrics.density)
             }
         }.getOrNull()
     }
@@ -4701,6 +4871,7 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
                 current.setFloatUniform("resolution", size.width, size.height)
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
+                current.setFloatUniform("density", context.resources.displayMetrics.density)
                 current.setFloatUniform("time", liquidTime)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
                 drawIntoCanvas { canvas ->
