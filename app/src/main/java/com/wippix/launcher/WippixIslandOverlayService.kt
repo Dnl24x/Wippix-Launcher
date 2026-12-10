@@ -259,6 +259,7 @@ class WippixIslandOverlayService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -290,14 +291,10 @@ class WippixIslandOverlayService : AccessibilityService() {
         return START_STICKY
     }
 
-    private fun islandScreenY(offsetDp: Float): Int = if (offsetDp < 0f) {
-        (statusBarHeightPx() * (1f + offsetDp.coerceIn(-32f, 0f) / 32f)).toInt().coerceAtLeast(0)
-    } else statusBarHeightPx() + dp(offsetDp)
-
-    private fun statusBarHeightPx(): Int {
-        val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else dp(24)
-    }
+    // Position is measured from the physical top edge of the display. Negative
+    // values let the capsule sit partly above the screen so its centre can align
+    // with the camera cutout instead of being forced below the status bar.
+    private fun islandScreenY(offsetDp: Float): Int = dp(offsetDp.coerceIn(-48f, 100f))
 
     private fun applyLayoutSettings() {
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)

@@ -4115,8 +4115,8 @@ private fun DynamicIslandSettingsScreen(
                 Text("Position · horizontal", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -32f..100f)
-                Text("Vertical range: top edge to 100 dp below the status bar. The full slider travel maps to the usable screen area.",
+                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -48f..100f)
+                Text("Move it above the screen edge to centre the capsule over your front camera, or lower it as needed.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
             }
         }
