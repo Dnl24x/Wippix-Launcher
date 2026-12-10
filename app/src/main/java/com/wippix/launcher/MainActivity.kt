@@ -176,7 +176,7 @@ private val LocalWippixSettingsDark = compositionLocalOf { true }
 private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graphics.ColorFilter? {
     val tint = when (appearance) {
         "Clear Glass" -> return null
-    "Light Icons" -> Color.White
+        "Light Icons" -> Color.White
         "Dark Icons" -> Color(0xFF17191F)
         "Tinted · Blue" -> Color(0xFF7CA7FF)
         "Tinted · Violet" -> Color(0xFFB69AFF)
@@ -2577,15 +2577,27 @@ private fun IOSAppIcon(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
-            val iconShape = RoundedCornerShape(if (iOSInspiredIcons) 13.dp else 7.dp)
-            Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
-                modifier = Modifier.size(53.dp).clip(iconShape).graphicsLayer {
-                    scaleX = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
-                    scaleY = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
-                }.then(if (iconAppearance == "Clear Glass") Modifier.border(1.dp,
-                    Brush.linearGradient(listOf(Color(0xBFFFFFFF), Color(0x25FFFFFF))), iconShape) else Modifier),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                colorFilter = if (customBitmap == null) iconColorFilter else null)
+            val homeIconSize = if (hideLabel) 59.dp else 53.dp
+            val iconShape = RoundedCornerShape(if (iOSInspiredIcons) homeIconSize * 0.22f else 7.dp)
+            if (iconAppearance == "Clear Glass") {
+                Box(Modifier.size(homeIconSize).shadow(9.dp, iconShape).clip(iconShape)
+                    .background(Brush.linearGradient(listOf(Color(0x70FFFFFF), Color(0x20FFFFFF), Color(0x426BA8D8))))
+                    .border(1.dp, Brush.linearGradient(listOf(Color(0xDFFFFFFF), Color(0x28FFFFFF))), iconShape),
+                    contentAlignment = Alignment.Center) {
+                    Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
+                        modifier = Modifier.fillMaxSize(0.76f),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xEFFFFFFF)))
+                }
+            } else {
+                Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
+                    modifier = Modifier.size(homeIconSize).clip(iconShape).graphicsLayer {
+                        scaleX = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
+                        scaleY = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
+                    },
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    colorFilter = if (customBitmap == null) iconColorFilter else null)
+            }
             if (editing) {
                 Box(Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)
                     .size(21.dp).shadow(2.dp, CircleShape).clip(CircleShape)
@@ -4407,8 +4419,6 @@ internal fun LiquidGlassPanel(
             RuntimeShader(DesktopGlassShaderSource).apply {
                 setInputShader("backdrop", bitmapShader)
                 setFloatUniform("glassPower", 1f)
-                setFloatUniform("glassOpacity", glassOpacity)
-                setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
             }
         }.getOrNull()
     }
@@ -4435,6 +4445,8 @@ internal fun LiquidGlassPanel(
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
                 current.setFloatUniform("time", liquidTime)
+                current.setFloatUniform("glassOpacity", glassOpacity)
+                current.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
