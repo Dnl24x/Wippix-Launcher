@@ -6,7 +6,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.4.2: Liquid Glass home and App Library polish, smoother animations, and update-flow improvements."
+        default: "Wippix Launcher 0.4.3: More visible Liquid Glass surfaces, a refreshed App Library, and animated update welcome."
         type: string
 
 permissions:
@@ -85,8 +85,8 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.2-build-${{ github.run_number }}
-          name: Wippix Launcher 0.4.2 (build ${{ github.run_number }})
+          tag_name: v0.4.3-build-${{ github.run_number }}
+          name: Wippix Launcher 0.4.3 (build ${{ github.run_number }})
           body: |
             ${{ inputs.release_notes }}
 

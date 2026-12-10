@@ -2833,22 +2833,40 @@ private fun WippixUpdateWelcome(
                     drawCircle(Color(0xFFE6F8FF), 4.dp.toPx(), point)
                     drawCircle(Color(0x7766BFFF), 9.dp.toPx(), point)
                 }
-                LiquidGlassPanel(Modifier.size(112.dp).graphicsLayer {
-                    scaleX = pulse; scaleY = pulse
-                }, RoundedCornerShape(36.dp), dockStyle = true) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("W", color = Color.White, fontSize = 65.sp,
-                            fontWeight = FontWeight.Black,
-                            style = TextStyle(shadow = Shadow(Color(0xCC75BFFF), Offset.Zero, 26f)))
+                this@Column.AnimatedVisibility(
+                    visible = true,
+                    enter = if (reduceMotion) fadeIn(tween(110)) else
+                        fadeIn(tween(560, delayMillis = 100)) +
+                            scaleIn(initialScale = 0.62f, animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = 0.62f, stiffness = 230f
+                            )) +
+                            slideInVertically(tween(520, delayMillis = 80)) { it / 4 }
+                ) {
+                    LiquidGlassPanel(Modifier.size(112.dp).graphicsLayer {
+                        scaleX = pulse; scaleY = pulse
+                    }, RoundedCornerShape(36.dp), dockStyle = true) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("W", color = Color.White, fontSize = 65.sp,
+                                fontWeight = FontWeight.Black,
+                                style = TextStyle(shadow = Shadow(Color(0xCC75BFFF), Offset.Zero, 26f)))
+                        }
                     }
                 }
             }
             Text("WIPPIX", color = Color(0xFFDCEBFF), fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
             Text("Updated to WIPPIX", color = Color(0xFFD6E0F2), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text(version, color = Color.White, fontSize = 43.sp, fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-1.8).sp,
-                style = TextStyle(shadow = Shadow(Color(0xAA5C9DFF), Offset.Zero, 24f)))
+            this@Column.AnimatedVisibility(
+                visible = true,
+                enter = if (reduceMotion) fadeIn(tween(110)) else
+                    fadeIn(tween(520, delayMillis = 260)) +
+                        scaleIn(initialScale = 0.76f, animationSpec = tween(560, delayMillis = 220, easing = FastOutSlowInEasing)) +
+                        slideInVertically(tween(520, delayMillis = 210, easing = FastOutSlowInEasing)) { it / 3 }
+            ) {
+                Text(version, color = Color.White, fontSize = 43.sp, fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-1.8).sp,
+                    style = TextStyle(shadow = Shadow(Color(0xAA5C9DFF), Offset.Zero, 24f)))
+            }
             LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), dockStyle = true) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3025,7 +3043,7 @@ private fun WippixUpdateExperience(
                 label = "update-version-reveal"
             ) { ready ->
                 if (ready) {
-                    Text(updateState.availableVersionName ?: "0.4.2",
+                    Text(updateState.availableVersionName ?: "0.4.3",
                         color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.9).sp,
                         style = TextStyle(shadow = Shadow(Color(0xCC6FBFFF), Offset.Zero, 25f)))
@@ -4453,7 +4471,7 @@ private val DesktopGlassShaderSource = """
         float bevelProfile = smoothstep(0.0, 4.0, bevelDepthPx)
             * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx)) * inside;
         float2 screenPixel = origin + p;
-        float2 edgeOffset = -surfaceNormal * (0.018 * glassPower * bevelProfile) * resolution.y;
+        float2 edgeOffset = -surfaceNormal * (0.03 * glassPower * bevelProfile) * resolution.y;
 
         // Port of Wippix Desktop's full-pane lensing and layered liquid-flow field.
         float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
@@ -4465,16 +4483,16 @@ private val DesktopGlassShaderSource = """
             cos(aspectP.x * 8.0 - aspectP.y * 3.0 - time * 0.28) * 0.0036
                 + cos(aspectP.x * 18.0 + aspectP.y * 5.0 + time * 0.19) * 0.0017
         );
-        float2 paneOffset = (aspectP * 0.0085 + liquidFlow) * glassPower;
+        float2 paneOffset = (aspectP * 0.013 + liquidFlow) * glassPower;
         half3 background = backdrop.eval(screenPixel + paneOffset * resolution.y).rgb;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
-        half3 refractedRed = backdrop.eval(screenPixel + edgeOffset + float2(0.7, 0.0) * glassPower).rgb;
-        half3 refractedBlue = backdrop.eval(screenPixel + edgeOffset - float2(0.7, 0.0) * glassPower).rgb;
+        half3 refractedRed = backdrop.eval(screenPixel + edgeOffset + float2(1.2, 0.0) * glassPower).rgb;
+        half3 refractedBlue = backdrop.eval(screenPixel + edgeOffset - float2(1.2, 0.0) * glassPower).rgb;
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
-        color.r = mix(color.r, refractedRed.r, inside * bevelProfile * 0.18);
-        color.b = mix(color.b, refractedBlue.b, inside * bevelProfile * 0.18);
+        color.r = mix(color.r, refractedRed.r, inside * bevelProfile * 0.3);
+        color.b = mix(color.b, refractedBlue.b, inside * bevelProfile * 0.3);
 
-        float bodyAmount = inside * mix(0.018, 0.082, glassOpacity);
+        float bodyAmount = inside * mix(0.035, 0.14, glassOpacity);
         half3 glassTint = half3(tintColor.x, tintColor.y, tintColor.z);
         color = mix(color, color * glassTint + half3(0.014, 0.027, 0.048) * glassOpacity, bodyAmount);
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
@@ -4485,18 +4503,18 @@ private val DesktopGlassShaderSource = """
         float caustic = exp(-pow((aspectP.x * 0.38 - aspectP.y * 0.74 + sin(time * 0.31) * 0.025) / 0.18, 2.0))
             * exp(-pow((aspectP.y - 0.12) / 0.52, 2.0));
         color += half3(0.62, 0.76, 0.88) * reflection * inside * mix(0.045, 0.11, glassOpacity);
-        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * mix(0.08, 0.20, glassOpacity);
-        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.075;
-        color += half3(0.48, 0.72, 1.00) * caustic * inside * 0.045;
+        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * mix(0.14, 0.31, glassOpacity);
+        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.12;
+        color += half3(0.48, 0.72, 1.00) * caustic * inside * 0.095;
 
         float rim = (1.0 - smoothstep(aa, aa + 0.0028, abs(d))) * inside;
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
         float upperHighlight = pow(facingLight, 7.0) * rim;
         float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
-        color += half3(0.82, 0.94, 1.0) * upperHighlight * 0.34;
+        color += half3(0.82, 0.94, 1.0) * upperHighlight * 0.52;
         color -= half3(0.10, 0.15, 0.20) * lowerShade * 0.13;
         float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
-        color += half3(0.30, 0.43, 0.53) * innerBevel * 0.075;
+        color += half3(0.30, 0.43, 0.53) * innerBevel * 0.12;
         return half4(clamp(color, half3(0.0), half3(1.0)), 1.0);
     }
 """
@@ -4572,7 +4590,11 @@ internal fun LiquidGlassPanel(
         if (shader == null) {
             // Clear, edge-lit fallback when a live wallpaper shader is unavailable.
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-                listOf(Color.White.copy(alpha = 0.34f * glassOpacity), Color.White.copy(alpha = 0.07f * glassOpacity), Color(0x1CFFFFFF).copy(alpha = glassOpacity))
+                listOf(
+                    Color.White.copy(alpha = 0.4f * glassOpacity),
+                    Color(0xFF9BCBFF).copy(alpha = 0.2f * glassOpacity),
+                    Color(0xFF243451).copy(alpha = 0.24f * glassOpacity)
+                )
             )))
         }
         androidx.compose.foundation.Canvas(
@@ -4595,6 +4617,26 @@ internal fun LiquidGlassPanel(
                 }
             }
         }
+        Box(
+            Modifier.matchParentSize().border(
+                if (dockStyle) 1.25.dp else 0.9.dp,
+                Brush.linearGradient(listOf(
+                    Color.White.copy(alpha = if (dockStyle) 0.8f else 0.58f),
+                    Color.White.copy(alpha = if (dockStyle) 0.18f else 0.12f),
+                    Color(0xFF9ACBFF).copy(alpha = if (dockStyle) 0.52f else 0.32f)
+                )),
+                shape
+            )
+        )
+        Box(
+            Modifier.align(Alignment.TopCenter).padding(top = 1.dp)
+                .fillMaxWidth(if (dockStyle) 0.72f else 0.56f)
+                .height(if (dockStyle) 2.dp else 1.dp)
+                .background(
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color(0xCCFFFFFF), Color.Transparent)),
+                    CircleShape
+                )
+        )
         Box(Modifier.fillMaxSize()) { content() }
     }
 }
@@ -4787,6 +4829,7 @@ private fun AppLibrary(
             if (entries.isEmpty()) null else category to entries
         }
     }
+    val categoryTiles = remember(categories) { categories.filterNot { it.first == "Suggestions" } }
     val visibleApps = remember(apps, searchQuery, selectedCategory, suggestions, recentlyAdded, launchHistory) {
         apps.filter { app ->
             (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) || app.packageName.contains(searchQuery, ignoreCase = true)) &&
@@ -4810,7 +4853,7 @@ private fun AppLibrary(
                 IOSCircleButton(Icons.Default.Close, "Close App Library", onClose)
             }
         }
-        LiquidGlassPanel(Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(20.dp)) {
+        LiquidGlassPanel(Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(20.dp), dockStyle = true) {
             Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xEFFFFFFF), modifier = Modifier.size(18.dp))
                 BasicTextField(value = query, onValueChange = { query = it; if (it.isNotBlank()) selectedCategory = null }, modifier = Modifier.weight(1f), singleLine = true,
@@ -4830,6 +4873,54 @@ private fun AppLibrary(
             }, label = "app-library-navigation") {
             if (!showingGrid) {
                 Column(Modifier.fillMaxSize()) {
+                    if (suggestions.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 15.dp, bottom = 8.dp)
+                                .clickable { selectedCategory = "Suggestions" },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("SUGGESTIONS", color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("SEE ALL", color = Color(0xBFFFFFFF), fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                                Icon(Icons.Default.ChevronRight, contentDescription = null,
+                                    tint = Color(0xBFFFFFFF), modifier = Modifier.size(14.dp))
+                            }
+                        }
+                        LiquidGlassPanel(
+                            Modifier.fillMaxWidth().height(106.dp),
+                            RoundedCornerShape(24.dp),
+                            dockStyle = true
+                        ) {
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                suggestions.forEach { app ->
+                                    Column(
+                                        Modifier.weight(1f).fillMaxHeight()
+                                            .clickable { launchApp(app.packageName) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Image(
+                                            bitmap = app.icon,
+                                            contentDescription = app.label,
+                                            modifier = Modifier.size(47.dp).clip(RoundedCornerShape(13.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                                        )
+                                        Spacer(Modifier.height(5.dp))
+                                        Text(app.label, color = Color.White, fontSize = 9.sp,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("CATEGORIES", color = Color(0xDDEEF2F8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                         Text(apps.size.toString() + " APPS", color = Color(0x99FFFFFF), fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
@@ -4841,14 +4932,14 @@ private fun AppLibrary(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(17.dp)
                     ) {
-                        items(categories, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
+                        items(categoryTiles, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
                             val tileShape = RoundedCornerShape(25.dp)
                             Box(
                                 Modifier.fillMaxWidth().height(158.dp)
                                     .clip(tileShape)
                                     .clickable { selectedCategory = category }
                             ) {
-                                LiquidGlassPanel(Modifier.fillMaxSize(), tileShape) {
+                                LiquidGlassPanel(Modifier.fillMaxSize(), tileShape, dockStyle = true) {
                                     Column(
                                         Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
