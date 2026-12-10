@@ -1675,23 +1675,12 @@ private fun IOSHomeScreen(
             },
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        if (dynamicIslandEnabled || editing) {
+        // The accessibility overlay service owns the single Dynamic Island instance.
+        // Keep only the edit-mode action here; rendering another Compose pill caused
+        // two islands to appear on the Home Screen at the same time.
+        if (editing) {
             Box(Modifier.fillMaxWidth().height(46.dp)) {
-                if (dynamicIslandEnabled) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                        DynamicIslandPill(
-                            islandWidthDp, islandHeightDp,
-                            Modifier.offset(x = islandOffsetXDp.dp, y = islandOffsetYDp.dp),
-                            activityTitle = islandNotificationTitle.ifBlank { islandMediaTitle },
-                            activityText = islandNotificationText.ifBlank {
-                                if (islandMediaArtist.isBlank()) "" else if (islandMediaPlaying) islandMediaArtist else "$islandMediaArtist · Paused"
-                            },
-                            expandedWidthDp = islandExpandedWidthDp,
-                            expandedHeightDp = islandExpandedHeightDp
-                        )
-                    }
-                }
-                this@Column.AnimatedVisibility(visible = editing, modifier = Modifier.align(Alignment.TopEnd),
+                this@Column.AnimatedVisibility(visible = true, modifier = Modifier.align(Alignment.TopEnd),
                     enter = fadeIn(tween(160)) + slideInHorizontally(tween(180)) { it / 2 },
                     exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { it / 2 }) {
                     Row(Modifier.clip(CircleShape).background(Color(0xFF0A84FF))
