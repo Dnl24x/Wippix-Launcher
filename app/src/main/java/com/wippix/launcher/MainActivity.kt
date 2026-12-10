@@ -4017,6 +4017,10 @@ private fun DockSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val dark = LocalWippixSettingsDark.current
+    val primary = if (dark) Color.White else Color(0xFF17181C)
+    val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    val divider = if (dark) Color(0x35FFFFFF) else Color(0xFFD9DAE0)
     val dockPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var iconSize by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_icon_size", 55f).coerceIn(42f, 58f)) }
     var spacing by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_spacing", 5f).coerceIn(0f, 10f)) }
@@ -4024,7 +4028,7 @@ private fun DockSettingsScreen(
     var corner by remember { mutableFloatStateOf(dockPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
     fun saveDock(key: String, value: Float) { dockPrefs.edit().putFloat(key, value).apply() }
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF101216)).statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().background(if (dark) Color(0xFF101216) else Color(0xFFF2F2F7)).statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -4032,21 +4036,21 @@ private fun DockSettingsScreen(
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
             Column {
-                Text("WIPPIX SETTINGS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                Text("WIPPIX SETTINGS", color = secondary, fontSize = 9.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Dock & Apps", color = Color.White, fontSize = 27.sp,
+                Text("Dock & Apps", color = primary, fontSize = 27.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
         Text("Tune the Liquid Glass dock, then choose up to four apps. Your changes save instantly.",
-            color = Color(0xEFFFFFFF), fontSize = 13.sp, lineHeight = 19.sp)
+            color = secondary, fontSize = 13.sp, lineHeight = 19.sp)
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("DOCK APPEARANCE", color = Color(0xDDEEF2F8), fontSize = 10.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Icon size", color = Color.White, fontSize = 13.sp)
+                    Text("Icon size", color = primary, fontSize = 13.sp)
                     Text("${iconSize.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                 }
                 Slider(value = iconSize, onValueChange = { iconSize = it; saveDock("dock_icon_size", it) },
@@ -4094,7 +4098,7 @@ private fun DockSettingsScreen(
             fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
         IOSSettingsGroup {
             apps.forEachIndexed { index, app ->
-                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(divider))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(39.dp),
