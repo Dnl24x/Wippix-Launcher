@@ -1449,7 +1449,6 @@ private fun IOSHomeScreen(
     onHomePageCountChanged: (Int) -> Unit,
     onHomePageAssignmentsChanged: (Map<String, Int>) -> Unit
 ) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var editing by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
     var openedFolderId by remember { mutableStateOf<String?>(null) }
@@ -1463,32 +1462,23 @@ private fun IOSHomeScreen(
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     var hiddenHomeApps by remember { mutableStateOf(gridPrefs.getString("home_hidden_apps", "").orEmpty().split("|").filter { it.isNotBlank() }.toSet()) }
-    var clock24Hour by remember { mutableStateOf(gridPrefs.getBoolean("home_clock_24h", true)) }
-    var showClockDay by remember { mutableStateOf(gridPrefs.getBoolean("home_clock_show_day", true)) }
-    var showClockDate by remember { mutableStateOf(gridPrefs.getBoolean("home_clock_show_date", true)) }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    LaunchedEffect(Unit) { while (true) { delay(30_000L); now = System.currentTimeMillis() } }
-    val date = remember(now) { Date(now) }
-    val timeText = remember(now, clock24Hour) { SimpleDateFormat(if (clock24Hour) "HH:mm" else "h:mm", Locale.getDefault()).format(date) }
-    val dayText = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(date).replaceFirstChar { it.uppercase(Locale.getDefault()) } }
-    val dateText = remember(now) { SimpleDateFormat("d MMMM", Locale.getDefault()).format(date) }
     val visibleHomeApps = remember(apps, hiddenHomeApps) { apps.filterNot { it.packageName in hiddenHomeApps } }
     val orderedApps = remember(visibleHomeApps, appOrder) {
         val byPackage = visibleHomeApps.associateBy { it.packageName }
         appOrder.mapNotNull { byPackage[it] } + apps.filterNot { it.packageName in appOrder }
     }
-    // Page zero reserves room for the clock and widgets, so it intentionally holds
-    // fewer icons. Later pages use the full four-by-four grid. This prevents clipped
-    // rows and avoids making the home screen vertically scroll.
+    // Page zero reserves one compact widget row, like the iOS Home Screen.
+    // Later pages use the full grid.
     val folderPackages = homeFolders.flatMap { it.packages }.toSet()
     val gridEntries = remember(orderedApps, homeFolders) {
         val foldersByAnchor = homeFolders.associateBy { it.id }
         orderedApps.filter { it.packageName !in folderPackages || foldersByAnchor.containsKey(it.packageName) }
             .map { app -> foldersByAnchor[app.packageName]?.let { HomeGridEntry(folder = it) } ?: HomeGridEntry(app = app) }
     }
-    val firstPageCapacity = gridColumns * (gridRows - 2).coerceAtLeast(1)
+    val firstPageCapacity = gridColumns * (gridRows - 1).coerceAtLeast(1)
     val laterPageCapacity = gridColumns * gridRows
     fun entryKey(entry: HomeGridEntry): String = entry.app?.packageName ?: "folder:${entry.folder!!.id}"
     val effectivePageAssignments = remember(gridEntries, homePageAssignments, gridColumns, gridRows) {
@@ -1521,8 +1511,8 @@ private fun IOSHomeScreen(
         state = pagerState,
         pagerSnapDistance = androidx.compose.foundation.pager.PagerSnapDistance.atMost(1),
         snapAnimationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.88f,
-            stiffness = 420f
+            dampingRatio = 1f,
+            stiffness = 520f
         )
     )
     val page = pagerState.currentPage
@@ -1713,41 +1703,16 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = 0,
                 flingBehavior = homePagerFling
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
-                val pageOffset = (pagerState.currentPage - visiblePage + pagerState.currentPageOffsetFraction)
-                    .coerceIn(-1f, 1f)
-                val pageDistance = if (pageOffset < 0f) -pageOffset else pageOffset
                 Column(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        alpha = 1f - pageDistance * 0.12f
-                        scaleX = 1f - pageDistance * 0.035f
-                        scaleY = 1f - pageDistance * 0.025f
-                        translationY = pageDistance * 7.dp.toPx()
-                    },
+                    Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
-                    // Keep first-page widgets INSIDE page zero. Placing them outside
-                    // the pager made the whole pager jump in size when currentPage changed.
+                    // Keep the compact widget row inside page zero so pager measurement stays stable.
                     if (visiblePage == 0) {
-                        LiquidGlassPanel(Modifier.fillMaxWidth().height(132.dp), RoundedCornerShape(29.dp)) {
-                            Box(Modifier.fillMaxSize().padding(horizontal = 21.dp, vertical = 13.dp)) {
-                            Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                                if (showClockDay) Text(dayText.uppercase(Locale.getDefault()), color = Color(0xEFFFFFFF), fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp)
-                                Text(timeText, color = Color.White, fontSize = 61.sp, lineHeight = 65.sp,
-                                    fontWeight = FontWeight.Light, letterSpacing = (-3.5).sp)
-                                if (showClockDate) Text(dateText, color = Color(0xEFFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            }
-                            Box(Modifier.align(Alignment.TopEnd).size(37.dp).clip(CircleShape)
-                                .background(Color(0x25FFFFFF)).border(1.dp, Color(0x45FFFFFF), CircleShape),
-                                contentAlignment = Alignment.Center) {
-                                Text("W", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Light)
-                            }
-                        }
-                        }
                         HomeWidgetsSection(
                             host = appWidgetHost, widgetIds = homeWidgetIds, editing = editing,
                             widgetHeightDp = homeWidgetHeightDp,
@@ -1762,7 +1727,7 @@ private fun IOSHomeScreen(
                         },
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        val rowCount = if (visiblePage == 0) (gridRows - 2).coerceAtLeast(1) else gridRows
+                        val rowCount = if (visiblePage == 0) (gridRows - 1).coerceAtLeast(1) else gridRows
                         repeat(rowCount) { rowIndex ->
                             Row(
                                 Modifier.weight(1f).fillMaxWidth(),
@@ -2260,22 +2225,10 @@ private fun HomeWidgetsSection(
         orderedWidgetIds = ids
         widgetPrefs.edit().putString("home_widget_order", ids.joinToString(",")).apply()
     }
-    val stackSuggestions = remember {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        when {
-            hour < 10 -> listOf("Weather", "Calendar", "Maps", "Battery")
-            hour < 17 -> listOf("Calendar", "Maps", "Weather", "Battery")
-            hour < 22 -> listOf("Calendar", "Battery", "Weather", "Maps")
-            else -> listOf("Battery", "Calendar", "Weather", "Maps")
-        }
-    }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
             WeatherWidgetCard(Modifier.weight(1f))
             InteractiveCalendarWidgetCard(Modifier.weight(1f))
-        }
-        SmartWidgetCard(Modifier.fillMaxWidth(), "Smart Stack", stackSuggestions) {
-            openSmartWidget(context, it)
         }
         orderedWidgetIds.forEachIndexed { index, widgetId ->
             val provider = remember(widgetId) { manager.getAppWidgetInfo(widgetId) }
@@ -4445,12 +4398,9 @@ private val DesktopGlassShaderSource = """
             * (1.0 - smoothstep(17.0, 24.0, bevelDepthPx));
         float2 screenPixel = origin + p;
         half3 background = backdrop.eval(screenPixel).rgb;
-        float2 edgeOffset = -surfaceNormal * (0.0105 * glassPower * bevelProfile) * resolution.y;
-        half3 edgeRefracted = half3(
-            backdrop.eval(screenPixel + edgeOffset * 1.12).r,
-            backdrop.eval(screenPixel + edgeOffset).g,
-            backdrop.eval(screenPixel + edgeOffset * 0.88).b
-        );
+        // Match lens-test.html exactly: one clean refraction sample, no RGB splitting.
+        float2 edgeOffset = -surfaceNormal * (0.0105 * bevelProfile) * resolution.y;
+        half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
         half3 color = mix(background, edgeRefracted, inside * bevelProfile);
 
         // Keep the body almost completely clear; the optical treatment lives at the edge.
@@ -4484,9 +4434,8 @@ internal fun LiquidGlassPanel(
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val liquidTransition = rememberInfiniteTransition(label = "liquid-glass-flow")
-    val liquidTime by liquidTransition.animateFloat(0f, 6.28318f,
-        infiniteRepeatable(tween(7200, easing = LinearEasing), repeatMode = RepeatMode.Restart), label = "liquid-glass-time")
+    // The desktop Lens Test is static; avoid a permanent animation per glass panel.
+    val liquidTime = 0f
     val shader = remember(wallpaper) {
         if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
         else runCatching {
@@ -4502,18 +4451,16 @@ internal fun LiquidGlassPanel(
             bitmapShader.setLocalMatrix(matrix)
             RuntimeShader(DesktopGlassShaderSource).apply {
                 setInputShader("backdrop", bitmapShader)
-                setFloatUniform("glassPower", if (dockStyle) 0.96f else 0.82f)
+                setFloatUniform("glassPower", 1f)
             }
         }.getOrNull()
     }
     Box(
         modifier.clip(shape).graphicsLayer {
             this.shape = shape
-            shadowElevation = 16.dp.toPx()
+            shadowElevation = 11.dp.toPx()
             clip = true
-        }.border(1.dp, Brush.linearGradient(
-            listOf(Color(0xA6FFFFFF), Color(0x24FFFFFF), Color(0x72D7EEFF), Color(0x55FFFFFF))
-        ), shape)
+        }
     ) {
         if (shader == null) {
             // Clear, edge-lit fallback when a live wallpaper shader is unavailable.
@@ -4540,8 +4487,6 @@ internal fun LiquidGlassPanel(
             }
         }
         Box(Modifier.fillMaxSize()) { content() }
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.72f).height(1.dp)
-            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xCCFFFFFF), Color.Transparent))))
     }
 }
 
