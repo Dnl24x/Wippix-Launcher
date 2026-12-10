@@ -4291,7 +4291,7 @@ private val DesktopGlassShaderSource = """
         // Match lens-test.html exactly: one clean refraction sample, no RGB splitting.
         float2 edgeOffset = -surfaceNormal * (0.0105 * bevelProfile) * resolution.y;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
-        half3 color = mix(background, edgeRefracted, inside * bevelProfile);
+        half3 color = mix(background, edgeRefracted, inside);
 
         // Keep the body almost completely clear; the optical treatment lives at the edge.
         float bodyAmount = inside * 0.055;
