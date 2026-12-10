@@ -248,7 +248,7 @@ class WippixIslandOverlayService : AccessibilityService() {
         island = root
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         idleWidthDp = islandPrefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat())
-            .toInt().coerceIn(112, 160)
+            .toInt().coerceIn(80, 160)
         idleHeightDp = islandPrefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat())
             .toInt().coerceIn(30, 46)
         expandedWidthDp = islandPrefs.getFloat("dynamic_island_expanded_width", EXPANDED_WIDTH.toFloat()).toInt().coerceIn(218, 420)
@@ -264,7 +264,7 @@ class WippixIslandOverlayService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = dp(islandPrefs.getFloat("dynamic_island_x", 0f))
-            y = statusBarHeightPx() + dp(islandPrefs.getFloat("dynamic_island_y", 0f))
+            y = islandScreenY(islandPrefs.getFloat("dynamic_island_y", 0f))
         }
         runCatching { windowManager.addView(root, params) }.onFailure { island = null; params = null }
         root.alpha = 0f
@@ -290,6 +290,10 @@ class WippixIslandOverlayService : AccessibilityService() {
         return START_STICKY
     }
 
+    private fun islandScreenY(offsetDp: Float): Int = if (offsetDp < 0f) {
+        (statusBarHeightPx() * (1f + offsetDp.coerceIn(-32f, 0f) / 32f)).toInt().coerceAtLeast(0)
+    } else statusBarHeightPx() + dp(offsetDp)
+
     private fun statusBarHeightPx(): Int {
         val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else dp(24)
@@ -297,7 +301,7 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     private fun applyLayoutSettings() {
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-        val nextIdleWidthDp = prefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat()).toInt().coerceIn(112, 160)
+        val nextIdleWidthDp = prefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat()).toInt().coerceIn(80, 160)
         val nextIdleHeightDp = prefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat()).toInt().coerceIn(30, 46)
         val nextExpandedWidthDp = prefs.getFloat("dynamic_island_expanded_width", EXPANDED_WIDTH.toFloat()).toInt().coerceIn(218, 420)
         val nextExpandedHeightDp = prefs.getFloat("dynamic_island_expanded_height", EXPANDED_HEIGHT.toFloat()).toInt().coerceIn(48, 140)
@@ -318,7 +322,7 @@ class WippixIslandOverlayService : AccessibilityService() {
 
         val target = params ?: return
         target.x = dp(prefs.getFloat("dynamic_island_x", 0f))
-        target.y = statusBarHeightPx() + dp(prefs.getFloat("dynamic_island_y", 0f))
+        target.y = islandScreenY(prefs.getFloat("dynamic_island_y", 0f))
         runCatching { windowManager.updateViewLayout(island, target) }
 
         // Moving the island only changes x/y. Resize only when one of the saved

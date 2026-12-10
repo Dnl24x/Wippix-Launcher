@@ -282,7 +282,7 @@ class MainActivity : ComponentActivity() {
         islandMediaArtist = islandPrefs.getString("island_media_artist", "").orEmpty()
         islandMediaPackage = islandPrefs.getString("island_media_package", "").orEmpty()
         islandMediaPlaying = islandPrefs.getBoolean("island_media_playing", false)
-        islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 126f)
+        islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 126f).coerceIn(80f, 160f)
         islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 37f)
         islandExpandedWidthDp = islandPrefs.getFloat("dynamic_island_expanded_width", 340f).coerceIn(218f, 420f)
         islandExpandedHeightDp = islandPrefs.getFloat("dynamic_island_expanded_height", 94f).coerceIn(48f, 140f)
@@ -4093,7 +4093,7 @@ private fun DynamicIslandSettingsScreen(
                     Text("Width", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandWidthDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = islandWidthDp, onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 112f..160f)
+                Slider(value = islandWidthDp, onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 80f..160f)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Height", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandHeightDp.toInt()} dp", color = secondary, fontSize = 12.sp)
@@ -4136,8 +4136,8 @@ private fun DynamicIslandSettingsScreen(
                 Text("Position · horizontal", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -320f..100f)
-                Text("Vertical range: 320 dp higher to 100 dp lower. Move it closer to or farther from the front camera without changing its size.",
+                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -32f..100f)
+                Text("Vertical range: top edge to 100 dp below the status bar. The full slider travel maps to the usable screen area.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
             }
         }
