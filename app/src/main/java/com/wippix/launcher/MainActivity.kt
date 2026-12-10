@@ -172,6 +172,7 @@ data class UpdateUiState(
 private val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
 private val LocalWippixIconAppearance = compositionLocalOf { "Keep Current Icons" }
 private val LocalWippixSettingsDark = compositionLocalOf { true }
+private val LocalWippixReduceMotion = compositionLocalOf { false }
 
 private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graphics.ColorFilter? {
     val tint = when (appearance) {
@@ -1239,7 +1240,8 @@ private fun WippixLauncher(
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
-            LocalWippixSettingsDark provides settingsDark
+            LocalWippixSettingsDark provides settingsDark,
+            LocalWippixReduceMotion provides reduceMotionSetting
         ) {
         AnimatedContent(
             modifier = Modifier.blur(if (showControlCentre) 18.dp else 0.dp),
@@ -1417,7 +1419,8 @@ private fun WippixLauncher(
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
-            LocalWippixSettingsDark provides settingsDark
+            LocalWippixSettingsDark provides settingsDark,
+            LocalWippixReduceMotion provides reduceMotionSetting
         ) {
             if (setupRequired) {
                 SetupWizardOverlay(
@@ -1485,7 +1488,7 @@ private fun IOSHomeScreen(
     val visibleHomeApps = remember(apps, hiddenHomeApps) { apps.filterNot { it.packageName in hiddenHomeApps } }
     val orderedApps = remember(visibleHomeApps, appOrder) {
         val byPackage = visibleHomeApps.associateBy { it.packageName }
-        appOrder.mapNotNull { byPackage[it] } + apps.filterNot { it.packageName in appOrder }
+        appOrder.mapNotNull { byPackage[it] } + visibleHomeApps.filterNot { it.packageName in appOrder }
     }
     // Page zero reserves one compact widget row, like the iOS Home Screen.
     // Later pages use the full grid.
@@ -1709,7 +1712,7 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                beyondViewportPageCount = 0,
+                beyondViewportPageCount = 1,
                 flingBehavior = homePagerFling
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
@@ -1844,7 +1847,8 @@ private fun IOSHomeScreen(
             contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(82.dp)
                 .graphicsLayer { alpha = dockOpacity }) {
-                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true, cornerRadiusDp = dockCorner) {
+                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true,
+                    cornerRadiusDp = dockCorner, animateLiquid = true) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -2133,16 +2137,7 @@ private fun IOSFolderIcon(
     var dragDelta by remember(folder.id) { mutableStateOf(Offset.Zero) }
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
-    val wobbleTransition = rememberInfiniteTransition(label = "folder-wobble")
-    val wobbleAngle by wobbleTransition.animateFloat(
-        initialValue = -1.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(170, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "folder-wobble-angle"
-    )
+    val wobbleAngle = rememberWippixWobble(editing, "folder-wobble")
     val dragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
         animationSpec = androidx.compose.animation.core.spring(
@@ -2206,6 +2201,22 @@ private fun EditTrayAction(icon: ImageVector, label: String, onClick: () -> Unit
                 maxLines = 1, softWrap = false)
         }
     }
+}
+
+@Composable
+private fun rememberWippixWobble(enabled: Boolean, label: String): Float {
+    if (!enabled) return 0f
+    val transition = rememberInfiniteTransition(label = label)
+    val angle by transition.animateFloat(
+        initialValue = -1.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(170, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "$label-angle"
+    )
+    return angle
 }
 
 @Composable
@@ -2524,16 +2535,7 @@ private fun IOSAppIcon(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentEditing by rememberUpdatedState(editing)
-    val wobbleTransition = rememberInfiniteTransition(label = "home-icon-wobble")
-    val wobbleAngle by wobbleTransition.animateFloat(
-        initialValue = -1.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(170, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "home-icon-wobble-angle"
-    )
+    val wobbleAngle = rememberWippixWobble(editing, "home-icon-wobble")
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
         animationSpec = androidx.compose.animation.core.spring(
@@ -4386,23 +4388,25 @@ internal fun LiquidGlassPanel(
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
     dockStyle: Boolean = false,
     cornerRadiusDp: Float = 22f,
+    animateLiquid: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
+    val reduceMotion = LocalWippixReduceMotion.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val liquidTransition = rememberInfiniteTransition(label = "liquid-glass-flow")
-    val liquidTimeState: State<Float> = if (dockStyle) {
-        liquidTransition.animateFloat(
+    val liquidTime = if (animateLiquid && !reduceMotion) {
+        val liquidTransition = rememberInfiniteTransition(label = "liquid-glass-flow")
+        val time by liquidTransition.animateFloat(
             0f,
             6.28318f,
             infiniteRepeatable(tween(9000, easing = LinearEasing), repeatMode = RepeatMode.Restart),
             label = "liquid-glass-time"
         )
+        time
     } else {
-        remember { mutableFloatStateOf(0f) }
+        0f
     }
-    val liquidTime = liquidTimeState.value
     val glassPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val glassOpacity = glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)
     val glassTint = glassPrefs.getString("glass_tint", "cool").orEmpty()
@@ -4575,6 +4579,7 @@ private fun IOSSettingsRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppLibrary(
     apps: List<LauncherApp>,
@@ -4584,7 +4589,20 @@ private fun AppLibrary(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("wippix_app_library", android.content.Context.MODE_PRIVATE) }
-    val recentlyAdded = remember(apps) { apps.sortedByDescending { app -> runCatching { context.packageManager.getPackageInfo(app.packageName, 0).firstInstallTime }.getOrDefault(0L) }.take(4) }
+    var installTimes by remember { mutableStateOf(emptyMap<String, Long>()) }
+    LaunchedEffect(apps) {
+        installTimes = withContext(Dispatchers.IO) {
+            apps.associate { app ->
+                app.packageName to runCatching {
+                    context.packageManager.getPackageInfo(app.packageName, 0).firstInstallTime
+                }.getOrDefault(0L)
+            }
+        }
+    }
+    val recentlyAdded = remember(apps, installTimes) {
+        apps.sortedByDescending { installTimes[it.packageName] ?: 0L }.take(4)
+    }
+    val reduceMotion = LocalWippixReduceMotion.current
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var launchHistory by remember {
@@ -4644,13 +4662,13 @@ private fun AppLibrary(
             (stats?.first ?: 0L) * 2.0 + recent * 8.0 + if (essentials.any { it in key }) 2.5 else 0.0
         }.take(4)
     }
-    val categories = remember(apps, suggestions) {
+    val categories = remember(apps, suggestions, recentlyAdded) {
         listOf("Suggestions", "Recently Added", "Utilities", "Productivity & Finance", "Social", "Creativity", "Entertainment", "Information & Reading", "Travel", "Games", "Other").mapNotNull { category ->
             val entries = when (category) { "Suggestions" -> suggestions; "Recently Added" -> recentlyAdded; else -> apps.filter { categoryFor(it) == category } }
             if (entries.isEmpty()) null else category to entries
         }
     }
-    val visibleApps = remember(apps, searchQuery, selectedCategory, suggestions, launchHistory) {
+    val visibleApps = remember(apps, searchQuery, selectedCategory, suggestions, recentlyAdded, launchHistory) {
         apps.filter { app ->
             (searchQuery.isBlank() || app.label.contains(searchQuery, ignoreCase = true) || app.packageName.contains(searchQuery, ignoreCase = true)) &&
                 (selectedCategory == null || when (selectedCategory) { "Suggestions" -> app in suggestions; "Recently Added" -> app in recentlyAdded; else -> categoryFor(app) == selectedCategory })
@@ -4684,8 +4702,12 @@ private fun AppLibrary(
         }
         AnimatedContent(targetState = screenKey, modifier = Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = {
-                (fadeIn(tween(190, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 14 } + scaleIn(initialScale = 0.985f, animationSpec = tween(240)))
-                    .togetherWith(fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { -it / 24 })
+                if (reduceMotion) {
+                    fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                } else {
+                    (fadeIn(tween(190, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 14 } + scaleIn(initialScale = 0.985f, animationSpec = tween(240)))
+                        .togetherWith(fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { -it / 24 })
+                }
             }, label = "app-library-navigation") {
             if (!showingGrid) {
                 Column(Modifier.fillMaxSize()) {
@@ -4701,64 +4723,52 @@ private fun AppLibrary(
                         verticalArrangement = Arrangement.spacedBy(17.dp)
                     ) {
                         items(categories, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
-                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Box(
-                                    Modifier.fillMaxWidth().height(137.dp)
-                                        .clip(RoundedCornerShape(25.dp))
-                                        .clickable { selectedCategory = category }
-                                ) {
-                                    // Every category uses the same optical Lens Test surface as the Desktop glass renderer.
-                                    LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(25.dp)) {
-                                        Column(
-                                            Modifier.fillMaxSize().padding(horizontal = 11.dp, vertical = 12.dp),
-                                            verticalArrangement = Arrangement.SpaceEvenly
+                            val tileShape = RoundedCornerShape(25.dp)
+                            Box(
+                                Modifier.fillMaxWidth().height(158.dp)
+                                    .clip(tileShape)
+                                    .clickable { selectedCategory = category }
+                            ) {
+                                LiquidGlassPanel(Modifier.fillMaxSize(), tileShape) {
+                                    Column(
+                                        Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clickable { selectedCategory = category },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            categoryApps.take(4).chunked(2).forEach { rowApps ->
-                                                Row(
-                                                    Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    rowApps.forEach { app ->
-                                                        Box(
-                                                            Modifier.weight(1f).height(51.dp)
-                                                                .clickable { launchApp(app.packageName) },
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Image(
-                                                                app.icon,
-                                                                contentDescription = app.label,
-                                                                modifier = Modifier.size(43.dp).clip(RoundedCornerShape(11.dp)),
-                                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-                                                            )
-                                                        }
+                                            Text(category, color = Color.White, fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Text(categoryApps.size.toString(), color = Color(0xBFFFFFFF),
+                                                fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                        categoryApps.take(4).chunked(2).forEach { rowApps ->
+                                            Row(
+                                                Modifier.weight(1f).fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                rowApps.forEach { app ->
+                                                    Box(
+                                                        Modifier.weight(1f).fillMaxHeight()
+                                                            .clickable { launchApp(app.packageName) },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Image(
+                                                            app.icon,
+                                                            contentDescription = app.label,
+                                                            modifier = Modifier.size(43.dp).clip(RoundedCornerShape(11.dp)),
+                                                            contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                                                        )
                                                     }
-                                                    if (rowApps.size == 1) Spacer(Modifier.weight(1f))
                                                 }
+                                                if (rowApps.size == 1) Spacer(Modifier.weight(1f))
                                             }
                                         }
                                     }
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        category,
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        categoryApps.size.toString(),
-                                        color = Color(0xAFFFFFFF),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
                                 }
                             }
                         }
@@ -4779,7 +4789,24 @@ private fun AppLibrary(
                     }
                     LazyVerticalGrid(columns = GridCells.Adaptive(70.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(visibleApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
-                            IOSAppIcon(app, onClick = { launchApp(app.packageName) }, onLongPress = { onAppInfo(app.packageName) })
+                            Column(
+                                Modifier.fillMaxWidth().combinedClickable(
+                                    onClick = { launchApp(app.packageName) },
+                                    onLongClick = { onAppInfo(app.packageName) }
+                                ).padding(vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Image(
+                                    bitmap = app.icon,
+                                    contentDescription = app.label,
+                                    modifier = Modifier.size(53.dp).clip(RoundedCornerShape(12.dp)),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                                )
+                                Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                                    style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+                            }
                         }
                     }
                 }
