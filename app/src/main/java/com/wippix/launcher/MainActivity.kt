@@ -1713,11 +1713,7 @@ private fun IOSHomeScreen(
                 ) {
                     // Keep the compact widget row inside page zero so pager measurement stays stable.
                     if (visiblePage == 0) {
-                        HomeWidgetsSection(
-                            host = appWidgetHost, widgetIds = homeWidgetIds, editing = editing,
-                            widgetHeightDp = homeWidgetHeightDp,
-                            onAddWidget = onAddWidget, onRemoveWidget = onRemoveWidget
-                        )
+                        HomeWidgetsSection()
                     }
                     // A fixed grid avoids nested lazy-scroll gesture handling inside the pager.
                     // Each page has a fixed number of rows, so horizontal swipes belong to the pager.
@@ -2203,84 +2199,14 @@ private fun EditTrayAction(icon: ImageVector, label: String, onClick: () -> Unit
 }
 
 @Composable
-private fun HomeWidgetsSection(
-    host: AppWidgetHost,
-    widgetIds: List<Int>,
-    editing: Boolean,
-    widgetHeightDp: Float,
-    onAddWidget: () -> Unit,
-    onRemoveWidget: (Int) -> Unit
-) {
-    val context = LocalContext.current
-    val manager = remember(context) { AppWidgetManager.getInstance(context) }
-    val widgetPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
-    var orderedWidgetIds by remember(widgetIds) {
-        mutableStateOf(run {
-            val valid = widgetIds.toSet()
-            val saved = widgetPrefs.getString("home_widget_order", "").orEmpty().split(",").mapNotNull { it.toIntOrNull() }
-            saved.filter { it in valid } + widgetIds.filterNot { it in saved }
-        })
-    }
-    fun persistWidgetOrder(ids: List<Int>) {
-        orderedWidgetIds = ids
-        widgetPrefs.edit().putString("home_widget_order", ids.joinToString(",")).apply()
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
-            WeatherWidgetCard(Modifier.weight(1f))
-            InteractiveCalendarWidgetCard(Modifier.weight(1f))
-        }
-        orderedWidgetIds.forEachIndexed { index, widgetId ->
-            val provider = remember(widgetId) { manager.getAppWidgetInfo(widgetId) }
-            if (provider != null) {
-                LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
-                    Box(Modifier.fillMaxWidth().padding(6.dp)) {
-                        AndroidView(
-                            factory = { viewContext -> host.createView(viewContext, widgetId, provider) },
-                            modifier = Modifier.fillMaxWidth()
-                                .height(maxOf(provider.minHeight, widgetHeightDp.toInt()).coerceAtLeast(100).coerceAtMost(230).dp),
-                            update = { view -> runCatching { val widthDp = (view.width / view.resources.displayMetrics.density).toInt().coerceAtLeast(provider.minWidth); val heightDp = maxOf(provider.minHeight, widgetHeightDp.toInt()); view.updateAppWidgetSize(Bundle(), widthDp, heightDp, widthDp, heightDp) } }
-                        )
-                        if (editing) {
-                            Row(Modifier.align(Alignment.TopEnd).padding(5.dp)
-                                .clip(CircleShape).background(Color(0xE522242A)),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.KeyboardArrowUp, "Move widget up",
-                                    tint = if (index > 0) Color.White else Color(0x66FFFFFF),
-                                    modifier = Modifier.size(27.dp).clickable(enabled = index > 0) {
-                                        val next = orderedWidgetIds.toMutableList()
-                                        val item = next.removeAt(index); next.add(index - 1, item)
-                                        persistWidgetOrder(next)
-                                    })
-                                Icon(Icons.Default.KeyboardArrowDown, "Move widget down",
-                                    tint = if (index < orderedWidgetIds.lastIndex) Color.White else Color(0x66FFFFFF),
-                                    modifier = Modifier.size(27.dp).clickable(enabled = index < orderedWidgetIds.lastIndex) {
-                                        val next = orderedWidgetIds.toMutableList()
-                                        val item = next.removeAt(index); next.add(index + 1, item)
-                                        persistWidgetOrder(next)
-                                    })
-                                Icon(Icons.Default.Close, "Remove widget", tint = Color.White,
-                                    modifier = Modifier.size(27.dp).clickable {
-                                        persistWidgetOrder(orderedWidgetIds - widgetId)
-                                        onRemoveWidget(widgetId)
-                                    }.padding(5.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (editing) {
-            LiquidGlassPanel(Modifier.fillMaxWidth().height(45.dp).clickable(onClick = onAddWidget),
-                RoundedCornerShape(16.dp), dockStyle = true) {
-                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Add Android Widget", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
+private fun HomeWidgetsSection() {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        WeatherWidgetCard(Modifier.weight(1f))
+        InteractiveCalendarWidgetCard(Modifier.weight(1f))
     }
 }
 
@@ -2326,7 +2252,7 @@ private fun WeatherWidgetCard(modifier: Modifier) {
     LaunchedEffect(locationAllowed, refresh) {
         if (locationAllowed) { loading = true; weather = loadWippixWeather(context); loading = false }
     }
-    LiquidGlassPanel(modifier.height(176.dp).clickable {
+    LiquidGlassPanel(modifier.aspectRatio(1f).clickable {
         if (!locationAllowed) askLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
         else refresh++
     }, RoundedCornerShape(22.dp), dockStyle = true) {
@@ -2370,7 +2296,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
     val offset = (month.get(Calendar.DAY_OF_WEEK) + 5) % 7
     val days = month.getActualMaximum(Calendar.DAY_OF_MONTH)
     val cellCount = ((offset + days + 6) / 7) * 7
-    LiquidGlassPanel(modifier.height(176.dp), RoundedCornerShape(22.dp), dockStyle = true) {
+    LiquidGlassPanel(modifier.aspectRatio(1f), RoundedCornerShape(22.dp), dockStyle = true) {
         Column(Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
