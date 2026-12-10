@@ -4225,8 +4225,8 @@ private fun DynamicIslandSettingsScreen(
                 Text("Position · horizontal", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
                 Text("Position · vertical", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -180f..100f)
-                Text("Vertical range: 180 dp higher to 100 dp lower. The island moves without changing its size.",
+                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -320f..100f)
+                Text("Vertical range: 320 dp higher to 100 dp lower. Move it closer to or farther from the front camera without changing its size.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
             }
         }
