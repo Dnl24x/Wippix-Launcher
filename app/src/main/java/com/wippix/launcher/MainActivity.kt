@@ -2775,12 +2775,20 @@ private fun WippixUpdateWelcome(
     previousVersion: String,
     onContinue: () -> Unit
 ) {
-    val infinite = rememberInfiniteTransition(label = "update-welcome-motion")
-    val rotation by infinite.animateFloat(0f, 360f,
-        infiniteRepeatable(tween(7200, easing = LinearEasing)), label = "welcome-orbit")
-    val pulse by infinite.animateFloat(0.94f, 1.045f,
-        infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "welcome-pulse")
+    val reduceMotion = LocalWippixReduceMotion.current
+    val motion = if (reduceMotion) {
+        0f to 1f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "update-welcome-motion")
+        val rotation by infinite.animateFloat(0f, 360f,
+            infiniteRepeatable(tween(9000, easing = LinearEasing)), label = "welcome-orbit")
+        val pulse by infinite.animateFloat(0.98f, 1.025f,
+            infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+            label = "welcome-pulse")
+        rotation to pulse
+    }
+    val rotation = motion.first
+    val pulse = motion.second
     val wallpaper = LocalWippixWallpaper.current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (wallpaper != null) {
@@ -2871,22 +2879,46 @@ private fun WippixUpdateExperience(
     onDone: () -> Unit,
     onInstallUpdate: () -> Unit
 ) {
-    val infinite = rememberInfiniteTransition(label = "wippix-update-orbit")
-    val rotation by infinite.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing)),
-        label = "update-orbit-rotation"
-    )
-    val pulse by infinite.animateFloat(
-        initialValue = 0.82f, targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(1250, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "update-orbit-pulse"
-    )
+    val reduceMotion = LocalWippixReduceMotion.current
     val progress by androidx.compose.animation.core.animateFloatAsState(
         targetValue = updateState.downloadProgress.coerceIn(0, 100) / 100f,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        animationSpec = if (reduceMotion) tween(1) else androidx.compose.animation.core.spring(
+            dampingRatio = 0.9f, stiffness = 180f
+        ),
         label = "update-progress"
     )
+    val isReady = updateState.downloadedFilePath != null && !updateState.isBusy
+    val isVerifying = updateState.downloadProgress >= 100 && updateState.isBusy
+    val motion = if (reduceMotion || isReady) {
+        0f to 1f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "wippix-update-orbit")
+        val rotation by infinite.animateFloat(
+            initialValue = 0f, targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(7200, easing = LinearEasing)),
+            label = "update-orbit-rotation"
+        )
+        val pulse by infinite.animateFloat(
+            initialValue = 0.97f, targetValue = 1.035f,
+            animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+            label = "update-orbit-pulse"
+        )
+        rotation to pulse
+    }
+    val rotation = motion.first
+    val pulse = motion.second
+    val statusTitle = when {
+        isReady -> "Your update is verified"
+        isVerifying -> "Verifying your update"
+        updateState.downloadProgress > 0 -> "Downloading Wippix"
+        else -> "Preparing your update"
+    }
+    val statusDetail = when {
+        isReady -> "Ready to install"
+        isVerifying -> "Checking the package before it can be installed"
+        updateState.downloadProgress > 0 -> "${updateState.downloadProgress}% downloaded"
+        else -> "Connecting securely to Wippix releases"
+    }
     Box(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF080D1B), Color(0xFF111B36), Color(0xFF070A12)))
@@ -2909,17 +2941,29 @@ private fun WippixUpdateExperience(
                     val stroke = 2.5.dp.toPx()
                     drawArc(Color(0x334F8DFF), -90f, 360f, false,
                         style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                    drawArc(
-                        Brush.sweepGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF), Color(0xFF61C8FF))),
-                        -90f, 285f, false,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    )
-                    val orbitAngle = Math.toRadians(rotation.toDouble())
+                    val sweepAngle = when {
+                        progress > 0f -> 360f * progress
+                        updateState.isBusy && !reduceMotion -> 82f
+                        else -> 0f
+                    }
+                    val startAngle = if (progress > 0f) -90f else rotation - 90f
+                    if (sweepAngle > 0f) {
+                        drawArc(
+                            Brush.sweepGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF), Color(0xFF61C8FF))),
+                            startAngle, sweepAngle, false,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        )
+                    }
+                    val markerAngle = if (progress > 0f) -90f + 360f * progress else rotation
+                    val orbitAngle = Math.toRadians(markerAngle.toDouble())
                     val dot = Offset(
                         center.x + kotlin.math.cos(orbitAngle).toFloat() * (size.minDimension * 0.43f),
                         center.y + kotlin.math.sin(orbitAngle).toFloat() * (size.minDimension * 0.43f)
                     )
-                    drawCircle(Color(0xFFB9E8FF), 4.dp.toPx(), dot)
+                    if (updateState.isBusy) {
+                        drawCircle(Color(0x665DAEFF), 10.dp.toPx(), dot)
+                        drawCircle(Color(0xFFE4F8FF), 4.dp.toPx(), dot)
+                    }
                 }
                 Box(
                     Modifier.size(104.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }
@@ -2928,38 +2972,110 @@ private fun WippixUpdateExperience(
                         .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(32.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("W", color = Color.White, fontSize = 57.sp, fontWeight = FontWeight.Black,
-                        style = TextStyle(shadow = Shadow(Color(0xAAFFFFFF), Offset.Zero, 22f)))
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = isReady,
+                        transitionSpec = {
+                            if (reduceMotion) fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                            else (fadeIn(tween(420, delayMillis = 80)) +
+                                scaleIn(initialScale = 0.68f, animationSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = 0.62f, stiffness = 240f
+                                )) +
+                                slideInVertically(tween(420, delayMillis = 80)) { it / 5 }) togetherWith
+                                (fadeOut(tween(140)) + scaleOut(targetScale = 0.78f, animationSpec = tween(160)))
+                        },
+                        label = "update-logo-reveal"
+                    ) { ready ->
+                        if (ready) {
+                            Text("W", color = Color.White, fontSize = 57.sp, fontWeight = FontWeight.Black,
+                                style = TextStyle(shadow = Shadow(Color(0xCC89D8FF), Offset.Zero, 26f)))
+                        } else {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = "Downloading Wippix update",
+                                tint = Color.White, modifier = Modifier.size(47.dp))
+                        }
+                    }
                 }
             }
-            Text("WIPPIX", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Text(if (updateState.downloadedFilePath != null && !updateState.isBusy) "Your update is ready" else "Updating your experience", color = Color.White, fontSize = 25.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, textAlign = TextAlign.Center)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.size(6.dp).clip(CircleShape)
+                    .background(if (isReady) Color(0xFF64E6B1) else Color(0xFF73CFFF)))
+                Text("WIPPIX  ·  UPDATE", color = Color(0xFFDCEBFF), fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.4.sp)
+            }
+            androidx.compose.animation.AnimatedContent(
+                targetState = statusTitle,
+                transitionSpec = {
+                    if (reduceMotion) fadeIn(tween(100)) togetherWith fadeOut(tween(80))
+                    else (fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 5 })
+                },
+                label = "update-status-title"
+            ) { title ->
+                Text(title, color = Color.White, fontSize = 25.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, textAlign = TextAlign.Center)
+            }
+            androidx.compose.animation.AnimatedContent(
+                targetState = isReady,
+                transitionSpec = {
+                    if (reduceMotion) fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                    else (fadeIn(tween(420, delayMillis = 180)) +
+                        scaleIn(initialScale = 0.82f, animationSpec = tween(520, delayMillis = 140, easing = FastOutSlowInEasing)) +
+                        slideInVertically(tween(450, delayMillis = 130, easing = FastOutSlowInEasing)) { it / 2 }) togetherWith
+                        (fadeOut(tween(100)) + scaleOut(targetScale = 0.92f, animationSpec = tween(130)))
+                },
+                label = "update-version-reveal"
+            ) { ready ->
+                if (ready) {
+                    Text(updateState.availableVersionName ?: "0.4.2",
+                        color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.9).sp,
+                        style = TextStyle(shadow = Shadow(Color(0xCC6FBFFF), Offset.Zero, 25f)))
+                } else {
+                    Text("Version ${updateState.availableVersionName ?: "latest"}",
+                        color = Color(0xFFAFC3E8), fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center)
+                }
+            }
             Text(
                 updateState.message,
                 color = Color(0xFFD0D9EF), fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(2.dp))
-            Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0x334F8DFF))) {
-                Box(Modifier.fillMaxWidth(progress.coerceIn(0.025f, 1f)).fillMaxHeight()
-                    .clip(CircleShape).background(Brush.horizontalGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF)))))
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color(0x334F8DFF))) {
+                if (progress > 0f) {
+                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF)))))
+                } else if (updateState.isBusy && !reduceMotion) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val segmentWidth = maxWidth * 0.24f
+                        val travel = (maxWidth - segmentWidth).coerceAtLeast(0.dp)
+                        Box(
+                            Modifier.width(segmentWidth)
+                                .offset(x = travel * (rotation / 360f))
+                                .fillMaxHeight().clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF8CDBFF), Color.Transparent)))
+                        )
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (isReady) Icon(Icons.Default.CheckCircle, contentDescription = null,
+                    tint = Color(0xFF64E6B1), modifier = Modifier.size(14.dp))
+                Text(statusDetail, color = if (isReady) Color(0xFF9AF0CC) else Color(0xFFB8C6E4),
+                    fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
             Text(
-                if (updateState.downloadedFilePath != null && !updateState.isBusy) "Download verified  ·  Ready to install" else if (updateState.downloadProgress >= 100) "Verifying update"
-                else "Downloading  ·  ${updateState.downloadProgress}%",
-                color = Color(0xFFB8C6E4), fontSize = 11.sp, fontWeight = FontWeight.Medium
-            )
-            Text(
-                if (updateState.downloadedFilePath != null && !updateState.isBusy)
-                    "Your download has been verified. You can leave this screen or continue to Android's installer."
+                if (isReady)
+                    "Your verified download is ready. Continue to Android's secure installer when you're ready."
                 else
                     "Keep Wippix open while the update is prepared.",
                 color = Color(0xFF8290AD), fontSize = 10.sp, textAlign = TextAlign.Center
             )
             AnimatedVisibility(
-                visible = updateState.downloadedFilePath != null && !updateState.isBusy,
-                enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.94f, animationSpec = tween(320, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160))
+                visible = isReady,
+                enter = if (reduceMotion) fadeIn(tween(100)) else
+                    fadeIn(tween(260)) + scaleIn(initialScale = 0.94f, animationSpec = tween(320, easing = FastOutSlowInEasing)),
+                exit = if (reduceMotion) fadeOut(tween(80)) else
+                    fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160))
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LiquidGlassPanel(
@@ -3124,8 +3240,11 @@ private fun SettingsScreen(
                                 Text(actionLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                             if (updateState.message != "Check GitHub for the latest Wippix version.") {
+                                val updateFailed = updateState.message.startsWith("Update check failed:", ignoreCase = true) ||
+                                    updateState.message.startsWith("Couldn't", ignoreCase = true) ||
+                                    updateState.message.contains("couldn't be downloaded", ignoreCase = true)
                                 Text(updateState.message,
-                                    color = if (updateState.message.startsWith("Couldn't")) Color(0xFFFFB4AB) else Color(0xFFE8F1FF),
+                                    color = if (updateFailed) Color(0xFFFFB4AB) else Color(0xFFE8F1FF),
                                     fontSize = 12.sp, lineHeight = 17.sp)
                             }
                             if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
