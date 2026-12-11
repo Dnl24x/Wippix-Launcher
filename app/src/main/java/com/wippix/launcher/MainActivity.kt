@@ -3,6 +3,7 @@ package com.wippix.launcher
 // Build verification: update completion is delegated to the activity-owned state.
 
 import android.Manifest
+import android.app.NotificationManager
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
@@ -4378,6 +4379,9 @@ private fun ControlCentreScreen(
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
+    val notificationManager = remember(context) {
+        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
     val cameraManager = remember(context) {
         context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     }
@@ -4397,6 +4401,14 @@ private fun ControlCentreScreen(
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS).toFloat()
         }.getOrDefault(128f).coerceIn(0f, 255f))
     }
+    var autoRotateEnabled by remember(context) {
+        mutableStateOf(runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        }.getOrDefault(false))
+    }
+    var focusEnabled by remember(notificationManager) {
+        mutableStateOf(notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
+    }
     var editMode by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
     var torchStrength by remember { mutableFloatStateOf(1f) }
@@ -4404,6 +4416,52 @@ private fun ControlCentreScreen(
     val canWriteBrightness = Settings.System.canWrite(context)
     fun openSystemPanel(action: String) {
         runCatching { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    fun openWriteSettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+    fun toggleAutoRotate() {
+        if (!Settings.System.canWrite(context)) {
+            openWriteSettings()
+            return
+        }
+        val currentlyEnabled = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        }.getOrDefault(autoRotateEnabled)
+        val nextEnabled = !currentlyEnabled
+        if (Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.ACCELEROMETER_ROTATION,
+                if (nextEnabled) 1 else 0
+            )
+        ) {
+            autoRotateEnabled = nextEnabled
+        } else {
+            openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
+        }
+    }
+    fun toggleFocus() {
+        if (!notificationManager.isNotificationPolicyAccessGranted) {
+            openSystemPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            return
+        }
+        val currentlyEnabled = notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+        val nextFilter = if (currentlyEnabled) {
+            NotificationManager.INTERRUPTION_FILTER_ALL
+        } else {
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        }
+        try {
+            notificationManager.setInterruptionFilter(nextFilter)
+            focusEnabled = nextFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+        } catch (securityException: SecurityException) {
+            openSystemPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        }
     }
     fun findFlashCamera(): String? = runCatching {
         cameraManager.cameraIdList.firstOrNull { id ->
@@ -4461,11 +4519,11 @@ private fun ControlCentreScreen(
             { if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) showTorchOptions = true
               else cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }),
         QuickControl("rotation", Icons.Default.ScreenRotation, "Auto-rotate", {
-            openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS)
-        }),
+            toggleAutoRotate()
+        }, autoRotateEnabled, { openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS) }),
         QuickControl("focus", Icons.Default.DoNotDisturbOn, "Focus", {
-            openSystemPanel(Settings.ACTION_SOUND_SETTINGS)
-        }),
+            toggleFocus()
+        }, focusEnabled, { openSystemPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) }),
         QuickControl("battery", Icons.Default.BatteryChargingFull, "Battery", {
             openSystemPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS)
         }),
@@ -4704,7 +4762,7 @@ private fun ControlCentreScreen(
                         }, valueRange = 0f..maxMusicVolume.toFloat())
                     }
                 }
-                Text("Wi-Fi and Bluetooth open Android's native controls where direct toggling is restricted. Long-press the flashlight for its intensity controls on supported Android versions.",
+                Text("Wi-Fi and Bluetooth open Android's controls where direct toggling is restricted. Auto-rotate and Focus may need special access; long-press the flashlight to adjust supported torch intensity.",
                     color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
                 Spacer(Modifier.height(8.dp))
             }
