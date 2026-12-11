@@ -1620,6 +1620,7 @@ private fun IOSHomeScreen(
     var showPageManager by remember { mutableStateOf(false) }
     var openedFolderId by remember { mutableStateOf<String?>(null) }
     var selectedHomeApp by remember { mutableStateOf<LauncherApp?>(null) }
+    var selectedDockApp by remember { mutableStateOf<LauncherApp?>(null) }
     var showGridSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val gridPrefs = remember(context) { context.getSharedPreferences("wippix_settings", android.content.Context.MODE_PRIVATE) }
@@ -2051,6 +2052,8 @@ private fun IOSHomeScreen(
                                     onLaunch = onLaunch,
                                     onPosition = { appBounds["dock:" + app.packageName] = it },
                                     onMove = { delta -> finishDockAppMove(app.packageName, delta) },
+                                    editing = editing,
+                                    onContextMenu = { selectedDockApp = app },
                                     iconSize = dockIconSize
                                 )
                             } else {
@@ -2359,6 +2362,57 @@ private fun IOSHomeScreen(
                     HomeAppAction(Icons.Default.Remove, "Remove from Home Screen", Color(0xFFFFB4AB)) {
                         selectedHomeApp = null
                         removeAppFromHome(app.packageName)
+                    }
+                }
+
+                selectedDockApp?.let { app ->
+                    Dialog(onDismissRequest = { selectedDockApp = null }) {
+                        LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(44.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Dock actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
+                                    }
+                                    IOSCircleButton(Icons.Default.Close, "Close dock actions") { selectedDockApp = null }
+                                }
+                                HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White) {
+                                    selectedDockApp = null
+                                    onLaunch(app.packageName)
+                                }
+                                HomeAppAction(Icons.Default.Info, "App info", Color.White) {
+                                    selectedDockApp = null
+                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.parse("package:${app.packageName}")
+                                    })
+                                }
+                                HomeAppAction(
+                                    Icons.Default.Fingerprint,
+                                    if (app.packageName in protectedAppPackages) "Turn Off App Authentication"
+                                    else "Require Authentication",
+                                    if (app.packageName in protectedAppPackages) Color(0xFFFFB4AB) else Color.White
+                                ) {
+                                    onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
+                                    selectedDockApp = null
+                                }
+                                HomeAppAction(Icons.Default.Edit, "Rearrange Dock", Color.White) {
+                                    selectedDockApp = null
+                                    editing = true
+                                }
+                                HomeAppAction(Icons.Default.Remove, "Remove from Dock", Color(0xFFFFB4AB)) {
+                                    selectedDockApp = null
+                                    onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2992,11 +3046,14 @@ private fun IOSAppIcon(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun IOSDockApp(
     app: LauncherApp,
     onLaunch: (String) -> Unit,
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
     onMove: (Offset) -> Unit,
+    editing: Boolean,
+    onContextMenu: () -> Unit,
     iconSize: Float = 55f
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
@@ -3007,6 +3064,7 @@ private fun IOSDockApp(
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
+    val currentContextMenu by rememberUpdatedState(onContextMenu)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
@@ -3021,12 +3079,10 @@ private fun IOSDockApp(
         ),
         label = "dock-icon-press-and-drag-scale"
     )
-    Box(
-        Modifier.size((iconSize + 13f).dp)
-            .onGloballyPositioned { onPosition(it.boundsInRoot()) }
-            .clickable(interactionSource = interactionSource, indication = null,
-                onClick = { currentLaunch(app.packageName) })
-            .pointerInput(app.packageName) {
+    val dockGestureModifier = if (editing) {
+        Modifier.clickable(interactionSource = interactionSource, indication = null,
+            onClick = { currentLaunch(app.packageName) })
+            .pointerInput(app.packageName, editing) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { },
                     onDragEnd = {
@@ -3040,6 +3096,18 @@ private fun IOSDockApp(
                     }
                 )
             }
+    } else {
+        Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = { currentLaunch(app.packageName) },
+            onLongClick = { currentContextMenu() }
+        )
+    }
+    Box(
+        Modifier.size((iconSize + 13f).dp)
+            .onGloballyPositioned { onPosition(it.boundsInRoot()) }
+            .then(dockGestureModifier)
             .graphicsLayer {
                 translationX = dragDelta.x
                 translationY = dragDelta.y
