@@ -245,7 +245,7 @@ class MainActivity : ComponentActivity() {
     private var showUpdateWelcome by mutableStateOf(false)
     private var updateWelcomeFromVersion by mutableStateOf("")
     private var iconAppearance by mutableStateOf("Keep Current Icons")
-    private var settingsTheme by mutableStateOf("System")
+    private var settingsTheme by mutableStateOf("Light")
     private var customIconUris by mutableStateOf(emptyMap<String, String>())
     private var islandWidthDp by mutableFloatStateOf(126f)
     private var islandHeightDp by mutableFloatStateOf(37f)
@@ -293,7 +293,7 @@ class MainActivity : ComponentActivity() {
         showUpdateWelcome = updateWelcomeFromVersion.isNotBlank()
         islandPrefs.edit().putString("last_launched_version", currentVersion).apply()
         iconAppearance = islandPrefs.getString("icon_appearance_choice", "Wippix iOS-inspired appearance") ?: "Wippix iOS-inspired appearance"
-        settingsTheme = islandPrefs.getString("settings_theme", "System") ?: "System"
+        settingsTheme = islandPrefs.getString("settings_theme", "Light") ?: "Light"
         customIconUris = runCatching { val saved = JSONObject(islandPrefs.getString("custom_icon_uris", "{}")); saved.keys().asSequence().mapNotNull { key -> saved.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }.toMap() }.getOrDefault(emptyMap())
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
         islandNotificationTitle = islandPrefs.getString("island_notification_title", "").orEmpty()
@@ -1747,7 +1747,7 @@ private fun IOSHomeScreen(
     var dockOpacity by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_opacity", 0.92f).coerceIn(0.55f, 1f)) }
     var dockCorner by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_corner", 34f).coerceIn(22f, 40f)) }
     var glassOpacity by remember { mutableFloatStateOf(gridPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)) }
-    var glassTint by remember { mutableStateOf(gridPrefs.getString("glass_tint", "cool").orEmpty().ifBlank { "cool" }) }
+    var glassTint by remember { mutableStateOf(gridPrefs.getString("glass_tint", "warm").orEmpty().ifBlank { "warm" }) }
     var hideHomeLabels by remember { mutableStateOf(gridPrefs.getBoolean("home_hide_labels", false)) }
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
@@ -2272,14 +2272,18 @@ private fun IOSHomeScreen(
                     color = Color(0xDDEEF2F8), fontSize = 12.sp, lineHeight = 17.sp)
                 Text("LIQUID GLASS", color = Color(0xCDEEF2F8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("clear" to "Clear", "cool" to "Balanced", "frosted" to "Frosted").forEach { (value, label) ->
+                    listOf("clear" to "Clear", "warm" to "Pearl", "cool" to "Cool", "frosted" to "Frosted").forEach { (value, label) ->
                         val selected = glassTint == value
                         Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                             .background(if (selected) Color(0xFF1677F8) else Color(0x28FFFFFF))
                             .border(1.dp, if (selected) Color(0xAAFFFFFF) else Color(0x30FFFFFF), RoundedCornerShape(12.dp))
                             .clickable {
                                 glassTint = value
-                                glassOpacity = when (value) { "clear" -> 0.48f; "frosted" -> 1f; else -> 0.82f }
+                                glassOpacity = when (value) {
+                                    "clear" -> 0.48f
+                                    "frosted" -> 1f
+                                    else -> 0.82f
+                                }
                                 gridPrefs.edit().putString("glass_tint", value).putFloat("glass_opacity", glassOpacity).apply()
                             }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
                             Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -5067,6 +5071,12 @@ private fun ControlCentreScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val settingsDark = LocalWippixSettingsDark.current
+    val controlPrimary = if (settingsDark) Color.White else Color(0xFF17181C)
+    val controlSecondary = if (settingsDark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    val controlMuted = if (settingsDark) Color(0xBDEEF2F8) else Color(0xFF777981)
+    val controlTile = if (settingsDark) Color(0x24FFFFFF) else Color(0x4DF7F0E7)
+    val controlDivider = if (settingsDark) Color(0x35FFFFFF) else Color(0xFFD8D1C8)
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -5259,7 +5269,8 @@ private fun ControlCentreScreen(
             ) {
                 Box(
                     Modifier.width(42.dp).height(5.dp).clip(CircleShape)
-                        .background(Color(0x77FFFFFF)).align(Alignment.CenterHorizontally)
+                        .background(if (settingsDark) Color(0x77FFFFFF) else Color(0x99777777))
+                        .align(Alignment.CenterHorizontally)
                         .pointerInput(onBack) {
                             var distance = 0f
                             detectVerticalDragGestures(
@@ -5271,16 +5282,18 @@ private fun ControlCentreScreen(
                 )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("WIPPIX", color = Color(0xBDEEF2F8), fontSize = 9.sp,
+                        Text("WIPPIX", color = controlMuted, fontSize = 9.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Text("Control Centre", color = Color.White, fontSize = 27.sp,
+                        Text("Control Centre", color = controlPrimary, fontSize = 27.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
                     }
                     Text(
                         if (editMode) "Done" else "Customize",
-                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (editMode) Color.White else controlPrimary,
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clip(RoundedCornerShape(18.dp))
-                            .background(Color(0x337EAFFF)).clickable { editMode = !editMode }
+                            .background(if (editMode) Color(0xFF1677F8) else controlTile)
+                            .clickable { editMode = !editMode }
                             .padding(horizontal = 15.dp, vertical = 9.dp)
                     )
                 }
@@ -5296,10 +5309,10 @@ private fun ControlCentreScreen(
                     ) {
                         Box(
                             Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
-                                .background(Color(0x2EFFFFFF)),
+                                .background(controlTile),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.MusicNote, null, tint = controlPrimary, modifier = Modifier.size(22.dp))
                         }
                         Column(
                             Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
@@ -5308,12 +5321,12 @@ private fun ControlCentreScreen(
                         ) {
                             Text(
                                 if (hasMedia) mediaTitle else "Not Playing",
-                                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                color = controlPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 if (hasMedia) mediaArtist.ifBlank { "Now playing" } else "Media controls appear here",
-                                color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                                color = controlSecondary, fontSize = 10.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -5321,20 +5334,20 @@ private fun ControlCentreScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     Icons.Default.SkipPrevious, "Previous track",
-                                    tint = Color.White,
+                                    tint = controlPrimary,
                                     modifier = Modifier.size(28.dp).clip(CircleShape)
                                         .clickable { sendMediaControl("previous") }.padding(4.dp)
                                 )
                                 Icon(
                                     if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     if (mediaPlaying) "Pause" else "Play",
-                                    tint = Color.White,
+                                    tint = controlPrimary,
                                     modifier = Modifier.size(34.dp).clip(CircleShape)
                                         .clickable { sendMediaControl("play_pause") }.padding(4.dp)
                                 )
                                 Icon(
                                     Icons.Default.SkipNext, "Next track",
-                                    tint = Color.White,
+                                    tint = controlPrimary,
                                     modifier = Modifier.size(28.dp).clip(CircleShape)
                                         .clickable { sendMediaControl("next") }.padding(4.dp)
                                 )
@@ -5345,14 +5358,14 @@ private fun ControlCentreScreen(
                 if (editMode) {
                     LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), dockStyle = true) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("INCLUDE CONTROLS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                            Text("INCLUDE CONTROLS", color = controlSecondary, fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                             controls.forEach { control ->
                                 Row(Modifier.fillMaxWidth().padding(vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(control.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                                    Icon(control.icon, contentDescription = null, tint = controlPrimary, modifier = Modifier.size(19.dp))
                                     Spacer(Modifier.width(11.dp))
-                                    Text(control.label, color = Color.White, fontSize = 12.sp,
+                                    Text(control.label, color = controlPrimary, fontSize = 12.sp,
                                         modifier = Modifier.weight(1f))
                                     Switch(
                                         checked = control.key in visibleControls,
@@ -5368,7 +5381,7 @@ private fun ControlCentreScreen(
                     }
                 }
                 if (connectivityControls.isNotEmpty()) {
-                    Text("CONNECTIVITY", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    Text("CONNECTIVITY", color = controlSecondary, fontSize = 9.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                     LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(21.dp), dockStyle = true) {
                         Row(Modifier.fillMaxWidth().padding(10.dp),
@@ -5376,15 +5389,15 @@ private fun ControlCentreScreen(
                             connectivityControls.forEach { control ->
                                 Row(
                                     Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
-                                        .background(Color(0x24FFFFFF))
+                                        .background(controlTile)
                                         .clickable(onClick = control.action)
                                         .padding(horizontal = 11.dp, vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                                 ) {
-                                    Icon(control.icon, contentDescription = null, tint = Color.White,
+                                    Icon(control.icon, contentDescription = null, tint = controlPrimary,
                                         modifier = Modifier.size(21.dp))
-                                    Text(control.label, color = Color.White, fontSize = 11.sp,
+                                    Text(control.label, color = controlPrimary, fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold, maxLines = 2,
                                         overflow = TextOverflow.Ellipsis)
                                 }
@@ -5393,7 +5406,7 @@ private fun ControlCentreScreen(
                     }
                 }
                 if (otherControls.isNotEmpty()) {
-                    Text("QUICK CONTROLS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    Text("QUICK CONTROLS", color = controlSecondary, fontSize = 9.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                     otherControls.chunked(2).forEach { rowControls ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -5411,11 +5424,11 @@ private fun ControlCentreScreen(
                 LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(23.dp), dockStyle = true) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Brightness6, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Default.Brightness6, null, tint = controlPrimary, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(9.dp))
-                            Text("Display brightness", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Display brightness", color = controlPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
-                            Text("${(brightness / 255f * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                            Text("${(brightness / 255f * 100).toInt()}%", color = controlSecondary, fontSize = 11.sp)
                         }
                         Slider(
                             value = brightness,
@@ -5429,8 +5442,8 @@ private fun ControlCentreScreen(
                             enabled = canWriteBrightness
                         )
                         if (!canWriteBrightness) {
-                            Text("Brightness access is off.", color = Color(0xDDEEF2F8), fontSize = 10.sp)
-                            Text("Grant access", color = Color(0xFF8DBBFF), fontSize = 11.sp,
+                            Text("Brightness access is off.", color = controlSecondary, fontSize = 10.sp)
+                            Text("Grant access", color = Color(0xFF1677F8), fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.clickable {
                                     runCatching {
@@ -5439,13 +5452,13 @@ private fun ControlCentreScreen(
                                     }
                                 }.padding(vertical = 4.dp))
                         }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x35FFFFFF)))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(controlDivider))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.VolumeUp, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Default.VolumeUp, null, tint = controlPrimary, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(9.dp))
-                            Text("Media volume", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Media volume", color = controlPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
-                            Text("${musicVolume.toInt()}/$maxMusicVolume", color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                            Text("${musicVolume.toInt()}/$maxMusicVolume", color = controlSecondary, fontSize = 11.sp)
                         }
                         Slider(value = musicVolume, onValueChange = { value ->
                             musicVolume = value
@@ -5454,7 +5467,7 @@ private fun ControlCentreScreen(
                     }
                 }
                 Text("Wi-Fi and Bluetooth open Android's controls where direct toggling is restricted. Auto-rotate and Focus may need special access; long-press the flashlight to adjust supported torch intensity.",
-                    color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+                    color = controlMuted, fontSize = 10.sp, lineHeight = 15.sp)
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -5463,9 +5476,9 @@ private fun ControlCentreScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = { showTorchOptions = false }) {
             LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Flashlight intensity", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Flashlight intensity", color = controlPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     if (Build.VERSION.SDK_INT >= 33) {
-                        Text("Adjust the torch brightness.", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                        Text("Adjust the torch brightness.", color = controlSecondary, fontSize = 12.sp)
                         Slider(
                             value = torchStrength,
                             onValueChange = { value ->
@@ -5480,9 +5493,9 @@ private fun ControlCentreScreen(
                             valueRange = 0.1f..1f
                         )
                     } else {
-                        Text("Your Android version supports on/off control only.", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                        Text("Your Android version supports on/off control only.", color = controlSecondary, fontSize = 12.sp)
                     }
-                    Text("Done", color = Color(0xFF9BC6FF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    Text("Done", color = Color(0xFF1677F8), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.align(Alignment.End).clickable { showTorchOptions = false }.padding(8.dp))
                 }
             }
@@ -5500,6 +5513,8 @@ private fun ControlCentreTile(
     onLongClick: (() -> Unit)? = null,
     active: Boolean = false
 ) {
+    val settingsDark = LocalWippixSettingsDark.current
+    val primary = if (settingsDark) Color.White else Color(0xFF17181C)
     LiquidGlassPanel(
         modifier.height(84.dp).combinedClickable(
             onClick = onClick,
@@ -5509,9 +5524,10 @@ private fun ControlCentreTile(
         dockStyle = true
     ) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(icon, contentDescription = null, tint = if (active) Color(0xFF8FC2FF) else Color.White,
+            Icon(icon, contentDescription = null,
+                tint = if (active) Color(0xFF1677F8) else primary,
                 modifier = Modifier.size(22.dp))
-            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+            Text(label, color = primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 2)
         }
     }
@@ -5953,11 +5969,11 @@ private val DesktopGlassShaderSource = """
         float bevelProfile = smoothstep(0.0, meniscusWidthPx * 0.42, bevelDepthPx)
             * (1.0 - smoothstep(meniscusWidthPx * 0.65, meniscusWidthPx, bevelDepthPx));
         float2 screenPixel = origin + p;
-        float refractionDistancePx = min(cornerRadius * 0.12, resolution.y * 0.014);
+        float refractionDistancePx = min(cornerRadius * 0.075, resolution.y * 0.009);
         float2 edgeOffset = -surfaceNormal * refractionDistancePx * glassPower * bevelProfile;
         half3 background = backdrop.eval(screenPixel).rgb;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
-        float2 dispersionOffset = surfaceNormal * 1.5;
+        float2 dispersionOffset = surfaceNormal * 0.65;
         half3 refractedRed = backdrop.eval(screenPixel + edgeOffset + dispersionOffset).rgb;
         half3 refractedBlue = backdrop.eval(screenPixel + edgeOffset - dispersionOffset).rgb;
         float edgeMask = inside * bevelProfile;
@@ -5968,27 +5984,27 @@ private val DesktopGlassShaderSource = """
 
         float bodyAmount = inside * mix(0.025, 0.085, glassOpacity);
         half3 glassTint = half3(tintColor.x, tintColor.y, tintColor.z);
-        color = mix(color, color * glassTint + half3(0.014, 0.027, 0.048) * glassOpacity, bodyAmount);
-        half3 contrastColor = (color - half3(0.5)) * 1.04 + half3(0.5);
+        color = mix(color, color * glassTint + half3(0.036, 0.027, 0.018) * glassOpacity, bodyAmount);
+        half3 contrastColor = (color - half3(0.5)) * 1.015 + half3(0.5);
         color = mix(color, contrastColor, inside);
 
         // A restrained environmental catchlight; the center stays optically clear.
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
-        color += half3(0.72, 0.82, 0.92) * reflection * inside * 0.045;
+        color += half3(0.96, 0.94, 0.90) * reflection * inside * 0.045;
 
         float rimWidth = max(density / resolution.y, aa);
         float rim = (1.0 - smoothstep(rimWidth * 0.45, rimWidth * 1.45, abs(d))) * inside;
         float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
         float rimIntensity = 0.25 + 0.40 * pow(facingLight, 3.0);
         float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
-        color += half3(0.82, 0.94, 1.0) * rim * rimIntensity;
-        color -= half3(0.10, 0.15, 0.20) * lowerShade * 0.13;
+        color += half3(1.0, 0.97, 0.92) * rim * rimIntensity;
+        color -= half3(0.13, 0.12, 0.10) * lowerShade * 0.13;
         float causticDepthPx = min(4.0 * density, meniscusWidthPx * 0.7);
         float innerCaustic = exp(-pow((bevelDepthPx - causticDepthPx) / (1.5 * density), 2.0)) * inside;
-        color += half3(0.48, 0.68, 0.88) * innerCaustic * 0.12;
+        color += half3(0.78, 0.69, 0.57) * innerCaustic * 0.12;
         float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
-        color += half3(0.30, 0.43, 0.53) * innerBevel * 0.08;
+        color += half3(0.54, 0.48, 0.41) * innerBevel * 0.08;
         return half4(clamp(color, half3(0.0), half3(1.0)), 1.0);
     }
 """
@@ -6006,7 +6022,7 @@ internal fun LiquidGlassPanel(
     var origin by remember { mutableStateOf(Offset.Zero) }
     val glassPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val glassOpacity = glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)
-    val glassTint = glassPrefs.getString("glass_tint", "cool").orEmpty()
+    val glassTint = glassPrefs.getString("glass_tint", "warm").orEmpty()
     val tintColor = when (glassTint) {
         "clear" -> Color(0xFFFFFFFF)
         "frosted" -> Color(0xFFDCEBFF)
@@ -6053,8 +6069,8 @@ internal fun LiquidGlassPanel(
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(
                 listOf(
                     Color.White.copy(alpha = 0.16f * glassOpacity),
-                    Color(0xFF9BCBFF).copy(alpha = 0.09f * glassOpacity),
-                    Color(0xFF102133).copy(alpha = 0.14f * glassOpacity)
+                    tintColor.copy(alpha = 0.09f * glassOpacity),
+                    Color(0xFF30271F).copy(alpha = 0.11f * glassOpacity)
                 )
             )))
         }
@@ -6084,7 +6100,7 @@ internal fun LiquidGlassPanel(
                 Brush.linearGradient(listOf(
                     Color.White.copy(alpha = if (dockStyle) 0.52f else 0.38f),
                     Color.White.copy(alpha = if (dockStyle) 0.12f else 0.08f),
-                    Color(0xFF9ACBFF).copy(alpha = if (dockStyle) 0.34f else 0.2f)
+                    Color(0xFFFFDDB8).copy(alpha = if (dockStyle) 0.27f else 0.16f)
                 )),
                 shape
             )
@@ -6131,7 +6147,7 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
                 setFloatUniform("glassPower", 0.64f)
                 setFloatUniform("density", metrics.density)
                 setFloatUniform("glassOpacity", 0.88f)
-                setFloatUniform("tintColor", 0.85f, 0.91f, 1f)
+                setFloatUniform("tintColor", 1f, 0.92f, 0.81f)
             }
         }.getOrNull()
     }
@@ -6151,7 +6167,7 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
             )
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0x26FFFFFF), Color(0x08FFFFFF), Color(0x1764AFFF))
+                    listOf(Color(0x30FFFFFF), Color(0x0CFFFFFF), Color(0x18A58D70))
                 )
             )
             .border(

@@ -74,7 +74,7 @@ internal fun SetupWizardOverlay(
     var step by remember { mutableIntStateOf(0) }
     var wallpaperChoice by remember { mutableStateOf("Built-in · Pearl") }
     var iconChoice by remember { mutableStateOf("Wippix iOS-inspired appearance") }
-    var themeChoice by remember { mutableStateOf("System") }
+    var themeChoice by remember { mutableStateOf("Light") }
     var islandEnabled by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { onChooseBuiltinWallpaper() }
 
