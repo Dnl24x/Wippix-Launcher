@@ -1840,6 +1840,21 @@ private fun IOSHomeScreen(
             }
         }
 
+        Box(Modifier.fillMaxWidth().height(34.dp), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.clip(CircleShape)
+                    .background(Color(0x38FFFFFF))
+                    .border(1.dp, Color(0x36FFFFFF), CircleShape)
+                    .clickable(onClick = onOpenSpotlight)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xDFFFFFFF), modifier = Modifier.size(12.dp))
+                Text("Search", color = Color(0xDFFFFFFF), fontSize = 10.sp)
+            }
+        }
+
         AnimatedVisibility(
             visible = editing,
             enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
@@ -2412,38 +2427,35 @@ private fun WeatherWidgetCard(modifier: Modifier) {
     LaunchedEffect(locationAllowed, refresh) {
         if (locationAllowed) { loading = true; weather = loadWippixWeather(context); loading = false }
     }
-    LiquidGlassPanel(modifier.aspectRatio(1f).clickable {
-        if (!locationAllowed) askLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
-        else refresh++
-    }, RoundedCornerShape(22.dp), dockStyle = true) {
-        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD36A), modifier = Modifier.size(19.dp))
-                    Text("Weather", color = Color(0xF5FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Icon(Icons.Default.Refresh, "Refresh weather", tint = Color(0xCFFFFFFF), modifier = Modifier.size(16.dp))
+    val shape = RoundedCornerShape(23.dp)
+    Box(
+        modifier.aspectRatio(1f).clip(shape)
+            .background(Brush.linearGradient(listOf(Color(0xFF69B7F5), Color(0xFF2879C4), Color(0xFF175A9D))))
+            .border(1.dp, Brush.linearGradient(listOf(Color(0x80FFFFFF), Color(0x18FFFFFF))), shape)
+            .clickable {
+                if (!locationAllowed) askLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                else refresh++
             }
-            if (weather != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(weather!!.temperature.toString() + "°", color = Color.White, fontSize = 39.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.5).sp)
-                    Text(weather!!.condition, color = Color(0xF5FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(weather!!.location, color = Color(0xDFFFFFFF), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+            .padding(13.dp)
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Text(weather?.location?.takeIf { it.isNotBlank() } ?: "Weather", color = Color.White,
+                fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(if (weather != null) "${weather!!.temperature}°" else if (loading) "…" else "—°",
+                    color = Color.White, fontSize = 39.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.6).sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFE36B), modifier = Modifier.size(15.dp))
+                    Text(weather?.condition ?: if (!locationAllowed) "Tap to enable" else "Weather",
+                        color = Color(0xFFF4F8FF), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Feels " + weather!!.feelsLike + "°", color = Color(0xDFFFFFFF), fontSize = 9.sp,
-                        style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
-                    Text("Humidity " + weather!!.humidity + "%", color = Color(0xDFFFFFFF), fontSize = 9.sp,
-                        style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+                if (weather != null) {
+                    Text("Feels ${weather!!.feelsLike}°  ·  Humidity ${weather!!.humidity}%",
+                        color = Color(0xE8FFFFFF), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else {
+                    Text(if (!locationAllowed) "Local forecast" else "Tap to refresh",
+                        color = Color(0xE8FFFFFF), fontSize = 9.sp)
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(if (loading) "Updating…" else if (!locationAllowed) "Local forecast" else "Weather unavailable",
-                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (!locationAllowed) "Tap to allow location" else "Tap to try again", color = Color(0xDDEEF2F8), fontSize = 10.sp)
-                }
-                Text("Live weather · Open-Meteo", color = Color(0xAFFFFFFF), fontSize = 8.sp)
             }
         }
     }
@@ -2452,47 +2464,31 @@ private fun WeatherWidgetCard(modifier: Modifier) {
 @Composable
 private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
     val context = LocalContext.current
-    var displayedMonth by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var selectedDay by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val month = remember(displayedMonth) { Calendar.getInstance().apply { timeInMillis = displayedMonth; set(Calendar.DAY_OF_MONTH, 1) } }
-    val title = remember(displayedMonth) { SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(displayedMonth)) }
-    val offset = (month.get(Calendar.DAY_OF_WEEK) + 5) % 7
-    val days = month.getActualMaximum(Calendar.DAY_OF_MONTH)
-    val cellCount = ((offset + days + 6) / 7) * 7
-    LiquidGlassPanel(modifier.aspectRatio(1f), RoundedCornerShape(22.dp), dockStyle = true, cornerRadiusDp = 22f) {
-        Column(Modifier.fillMaxSize().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
-            }
-            Row(Modifier.fillMaxWidth()) {
-                listOf("M", "T", "W", "T", "F", "S", "S").forEach {
-                    Text(it, Modifier.weight(1f), color = Color(0xAFFFFFFF), fontSize = 8.sp, textAlign = TextAlign.Center)
+    val today = remember { Calendar.getInstance() }
+    val weekday = remember { SimpleDateFormat("EEEE", Locale.getDefault()).format(Date()) }
+    val dayNumber = today.get(Calendar.DAY_OF_MONTH)
+    val shape = RoundedCornerShape(23.dp)
+    Box(
+        modifier.aspectRatio(1f).clip(shape)
+            .background(Color(0xFFFDFDFE))
+            .border(1.dp, Color(0xFFE7E8EC), shape)
+            .clickable {
+                runCatching {
+                    context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
                 }
             }
-            repeat(cellCount / 7) { week ->
-                Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    repeat(7) { weekday ->
-                        val number = week * 7 + weekday - offset + 1
-                        val valid = number in 1..days
-                        val millis = if (valid) Calendar.getInstance().apply { timeInMillis = displayedMonth; set(Calendar.DAY_OF_MONTH, number) }.timeInMillis else 0L
-                        val selected = valid && Calendar.getInstance().let { c ->
-                            c.timeInMillis = selectedDay
-                            c.get(Calendar.YEAR) == month.get(Calendar.YEAR) && c.get(Calendar.MONTH) == month.get(Calendar.MONTH) && c.get(Calendar.DAY_OF_MONTH) == number
-                        }
-                        val today = valid && Calendar.getInstance().let { c ->
-                            val now = Calendar.getInstance(); c.timeInMillis = millis
-                            c.get(Calendar.YEAR) == now.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
-                        }
-                        Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 1.dp, vertical = 1.dp).clip(CircleShape)
-                            .background(if (selected) Color(0xFF1687FF) else if (today) Color(0x447DBBFF) else Color.Transparent)
-                            .clickable(enabled = valid) { selectedDay = millis }, contentAlignment = Alignment.Center) {
-                            if (valid) Text(number.toString(), color = Color.White, fontSize = 9.sp,
-                                fontWeight = if (selected || today) FontWeight.Bold else FontWeight.Normal)
-                        }
-                    }
-                }
+            .padding(15.dp)
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(weekday.uppercase(Locale.getDefault()), color = Color(0xFFE45B65),
+                    fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.45.sp)
+                Text(dayNumber.toString(), color = Color(0xFF17181D), fontSize = 39.sp,
+                    fontWeight = FontWeight.Light, letterSpacing = (-1.5).sp)
             }
-         }
+            Text("No Events Today", color = Color(0xFF85868D), fontSize = 10.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
