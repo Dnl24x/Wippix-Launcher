@@ -4895,6 +4895,11 @@ private fun SettingsScreen(
 @Composable
 private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Unit, onOpenApp: (String) -> Unit) {
     val context = LocalContext.current
+    val settingsDark = LocalWippixSettingsDark.current
+    val notificationPrimary = if (settingsDark) Color.White else Color(0xFF17181C)
+    val notificationSecondary = if (settingsDark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    val notificationMuted = if (settingsDark) Color(0xBFFFFFFF) else Color(0xFF777981)
+    val notificationTile = if (settingsDark) Color(0x20FFFFFF) else Color(0x4DF7F0E7)
     val groups = remember(notificationJson) {
         val history = runCatching { JSONArray(notificationJson) }.getOrDefault(JSONArray())
         (0 until history.length()).mapNotNull { history.optJSONObject(it) }
@@ -4914,17 +4919,18 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
             Column(Modifier.fillMaxSize().padding(horizontal = 19.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(13.dp)) {
                 Box(Modifier.width(38.dp).height(5.dp).clip(CircleShape)
-                    .background(Color(0x88FFFFFF)).align(Alignment.CenterHorizontally).clickable { onBack() })
+                    .background(if (settingsDark) Color(0x88FFFFFF) else Color(0x99777777))
+                    .align(Alignment.CenterHorizontally).clickable { onBack() })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("NOTIFICATIONS", color = Color(0xBFFFFFFF), fontSize = 9.sp,
+                        Text("NOTIFICATIONS", color = notificationMuted, fontSize = 9.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                        Text("Notification Centre", color = Color.White, fontSize = 27.sp,
+                        Text("Notification Centre", color = notificationPrimary, fontSize = 27.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
                         Text(if (total == 0) "You're all caught up" else "$total notifications",
-                            color = Color(0xBFFFFFFF), fontSize = 11.sp)
+                            color = notificationMuted, fontSize = 11.sp)
                     }
-                    Text("Clear All", color = Color(0xFF8DBBFF), fontSize = 12.sp,
+                    Text("Clear All", color = Color(0xFF1677F8), fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clip(CircleShape).clickable {
                             context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_ALL).setPackage(context.packageName))
@@ -4933,10 +4939,10 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                 if (groups.isEmpty()) {
                     Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
-                        Icon(Icons.Default.NotificationsOff, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(37.dp))
+                        Icon(Icons.Default.NotificationsOff, null, tint = notificationMuted, modifier = Modifier.size(37.dp))
                         Spacer(Modifier.height(9.dp))
-                        Text("No Notifications", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text("New notifications will appear here.", color = Color(0xBFFFFFFF), fontSize = 12.sp)
+                        Text("No Notifications", color = notificationPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("New notifications will appear here.", color = notificationMuted, fontSize = 12.sp)
                     }
                 } else {
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -4974,12 +4980,12 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                                                     AndroidView(factory = { android.widget.ImageView(it).apply {
                                                         setImageDrawable(appIcon); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
                                                     } }, modifier = Modifier.size(25.dp))
-                                                } else Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(23.dp))
-                                                Text(appName, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                                } else Icon(Icons.Default.Notifications, null, tint = notificationPrimary, modifier = Modifier.size(23.dp))
+                                                Text(appName, color = notificationPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                                                     modifier = Modifier.weight(1f).padding(start = 9.dp))
-                                                Text(items.size.toString(), color = Color(0xCFFFFFFF), fontSize = 11.sp)
+                                                Text(items.size.toString(), color = notificationMuted, fontSize = 11.sp)
                                                 Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                                    null, tint = Color.White, modifier = Modifier.padding(start = 5.dp))
+                                                    null, tint = notificationPrimary, modifier = Modifier.padding(start = 5.dp))
                                         }
                                             if (!expanded && latest != null) {
                                                 Column(
@@ -4991,7 +4997,7 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                                                 ) {
                                                     Text(
                                                         latest.optString("title").ifBlank { appName },
-                                                        color = Color.White,
+                                                        color = notificationPrimary,
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         maxLines = 1,
@@ -5001,7 +5007,7 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                                                     if (preview.isNotBlank()) {
                                                         Text(
                                                             preview,
-                                                            color = Color(0xDDEEF2F8),
+                                                            color = notificationSecondary,
                                                             fontSize = 11.sp,
                                                             lineHeight = 15.sp,
                                                             maxLines = 2,
@@ -5018,11 +5024,11 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                                                         val key = item.optString("key")
                                                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                                                             Column(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
-                                                                .background(Color(0x20FFFFFF)).clickable {
+                                                                .background(notificationTile).clickable {
                                                                     onOpenApp(item.optString("package"))
                                                                 }.padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                                    Text(item.optString("title").ifBlank { appName }, color = Color.White,
+                                                                    Text(item.optString("title").ifBlank { appName }, color = notificationPrimary,
                                                                         fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                                                                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                                     val elapsed = (System.currentTimeMillis() - item.optLong("posted_at")).coerceAtLeast(0L)
@@ -5032,13 +5038,13 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                                                                         elapsed < 86_400_000L -> "${elapsed / 3_600_000L}h"
                                                                         else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(item.optLong("posted_at")))
                                                                     }
-                                                                    Text(label, color = Color(0xAFFFFFFF), fontSize = 9.sp)
+                                                                    Text(label, color = notificationMuted, fontSize = 9.sp)
                                                                 }
                                                                 val body = item.optString("text")
-                                                                if (body.isNotBlank()) Text(body, color = Color(0xDDEEF2F8),
+                                                                if (body.isNotBlank()) Text(body, color = notificationSecondary,
                                                                     fontSize = 11.sp, lineHeight = 15.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                                                             }
-                                                            Icon(Icons.Default.Close, "Dismiss notification", tint = Color(0xBFFFFFFF),
+                                                            Icon(Icons.Default.Close, "Dismiss notification", tint = notificationMuted,
                                                                 modifier = Modifier.padding(start = 8.dp, top = 9.dp).size(17.dp).clickable {
                                                                     context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
                                                                         .setPackage(context.packageName)
@@ -5055,7 +5061,7 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                         }
                     }
                 Text("Swipe down from the top to open • Tap a notification to open its app",
-                    color = Color(0xAFFFFFFF), fontSize = 9.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    color = notificationMuted, fontSize = 9.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
         }
     }
