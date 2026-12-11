@@ -4105,60 +4105,109 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                         verticalArrangement = Arrangement.spacedBy(11.dp)) {
                         groups.forEach { (appName, items) ->
                             val expanded = expandedApps[appName] ?: false
-                            LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(),
-                                RoundedCornerShape(21.dp), dockStyle = true) {
-                                Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    Row(Modifier.fillMaxWidth().clickable { expandedApps[appName] = !expanded },
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        val appPackage = items.firstOrNull()?.optString("package").orEmpty()
-                                        val appIcon = remember(appPackage) {
-                                            runCatching { context.packageManager.getApplicationIcon(appPackage) }.getOrNull()
+                            val orderedItems = items.sortedByDescending { it.optLong("posted_at") }
+                            val latest = orderedItems.firstOrNull()
+                            val showStack = !expanded && orderedItems.size > 1
+                            Box(Modifier.fillMaxWidth().padding(bottom = if (showStack) 8.dp else 0.dp)) {
+                                if (showStack) {
+                                        LiquidGlassPanel(
+                                            Modifier.fillMaxWidth().padding(horizontal = 5.dp).offset(y = 5.dp)
+                                                .height(68.dp),
+                                            RoundedCornerShape(19.dp),
+                                            dockStyle = true
+                                        ) { }
+                                        LiquidGlassPanel(
+                                            Modifier.fillMaxWidth().padding(horizontal = 2.dp).offset(y = 2.dp)
+                                                .height(68.dp),
+                                            RoundedCornerShape(20.dp),
+                                            dockStyle = true
+                                        ) { }
+                                }
+                                LiquidGlassPanel(Modifier.fillMaxWidth().animateContentSize(),
+                                        RoundedCornerShape(21.dp), dockStyle = true) {
+                                        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                            Row(Modifier.fillMaxWidth().clickable { expandedApps[appName] = !expanded },
+                                                verticalAlignment = Alignment.CenterVertically) {
+                                                val appPackage = items.firstOrNull()?.optString("package").orEmpty()
+                                                val appIcon = remember(appPackage) {
+                                                    runCatching { context.packageManager.getApplicationIcon(appPackage) }.getOrNull()
+                                                }
+                                                if (appIcon != null) {
+                                                    AndroidView(factory = { android.widget.ImageView(it).apply {
+                                                        setImageDrawable(appIcon); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                                                    } }, modifier = Modifier.size(25.dp))
+                                                } else Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(23.dp))
+                                                Text(appName, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.weight(1f).padding(start = 9.dp))
+                                                Text(items.size.toString(), color = Color(0xCFFFFFFF), fontSize = 11.sp)
+                                                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                    null, tint = Color.White, modifier = Modifier.padding(start = 5.dp))
                                         }
-                                        if (appIcon != null) {
-                                            AndroidView(factory = { android.widget.ImageView(it).apply {
-                                                setImageDrawable(appIcon); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                                            } }, modifier = Modifier.size(25.dp))
-                                        } else Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(23.dp))
-                                        Text(appName, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.weight(1f).padding(start = 9.dp))
-                                        Text(items.size.toString(), color = Color(0xCFFFFFFF), fontSize = 11.sp)
-                                        Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                            null, tint = Color.White, modifier = Modifier.padding(start = 5.dp))
-                                    }
-                                    AnimatedVisibility(visible = expanded,
-                                        enter = fadeIn(tween(170)) + expandVertically(tween(220)),
-                                        exit = fadeOut(tween(130)) + shrinkVertically(tween(180))) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items.sortedByDescending { it.optLong("posted_at") }.forEach { item ->
-                                                val key = item.optString("key")
-                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                                                    Column(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
-                                                        .background(Color(0x20FFFFFF)).clickable {
-                                                            onOpenApp(item.optString("package"))
-                                                        }.padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                            Text(item.optString("title").ifBlank { appName }, color = Color.White,
-                                                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                            val elapsed = (System.currentTimeMillis() - item.optLong("posted_at")).coerceAtLeast(0L)
-                                                            val label = when {
-                                                                elapsed < 60_000L -> "now"
-                                                                elapsed < 3_600_000L -> "${elapsed / 60_000L}m"
-                                                                elapsed < 86_400_000L -> "${elapsed / 3_600_000L}h"
-                                                                else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(item.optLong("posted_at")))
-                                                            }
-                                                            Text(label, color = Color(0xAFFFFFFF), fontSize = 9.sp)
-                                                        }
-                                                        val body = item.optString("text")
-                                                        if (body.isNotBlank()) Text(body, color = Color(0xDDEEF2F8),
-                                                            fontSize = 11.sp, lineHeight = 15.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                            if (!expanded && latest != null) {
+                                                Column(
+                                                    Modifier.fillMaxWidth().padding(start = 34.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { onOpenApp(latest.optString("package")) }
+                                                        .padding(vertical = 2.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Text(
+                                                        latest.optString("title").ifBlank { appName },
+                                                        color = Color.White,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    val preview = latest.optString("text")
+                                                    if (preview.isNotBlank()) {
+                                                        Text(
+                                                            preview,
+                                                            color = Color(0xDDEEF2F8),
+                                                            fontSize = 11.sp,
+                                                            lineHeight = 15.sp,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
                                                     }
-                                                    Icon(Icons.Default.Close, "Dismiss notification", tint = Color(0xBFFFFFFF),
-                                                        modifier = Modifier.padding(start = 8.dp, top = 9.dp).size(17.dp).clickable {
-                                                            context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
-                                                                .setPackage(context.packageName)
-                                                                .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, key))
-                                                        })
+                                                }
+                                            }
+                                            AnimatedVisibility(visible = expanded,
+                                                enter = fadeIn(tween(170)) + expandVertically(tween(220)),
+                                                exit = fadeOut(tween(130)) + shrinkVertically(tween(180))) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    orderedItems.forEach { item ->
+                                                        val key = item.optString("key")
+                                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                                            Column(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
+                                                                .background(Color(0x20FFFFFF)).clickable {
+                                                                    onOpenApp(item.optString("package"))
+                                                                }.padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                                    Text(item.optString("title").ifBlank { appName }, color = Color.White,
+                                                                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                                                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                    val elapsed = (System.currentTimeMillis() - item.optLong("posted_at")).coerceAtLeast(0L)
+                                                                    val label = when {
+                                                                        elapsed < 60_000L -> "now"
+                                                                        elapsed < 3_600_000L -> "${elapsed / 60_000L}m"
+                                                                        elapsed < 86_400_000L -> "${elapsed / 3_600_000L}h"
+                                                                        else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(item.optLong("posted_at")))
+                                                                    }
+                                                                    Text(label, color = Color(0xAFFFFFFF), fontSize = 9.sp)
+                                                                }
+                                                                val body = item.optString("text")
+                                                                if (body.isNotBlank()) Text(body, color = Color(0xDDEEF2F8),
+                                                                    fontSize = 11.sp, lineHeight = 15.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                                            }
+                                                            Icon(Icons.Default.Close, "Dismiss notification", tint = Color(0xBFFFFFFF),
+                                                                modifier = Modifier.padding(start = 8.dp, top = 9.dp).size(17.dp).clickable {
+                                                                    context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
+                                                                        .setPackage(context.packageName)
+                                                                        .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, key))
+                                                                })
+                                                    }
+                                                    }
                                                 }
                                             }
                                         }
