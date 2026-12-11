@@ -4336,6 +4336,8 @@ private fun ControlCentreScreen(
         })
     )
     val shownControls = controls.filter { it.key in visibleControls }
+    val connectivityControls = shownControls.filter { it.key == "connectivity" || it.key == "bluetooth" }
+    val otherControls = shownControls.filterNot { it.key == "connectivity" || it.key == "bluetooth" }
     val hasMedia = mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
     fun sendMediaControl(action: String) {
         if (hasMedia) {
@@ -4475,18 +4477,45 @@ private fun ControlCentreScreen(
                         }
                     }
                 }
-                Text("QUICK CONTROLS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                shownControls.chunked(2).forEach { rowControls ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        rowControls.forEach { control ->
-                            ControlCentreTile(
-                                Modifier.weight(1f), control.icon, control.label,
-                                onClick = control.action, onLongClick = control.longAction,
-                                active = control.active
-                            )
+                if (connectivityControls.isNotEmpty()) {
+                    Text("CONNECTIVITY", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(21.dp), dockStyle = true) {
+                        Row(Modifier.fillMaxWidth().padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            connectivityControls.forEach { control ->
+                                Row(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
+                                        .background(Color(0x24FFFFFF))
+                                        .clickable(onClick = control.action)
+                                        .padding(horizontal = 11.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                ) {
+                                    Icon(control.icon, contentDescription = null, tint = Color.White,
+                                        modifier = Modifier.size(21.dp))
+                                    Text(control.label, color = Color.White, fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
-                        repeat(2 - rowControls.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (otherControls.isNotEmpty()) {
+                    Text("QUICK CONTROLS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    otherControls.chunked(2).forEach { rowControls ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rowControls.forEach { control ->
+                                ControlCentreTile(
+                                    Modifier.weight(1f), control.icon, control.label,
+                                    onClick = control.action, onLongClick = control.longAction,
+                                    active = control.active
+                                )
+                            }
+                            repeat(2 - rowControls.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
                 LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(23.dp), dockStyle = true) {
