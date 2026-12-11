@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -389,9 +391,17 @@ private fun LockScreenFace(
                 }
             }
             if (showWidgets && selectedWidgets.isNotEmpty()) {
+                val orderedWidgets = listOf("Weather", "Calendar", "Battery", "Activity")
+                    .filter { it in selectedWidgets }
+                val visibleWidgets = orderedWidgets.take(if (fullScreen) 3 else 2)
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    selectedWidgets.take(3).forEach { widget ->
+                    visibleWidgets.forEach { widget ->
                         LockWidgetChip(if (widget == "Battery") "Battery $batteryPercent%" else widget, fullScreen)
+                    }
+                    val hiddenWidgetCount = orderedWidgets.size - visibleWidgets.size
+                    if (hiddenWidgetCount > 0) {
+                        Text("+$hiddenWidgetCount", color = Color.White,
+                            fontSize = if (fullScreen) 12.sp else 9.sp)
                     }
                 }
             }
@@ -413,7 +423,9 @@ private fun LockScreenFace(
                             fullScreen
                         )
                     } else {
-                        notificationGroups.forEach { group ->
+                        val visibleGroupLimit = if (fullScreen) 5 else 2
+                        val visibleGroups = notificationGroups.take(visibleGroupLimit)
+                        visibleGroups.forEach { group ->
                             val appName = group.first().app
                             val groupKey = group.first().packageName.ifBlank { appName }
                             LockNotificationGroupCard(
@@ -421,6 +433,7 @@ private fun LockScreenFace(
                                 notifications = group,
                                 expanded = groupKey in expandedGroups,
                                 stacked = notificationStyle == "Stack",
+                                maxExpandedItems = if (fullScreen) 6 else 2,
                                 fullScreen = fullScreen,
                                 onToggle = {
                                     expandedGroups = if (groupKey in expandedGroups) {
@@ -430,6 +443,12 @@ private fun LockScreenFace(
                                     }
                                 }
                             )
+                        }
+                        val hiddenNotificationCount = notifications.size - visibleGroups.sumOf { it.size }
+                        if (hiddenNotificationCount > 0) {
+                            Text("$hiddenNotificationCount more notifications in Notification Centre",
+                                color = Color(0xDDEEF2F8), fontSize = if (fullScreen) 11.sp else 9.sp,
+                                modifier = Modifier.padding(start = 4.dp))
                         }
                     }
                 }
@@ -464,12 +483,13 @@ private fun LockSectionTitle(label: String) {
 @Composable
 private fun LockWidgetChip(label: String, fullScreen: Boolean = false) {
     LiquidGlassPanel(
-        Modifier.width(110.dp).height(if (fullScreen) 38.dp else 30.dp),
+        Modifier.widthIn(min = 62.dp, max = 96.dp).height(if (fullScreen) 38.dp else 30.dp),
         RoundedCornerShape(14.dp), dockStyle = true
     ) {
         Box(Modifier.padding(horizontal = if (fullScreen) 14.dp else 10.dp,
             vertical = if (fullScreen) 10.dp else 7.dp)) {
-            Text(label, color = Color.White, fontSize = if (fullScreen) 12.sp else 9.sp)
+            Text(label, color = Color.White, fontSize = if (fullScreen) 12.sp else 9.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -495,6 +515,7 @@ private fun LockNotificationGroupCard(
     notifications: List<LockNotificationItem>,
     expanded: Boolean,
     stacked: Boolean,
+    maxExpandedItems: Int,
     fullScreen: Boolean,
     onToggle: () -> Unit
 ) {
@@ -567,7 +588,8 @@ private fun LockNotificationGroupCard(
                         Modifier.fillMaxWidth().padding(top = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        notifications.drop(1).forEach { item ->
+                        val olderNotifications = notifications.drop(1)
+                        olderNotifications.take(maxExpandedItems).forEach { item ->
                             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(item.title, color = Color.White,
@@ -578,6 +600,10 @@ private fun LockNotificationGroupCard(
                                         fontSize = if (fullScreen) 10.sp else 8.sp, maxLines = 3)
                                 }
                             }
+                        }
+                        if (olderNotifications.size > maxExpandedItems) {
+                            Text("${olderNotifications.size - maxExpandedItems} older notifications hidden",
+                                color = Color(0xBBDDEEFF), fontSize = if (fullScreen) 10.sp else 8.sp)
                         }
                     }
                 }
