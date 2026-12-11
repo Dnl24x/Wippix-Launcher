@@ -2523,7 +2523,7 @@ private fun rememberWippixWobble(enabled: Boolean, label: String): Float {
     return angle
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HomeWidgetsSection(
     appWidgetHost: AppWidgetHost,
@@ -2559,6 +2559,8 @@ private fun HomeWidgetsSection(
     val widgetManager = remember(context) { AppWidgetManager.getInstance(context) }
     val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val availableWidthDp = (context.resources.configuration.screenWidthDp - 38).coerceAtLeast(160)
+    val smallWidgetWidthDp = ((availableWidthDp - 21) / 2).coerceAtLeast(140)
+    val fullWidgetWidthDp = (availableWidthDp - 6).coerceAtLeast(140)
     val sizeOptions = listOf("Small" to 110f, "Medium" to 160f, "Large" to 220f)
     val widgetBounds = remember { mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
     val currentWidgetIds by rememberUpdatedState(homeWidgetIds)
@@ -2570,21 +2572,21 @@ private fun HomeWidgetsSection(
             }
         }
     }
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    FlowRow(
+        Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(9.dp),
-        verticalAlignment = Alignment.Top
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         homeWidgetIds.forEach { widgetId ->
             val info = remember(widgetId) { widgetManager.getAppWidgetInfo(widgetId) }
             val preferredWidth = (info?.minWidth ?: 170).coerceAtLeast(160)
             val selectedSize = widgetSizes[widgetId]
             val requestedHeight = sizeOptions.firstOrNull { it.first == selectedSize }?.second ?: widgetHeightDp
+            val isSmall = selectedSize == "Small" || selectedSize == null && widgetHeightDp <= 120f
             val widthDp = when (selectedSize) {
-                "Small" -> preferredWidth
-                "Medium" -> maxOf((availableWidthDp * 0.62f).toInt(), preferredWidth)
-                "Large" -> maxOf(availableWidthDp, preferredWidth)
-                else -> if (widgetHeightDp <= 120f) preferredWidth else maxOf(availableWidthDp, preferredWidth)
+                "Small" -> maxOf(smallWidgetWidthDp, preferredWidth)
+                "Medium", "Large" -> maxOf(fullWidgetWidthDp, preferredWidth)
+                else -> maxOf(if (isSmall) smallWidgetWidthDp else fullWidgetWidthDp, preferredWidth)
             }
             val width = widthDp.dp
             val height = maxOf(requestedHeight, (info?.minHeight ?: 0).toFloat()).dp
