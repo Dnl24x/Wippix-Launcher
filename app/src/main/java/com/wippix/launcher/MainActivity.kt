@@ -1544,8 +1544,8 @@ private fun IOSHomeScreen(
         state = pagerState,
         pagerSnapDistance = androidx.compose.foundation.pager.PagerSnapDistance.atMost(1),
         snapAnimationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 1f,
-            stiffness = 520f
+            dampingRatio = 0.92f,
+            stiffness = 680f
         )
     )
     val page = pagerState.currentPage
@@ -1734,7 +1734,9 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                beyondViewportPageCount = 1,
+                // Avoid precomposing a second full icon grid while the current page is swiped.
+                // The pager keeps the active page responsive and composes neighbours on demand.
+                beyondViewportPageCount = 0,
                 flingBehavior = homePagerFling
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
@@ -1841,17 +1843,26 @@ private fun IOSHomeScreen(
         }
 
         Box(Modifier.fillMaxWidth().height(34.dp), contentAlignment = Alignment.Center) {
-            Row(
-                Modifier.clip(CircleShape)
-                    .background(Color(0x38FFFFFF))
-                    .border(1.dp, Color(0x36FFFFFF), CircleShape)
-                    .clickable(onClick = onOpenSpotlight)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            // Match the dock's optical material, scaled to this pill's own 30dp
+            // height and 15dp corner radius rather than reusing a dock-sized lens.
+            LiquidGlassPanel(
+                Modifier.wrapContentWidth().height(30.dp),
+                CircleShape,
+                dockStyle = true,
+                cornerRadiusDp = 15f,
+                animateLiquid = false
             ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xDFFFFFFF), modifier = Modifier.size(12.dp))
-                Text("Search", color = Color(0xDFFFFFFF), fontSize = 10.sp)
+                Row(
+                    Modifier.fillMaxSize().clickable(onClick = onOpenSpotlight)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null,
+                        tint = Color(0xEFFFFFFF), modifier = Modifier.size(13.dp))
+                    Text("Search", color = Color(0xEFFFFFFF), fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium)
+                }
             }
         }
 
@@ -1883,8 +1894,11 @@ private fun IOSHomeScreen(
             contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 1.dp).height(80.dp)
                 .graphicsLayer { alpha = dockOpacity }) {
+                // Keep the optical lens static during page gestures. The refraction,
+                // curved bevel and specular rim remain; the per-frame shader animation
+                // was continuously invalidating the dock while the pager was moving.
                 LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true,
-                    cornerRadiusDp = dockCorner, animateLiquid = true) {
+                    cornerRadiusDp = dockCorner, animateLiquid = false) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -4643,7 +4657,9 @@ private val DesktopGlassShaderSource = """
             cos(aspectP.x * 8.0 - aspectP.y * 3.0 - time * 0.28) * 0.0036
                 + cos(aspectP.x * 18.0 + aspectP.y * 5.0 + time * 0.19) * 0.0017
         );
-        float2 edgeOffset = (-surfaceNormal * 0.004 + liquidFlow * 0.10)
+        // Scale the lens displacement to this surface's own pixel height so the
+        // same material reads correctly on both the wide dock and compact Search pill.
+        float2 edgeOffset = (-surfaceNormal * 0.007 + liquidFlow * 0.10)
             * glassPower * resolution.y * bevelProfile;
         half3 background = backdrop.eval(screenPixel).rgb;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
