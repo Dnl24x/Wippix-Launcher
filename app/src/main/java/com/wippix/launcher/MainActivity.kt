@@ -2012,7 +2012,9 @@ private fun IOSHomeScreen(
                 Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
                     EditTrayAction(Icons.Default.Settings, "Settings", onOpenSettings, Modifier.weight(1.2f))
-                    EditTrayAction(Icons.Default.Tune, "Controls", onOpenControlCentre, Modifier.weight(1f))
+                    if (gridPrefs.getBoolean("control_centre_enabled", true)) {
+                        EditTrayAction(Icons.Default.Tune, "Controls", onOpenControlCentre, Modifier.weight(1f))
+                    }
                     EditTrayAction(Icons.Default.Add, "Widget", onAddWidget, Modifier.weight(0.9f))
                     EditTrayAction(Icons.Default.GridView, "Grid", { showGridSettings = true }, Modifier.weight(0.9f))
                     EditTrayAction(Icons.Default.ViewCarousel, "Pages", { showPageManager = true }, Modifier.weight(0.9f))
@@ -3763,7 +3765,7 @@ private fun SettingsScreen(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.Lock, Color(0xFF3478F6),
                     "Customise Lock Screen", "Clock styles, stretch, glass and companion widgets",
-                    onClick = { if (lockScreenFeatureEnabled) onOpenLockScreenSettings() })
+                    onClick = if (lockScreenFeatureEnabled) onOpenLockScreenSettings else null)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onApplyLockScreenWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -3799,7 +3801,7 @@ private fun SettingsScreen(
                         settingsPrefs.edit().putBoolean("control_centre_enabled", enabled).apply()
                     })
                 }
-                Text("No special permission is needed to open the panel. Brightness and flashlight request their own Android permissions when used.",
+                Text("Opening the panel needs no special access. Brightness requires Modify system settings; flashlight asks for Camera access.",
                     color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
             }
