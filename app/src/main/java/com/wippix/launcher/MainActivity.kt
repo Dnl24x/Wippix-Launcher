@@ -1220,6 +1220,124 @@ private fun WippixLauncher(
     val animationPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var reduceMotionSetting by remember { mutableStateOf(animationPrefs.getBoolean("reduce_motion", false)) }
     var animationSpeedSetting by remember { mutableFloatStateOf(animationPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
+    var protectedAppPackages by remember {
+        mutableStateOf(animationPrefs.getStringSet("biometric_protected_apps", emptySet()).orEmpty().toSet())
+    }
+    var pendingCredentialPackage by remember { mutableStateOf<String?>(null) }
+    val credentialUnlockLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val packageName = pendingCredentialPackage
+        pendingCredentialPackage = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && packageName != null) {
+            onLaunch(packageName)
+        }
+    }
+
+    fun requestDeviceCredential(packageName: String, appLabel: String) {
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            android.widget.Toast.makeText(
+                context, "Set a secure screen lock before protecting apps.", android.widget.Toast.LENGTH_LONG
+            ).show()
+            runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+            return
+        }
+        val confirmation = keyguard.createConfirmDeviceCredentialIntent(
+            "Unlock $appLabel",
+            "Confirm your device screen lock to open this app"
+        )
+        if (confirmation == null) {
+            android.widget.Toast.makeText(
+                context, "Device authentication is unavailable.", android.widget.Toast.LENGTH_LONG
+            ).show()
+        } else {
+            pendingCredentialPackage = packageName
+            credentialUnlockLauncher.launch(confirmation)
+        }
+    }
+
+    fun launchFromLauncher(packageName: String) {
+        if (packageName !in protectedAppPackages) {
+            onLaunch(packageName)
+            return
+        }
+        val appLabel = apps.firstOrNull { it.packageName == packageName }?.label ?: packageName
+        val activity = context as? android.app.Activity
+        if (activity == null) {
+            android.widget.Toast.makeText(
+                context, "App authentication is unavailable here.", android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            android.widget.Toast.makeText(
+                context, "Set a secure screen lock before protecting apps.", android.widget.Toast.LENGTH_LONG
+            ).show()
+            runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val prompt = android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                .setTitle("Unlock $appLabel")
+                .setSubtitle("Authenticate to open this app")
+                .setDeviceCredentialAllowed(true)
+                .build()
+            prompt.authenticate(
+                android.os.CancellationSignal(),
+                activity.mainExecutor,
+                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult
+                    ) {
+                        onLaunch(packageName)
+                    }
+                }
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val fingerprint = context.getSystemService(Context.FINGERPRINT_SERVICE)
+                as? android.hardware.fingerprint.FingerprintManager
+            if (fingerprint?.isHardwareDetected == true && fingerprint.hasEnrolledFingerprints()) {
+                val prompt = android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                    .setTitle("Unlock $appLabel")
+                    .setSubtitle("Authenticate to open this app")
+                    .setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> }
+                    .build()
+                prompt.authenticate(
+                    android.os.CancellationSignal(),
+                    activity.mainExecutor,
+                    object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult
+                        ) {
+                            onLaunch(packageName)
+                        }
+                    }
+                )
+            } else {
+                requestDeviceCredential(packageName, appLabel)
+            }
+        } else {
+            requestDeviceCredential(packageName, appLabel)
+        }
+    }
+
+    fun updateAppProtection(packageName: String, protect: Boolean) {
+        if (protect) {
+            val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+            if (!keyguard.isDeviceSecure) {
+                android.widget.Toast.makeText(
+                    context, "Set a secure screen lock before protecting apps.", android.widget.Toast.LENGTH_LONG
+                ).show()
+                runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+                return
+            }
+        }
+        protectedAppPackages = if (protect) protectedAppPackages + packageName else protectedAppPackages - packageName
+        animationPrefs.edit().putStringSet("biometric_protected_apps", protectedAppPackages.toSet()).apply()
+    }
+
     LaunchedEffect(showNotificationCentre) {
         if (showNotificationCentre) {
             while (true) {
@@ -1273,7 +1391,7 @@ private fun WippixLauncher(
             label = "liquid-glass-screen-transitions"
         ) { screen ->
             when (screen) {
-                "spotlight" -> SpotlightSearchScreen(apps, onLaunch,
+                "spotlight" -> SpotlightSearchScreen(apps, { packageName -> launchFromLauncher(packageName) },
                     onAppInfo = { packageName -> runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$packageName") }) } },
                     onClose = { showSpotlight = false }, onOpenSettings = { showSpotlight = false; showSettings = true })
                 "island" -> DynamicIslandSettingsScreen(
@@ -1338,7 +1456,7 @@ private fun WippixLauncher(
                     onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
                 )
                 "library" -> AppLibrary(
-                    apps, onLaunch,
+                    apps, { packageName -> launchFromLauncher(packageName) },
                     onAppInfo = { packageName ->
                         runCatching {
                             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -1350,7 +1468,11 @@ private fun WippixLauncher(
                 )
                 else -> IOSHomeScreen(
                     apps = apps,
-                    onLaunch = onLaunch,
+                    onLaunch = { packageName -> launchFromLauncher(packageName) },
+                    protectedAppPackages = protectedAppPackages,
+                    onAppProtectionChanged = { packageName, protect ->
+                        updateAppProtection(packageName, protect)
+                    },
                     onOpenLibrary = { showLibrary = true },
                     onOpenSpotlight = { showSpotlight = true },
                     onOpenSettings = { showSettings = true },
@@ -1407,12 +1529,7 @@ private fun WippixLauncher(
                 notificationJson = notificationSnapshot,
                 onBack = { showNotificationCentre = false },
                 onOpenApp = { appPackage ->
-                    runCatching {
-                        context.packageManager.getLaunchIntentForPackage(appPackage)?.let { launch ->
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(launch)
-                        }
-                    }
+                    launchFromLauncher(appPackage)
                     showNotificationCentre = false
                 }
             )
@@ -1461,7 +1578,9 @@ private fun WippixLauncher(
 
 @Composable
 private fun IOSHomeScreen(
-    apps: List<LauncherApp>, onLaunch: (String) -> Unit, onOpenLibrary: () -> Unit,
+    apps: List<LauncherApp>, onLaunch: (String) -> Unit,
+    protectedAppPackages: Set<String>, onAppProtectionChanged: (String, Boolean) -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenSpotlight: () -> Unit, onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit, dynamicIslandEnabled: Boolean,
     islandNotificationTitle: String, islandNotificationText: String,
     islandMediaTitle: String, islandMediaArtist: String, islandMediaPackage: String, islandMediaPlaying: Boolean,
@@ -1850,7 +1969,6 @@ private fun IOSHomeScreen(
                 CircleShape,
                 dockStyle = true,
                 cornerRadiusDp = 15f,
-                animateLiquid = false
             ) {
                 Row(
                     Modifier.fillMaxSize().clickable(onClick = onOpenSpotlight)
@@ -1895,10 +2013,9 @@ private fun IOSHomeScreen(
             Box(Modifier.fillMaxWidth().padding(horizontal = 1.dp).height(80.dp)
                 .graphicsLayer { alpha = dockOpacity }) {
                 // Keep the optical lens static during page gestures. The refraction,
-                // curved bevel and specular rim remain; the per-frame shader animation
-                // was continuously invalidating the dock while the pager was moving.
+                // Keep the bevel's optical detail quiet while the home pager moves.
                 LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true,
-                    cornerRadiusDp = dockCorner, animateLiquid = false) {
+                    cornerRadiusDp = dockCorner) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -2201,6 +2318,15 @@ private fun IOSHomeScreen(
                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.parse("package:${app.packageName}")
                         })
+                    }
+                    HomeAppAction(
+                        Icons.Default.Fingerprint,
+                        if (app.packageName in protectedAppPackages) "Turn Off App Authentication"
+                        else "Require Authentication",
+                        if (app.packageName in protectedAppPackages) Color(0xFFFFB4AB) else Color.White
+                    ) {
+                        onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
+                        selectedHomeApp = null
                     }
                     HomeAppAction(Icons.Default.Edit, "Edit Home Screen", Color.White) {
                         selectedHomeApp = null
@@ -4620,7 +4746,6 @@ private val DesktopGlassShaderSource = """
     uniform float glassPower;
     uniform float glassOpacity;
     uniform float3 tintColor;
-    uniform float time;
 
     float roundedBox(float2 p, float2 halfSize, float radius) {
         float2 q = abs(p) - halfSize + radius;
@@ -4645,22 +4770,14 @@ private val DesktopGlassShaderSource = """
         }
         float2 surfaceNormal = normalize(sdfGradient + float2(0.000001));
 
-        // Keep refraction and dispersion within the outer 14% of the rounded edge.
+        // Keep refraction and dispersion inside the curved meniscus.
         float bevelDepthPx = max(-d * resolution.y, 0.0);
-        float meniscusWidthPx = max(cornerRadius * 0.14, 8.0 * density);
+        float meniscusWidthPx = max(cornerRadius * 0.16, 2.0 * density);
         float bevelProfile = smoothstep(0.0, meniscusWidthPx * 0.42, bevelDepthPx)
             * (1.0 - smoothstep(meniscusWidthPx * 0.65, meniscusWidthPx, bevelDepthPx));
         float2 screenPixel = origin + p;
-        float2 liquidFlow = float2(
-            sin(aspectP.y * 9.0 + aspectP.x * 4.0 + time * 0.32) * 0.0042
-                + sin(aspectP.y * 19.0 - aspectP.x * 6.0 - time * 0.22) * 0.0018,
-            cos(aspectP.x * 8.0 - aspectP.y * 3.0 - time * 0.28) * 0.0036
-                + cos(aspectP.x * 18.0 + aspectP.y * 5.0 + time * 0.19) * 0.0017
-        );
-        // Scale the lens displacement to this surface's own pixel height so the
-        // same material reads correctly on both the wide dock and compact Search pill.
-        float2 edgeOffset = (-surfaceNormal * 0.007 + liquidFlow * 0.10)
-            * glassPower * resolution.y * bevelProfile;
+        float refractionDistancePx = min(cornerRadius * 0.12, resolution.y * 0.014);
+        float2 edgeOffset = -surfaceNormal * refractionDistancePx * glassPower * bevelProfile;
         half3 background = backdrop.eval(screenPixel).rgb;
         half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
         float2 dispersionOffset = surfaceNormal * 1.5;
@@ -4672,25 +4789,16 @@ private val DesktopGlassShaderSource = """
         color.g = mix(color.g, edgeRefracted.g, edgeMask);
         color.b = mix(color.b, refractedBlue.b, edgeMask);
 
-        float bodyAmount = inside * mix(0.035, 0.14, glassOpacity);
+        float bodyAmount = inside * mix(0.025, 0.085, glassOpacity);
         half3 glassTint = half3(tintColor.x, tintColor.y, tintColor.z);
         color = mix(color, color * glassTint + half3(0.014, 0.027, 0.048) * glassOpacity, bodyAmount);
         half3 contrastColor = (color - half3(0.5)) * 1.04 + half3(0.5);
         color = mix(color, contrastColor, inside);
+
+        // A restrained environmental catchlight; the center stays optically clear.
         float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
         float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
-        float paneSweep = exp(-pow((aspectP.x * 0.72 + aspectP.y * 0.48 + 0.20 + sin(time * 0.18) * 0.035) / 0.24, 2.0))
-            * exp(-pow((aspectP.y - 0.14) / 0.58, 2.0));
-        float waveA = sin(aspectP.x * 8.5 + aspectP.y * 3.2 + time * 0.55);
-        float waveB = sin(aspectP.y * 13.0 - aspectP.x * 4.5 - time * 0.38);
-        float waveC = sin((aspectP.x - aspectP.y) * 22.0 + time * 0.24);
-        float liquidRidge = 1.0 - smoothstep(0.08, 0.72, abs(waveA * 0.48 + waveB * 0.34 + waveC * 0.18));
-        float caustic = exp(-pow((aspectP.x * 0.38 - aspectP.y * 0.74 + sin(time * 0.31) * 0.025) / 0.18, 2.0))
-            * exp(-pow((aspectP.y - 0.12) / 0.52, 2.0));
-        color += half3(0.62, 0.76, 0.88) * reflection * inside * mix(0.04, 0.08, glassOpacity);
-        color += half3(0.78, 0.88, 1.0) * paneSweep * inside * mix(0.055, 0.11, glassOpacity);
-        color += half3(0.24, 0.43, 0.70) * liquidRidge * inside * 0.075;
-        color += half3(0.48, 0.72, 1.00) * caustic * inside * 0.07;
+        color += half3(0.72, 0.82, 0.92) * reflection * inside * 0.045;
 
         float rimWidth = max(density / resolution.y, aa);
         float rim = (1.0 - smoothstep(rimWidth * 0.45, rimWidth * 1.45, abs(d))) * inside;
@@ -4699,8 +4807,8 @@ private val DesktopGlassShaderSource = """
         float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
         color += half3(0.82, 0.94, 1.0) * rim * rimIntensity;
         color -= half3(0.10, 0.15, 0.20) * lowerShade * 0.13;
-        float innerDepthPx = max(-d * resolution.y, 0.0);
-        float innerCaustic = exp(-pow((innerDepthPx - 4.0 * density) / (1.25 * density), 2.0)) * inside;
+        float causticDepthPx = min(4.0 * density, meniscusWidthPx * 0.7);
+        float innerCaustic = exp(-pow((bevelDepthPx - causticDepthPx) / (1.5 * density), 2.0)) * inside;
         color += half3(0.48, 0.68, 0.88) * innerCaustic * 0.12;
         float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
         color += half3(0.30, 0.43, 0.53) * innerBevel * 0.08;
@@ -4714,25 +4822,11 @@ internal fun LiquidGlassPanel(
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
     dockStyle: Boolean = false,
     cornerRadiusDp: Float = 22f,
-    animateLiquid: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
-    val reduceMotion = LocalWippixReduceMotion.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val liquidTime = if (animateLiquid && !reduceMotion) {
-        val liquidTransition = rememberInfiniteTransition(label = "liquid-glass-flow")
-        val time by liquidTransition.animateFloat(
-            0f,
-            6.28318f,
-            infiniteRepeatable(tween(9000, easing = LinearEasing), repeatMode = RepeatMode.Restart),
-            label = "liquid-glass-time"
-        )
-        time
-    } else {
-        0f
-    }
     val glassPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val glassOpacity = glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)
     val glassTint = glassPrefs.getString("glass_tint", "cool").orEmpty()
@@ -4781,9 +4875,9 @@ internal fun LiquidGlassPanel(
             // Clear, edge-lit fallback when a live wallpaper shader is unavailable.
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.4f * glassOpacity),
-                    Color(0xFF9BCBFF).copy(alpha = 0.2f * glassOpacity),
-                    Color(0xFF243451).copy(alpha = 0.24f * glassOpacity)
+                    Color.White.copy(alpha = 0.16f * glassOpacity),
+                    Color(0xFF9BCBFF).copy(alpha = 0.09f * glassOpacity),
+                    Color(0xFF102133).copy(alpha = 0.14f * glassOpacity)
                 )
             )))
         }
@@ -4797,7 +4891,6 @@ internal fun LiquidGlassPanel(
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
                 current.setFloatUniform("density", context.resources.displayMetrics.density)
-                current.setFloatUniform("time", liquidTime)
                 current.setFloatUniform("glassOpacity", glassOpacity)
                 current.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
@@ -4812,9 +4905,9 @@ internal fun LiquidGlassPanel(
             Modifier.matchParentSize().border(
                 if (dockStyle) 1.25.dp else 0.9.dp,
                 Brush.linearGradient(listOf(
-                    Color.White.copy(alpha = if (dockStyle) 0.8f else 0.58f),
-                    Color.White.copy(alpha = if (dockStyle) 0.18f else 0.12f),
-                    Color(0xFF9ACBFF).copy(alpha = if (dockStyle) 0.52f else 0.32f)
+                    Color.White.copy(alpha = if (dockStyle) 0.52f else 0.38f),
+                    Color.White.copy(alpha = if (dockStyle) 0.12f else 0.08f),
+                    Color(0xFF9ACBFF).copy(alpha = if (dockStyle) 0.34f else 0.2f)
                 )),
                 shape
             )
@@ -4824,7 +4917,7 @@ internal fun LiquidGlassPanel(
                 .fillMaxWidth(if (dockStyle) 0.72f else 0.56f)
                 .height(if (dockStyle) 2.dp else 1.dp)
                 .background(
-                    Brush.horizontalGradient(listOf(Color.Transparent, Color(0xCCFFFFFF), Color.Transparent)),
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color(0x78FFFFFF), Color.Transparent)),
                     CircleShape
                 )
         )
@@ -4836,9 +4929,6 @@ internal fun LiquidGlassPanel(
 private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
     val context = LocalContext.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val liquidTransition = rememberInfiniteTransition(label = "liquid-preview-flow")
-    val liquidTime by liquidTransition.animateFloat(0f, 6.28318f,
-        infiniteRepeatable(tween(7200, easing = LinearEasing), repeatMode = RepeatMode.Restart), label = "liquid-preview-time")
     val shader = remember(wallpaper) {
         if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
         else runCatching {
@@ -4846,16 +4936,25 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
             val metrics = context.resources.displayMetrics
             val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             val matrix = Matrix().apply {
-                setScale(
-                    bitmap.width / metrics.widthPixels.toFloat().coerceAtLeast(1f),
-                    bitmap.height / metrics.heightPixels.toFloat().coerceAtLeast(1f)
-                )
+                val screenWidth = metrics.widthPixels.toFloat().coerceAtLeast(1f)
+                val screenHeight = metrics.heightPixels.toFloat().coerceAtLeast(1f)
+                val cropScale = maxOf(screenWidth / bitmap.width, screenHeight / bitmap.height)
+                val cropX = (bitmap.width * cropScale - screenWidth) / 2f
+                val cropY = (bitmap.height * cropScale - screenHeight) / 2f
+                val inverseScale = 1f / cropScale
+                setValues(floatArrayOf(
+                    inverseScale, 0f, cropX * inverseScale,
+                    0f, inverseScale, cropY * inverseScale,
+                    0f, 0f, 1f
+                ))
             }
             bitmapShader.setLocalMatrix(matrix)
             RuntimeShader(DesktopGlassShaderSource).apply {
                 setInputShader("backdrop", bitmapShader)
                 setFloatUniform("glassPower", 0.64f)
                 setFloatUniform("density", metrics.density)
+                setFloatUniform("glassOpacity", 0.88f)
+                setFloatUniform("tintColor", 0.85f, 0.91f, 1f)
             }
         }.getOrNull()
     }
@@ -4894,7 +4993,6 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
                 current.setFloatUniform("origin", origin.x, origin.y)
                 current.setFloatUniform("cornerRadius", radius)
                 current.setFloatUniform("density", context.resources.displayMetrics.density)
-                current.setFloatUniform("time", liquidTime)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(

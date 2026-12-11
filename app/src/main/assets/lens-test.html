@@ -33,7 +33,6 @@
   in vec2 uv;
   out vec4 outColor;
   uniform vec2 resolution;
-  uniform float time;
   uniform float pixelScale;
 
   float roundedBox(vec2 p,vec2 halfSize,float radius){
@@ -87,19 +86,13 @@
     }
     vec2 surfaceNormal=normalize(sdfGradient+vec2(1e-6));
 
-    // Confine meniscus refraction and dispersion to the outer 14% of the corner radius.
+    // Keep refraction and dispersion inside the curved meniscus.
     float bevelDepthPx=max(-d*resolution.y,0.0);
-    float meniscusWidthPx=max(.14*cornerRadius*resolution.y,8.0*pixelScale);
+    float meniscusWidthPx=max(.16*cornerRadius*resolution.y,2.0*pixelScale);
     float bevelProfile=smoothstep(0.0,meniscusWidthPx*.42,bevelDepthPx)
                       *(1.0-smoothstep(meniscusWidthPx*.65,meniscusWidthPx,bevelDepthPx));
-    vec2 liquidFlow=vec2(
-      sin(aspectP.y*5.2+sin(aspectP.x*2.7)*.35+time*.16)*.0070
-      +sin(aspectP.y*9.0-aspectP.x*2.8-time*.11)*.0020,
-      cos(aspectP.x*4.8+sin(aspectP.y*2.8)*.25-time*.14)*.0065
-      +cos(aspectP.x*8.5+aspectP.y*2.4+time*.09)*.0018
-    );
-    vec2 aspectToUv=vec2(resolution.y/resolution.x,1.0);
-    vec2 edgeOffset=(-surfaceNormal*.004+liquidFlow*.10)*aspectToUv*bevelProfile;
+    float refractionDistancePx=min(cornerRadius*resolution.y*.12,resolution.y*.014);
+    vec2 edgeOffset=-surfaceNormal*refractionDistancePx/resolution*bevelProfile;
     vec2 refractedUv=clamp(uv+edgeOffset,vec2(0.0),vec2(1.0));
     vec2 dispersionOffset=surfaceNormal*(1.5/resolution);
     vec2 redUv=clamp(refractedUv+dispersionOffset,vec2(0.0),vec2(1.0));
@@ -114,34 +107,19 @@
     color.b=mix(color.b,scene(blueUv).b,edgeMask);
 
     // Keep the center clear and limit the tint to the requested maximum.
-    float bodyAmount=inside*.14;
+    float bodyAmount=inside*.085;
     color=mix(color,color*vec3(.82,.91,1.05)+vec3(.008,.018,.036),bodyAmount);
     vec3 contrastColor=(color-vec3(.5))*1.04+vec3(.5);
     color=mix(color,contrastColor,inside);
 
-    // Broad environmental reflection and moving liquid highlights.
+    // A restrained environmental catchlight; the center stays optically clear.
     vec2 reflectionP=(q-vec2(-.34,.48))*vec2(1.05,1.15);
     float reflection=exp(-dot(reflectionP,reflectionP)*4.2);
-    float sweepAxis=aspectP.x*.72+aspectP.y*.48+.20+sin(time*.10)*.018;
-    float paneSweep=exp(-pow(sweepAxis/.24,2.0))
-                    *exp(-pow((aspectP.y-.14)/.58,2.0));
-    float waveA=sin(aspectP.x*5.2+aspectP.y*2.4+time*.16);
-    float waveB=sin(aspectP.y*8.0-aspectP.x*2.8-time*.11);
-    float waveC=sin((aspectP.x-aspectP.y)*12.0+time*.08);
-    float liquidRidge=1.0-smoothstep(.08,.72,abs(waveA*.48+waveB*.34+waveC*.18));
-    float caustic=exp(-pow((aspectP.x*.38-aspectP.y*.74+sin(time*.12)*.012)/.13,2.0))
-                  *exp(-pow((aspectP.y-.12)/.52,2.0));
-    float wetGlint=exp(-pow((sweepAxis+waveA*.006)/.052,2.0))
-                   *exp(-pow((aspectP.y-.08)/.48,2.0));
-    color+=vec3(.82,.85,.88)*reflection*inside*.06;
-    color+=vec3(.91,.93,.95)*paneSweep*inside*.055;
-    color+=vec3(.60,.71,.83)*liquidRidge*inside*.075;
-    color+=vec3(.80,.88,.96)*caustic*inside*.07;
-    color+=vec3(.96,.98,1.0)*wetGlint*inside*.055;
+    color+=vec3(.72,.82,.92)*reflection*inside*.045;
 
     // Defined optical rim: bright upper-left catchlight and a quiet lower rim.
     float rimWidth=max(pixelScale/resolution.y,aa);
-    float rim=1.0-smoothstep(rimWidth*.45,rimWidth*1.45,abs(d));
+    float rim=(1.0-smoothstep(rimWidth*.45,rimWidth*1.45,abs(d)))*inside;
     float facingLight=max(0.0,dot(normalize(vec2(-.58,.82)),surfaceNormal));
     float rimIntensity=.25+.40*pow(facingLight,3.0);
     float lowerShade=pow(max(0.0,dot(normalize(vec2(.48,-.88)),surfaceNormal)),5.0)*rim;
@@ -150,8 +128,8 @@
 
     float edgeGlow=exp(-pow(max(-d,0.0)/.018,2.0))*inside;
     color+=vec3(.22,.48,.68)*edgeGlow*.08;
-    float innerDepthPx=max(-d*resolution.y,0.0);
-    float innerCaustic=exp(-pow((innerDepthPx-4.0*pixelScale)/(1.25*pixelScale),2.0))*inside;
+    float causticDepthPx=min(4.0*pixelScale,meniscusWidthPx*.7);
+    float innerCaustic=exp(-pow((bevelDepthPx-causticDepthPx)/(1.5*pixelScale),2.0))*inside;
     color+=vec3(.48,.68,.88)*innerCaustic*.12;
     float innerBevel=exp(-pow((d+.006)/.006,2.0))*inside;
     color+=vec3(.54,.58,.62)*innerBevel*.07;
@@ -169,18 +147,15 @@
   if(!gl.getProgramParameter(program,gl.LINK_STATUS)){console.error(gl.getProgramInfoLog(program));document.querySelector(".hint").textContent="Program error: "+gl.getProgramInfoLog(program);return;}
   gl.useProgram(program);
   const resolution=gl.getUniformLocation(program,"resolution");
-  const time=gl.getUniformLocation(program,"time");
   const pixelScale=gl.getUniformLocation(program,"pixelScale");
-  const start=performance.now();
   function draw(){
     const dpr=Math.min(devicePixelRatio||1,2),w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);}
     gl.uniform2f(resolution,w,h);
-    gl.uniform1f(time,(performance.now()-start)/1000.0);
     gl.uniform1f(pixelScale,dpr);
     gl.drawArrays(gl.TRIANGLES,0,3);
-    requestAnimationFrame(draw);
   }
+  window.addEventListener("resize",draw);
   draw();
 })();
 </script>
