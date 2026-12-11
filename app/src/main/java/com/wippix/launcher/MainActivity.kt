@@ -1985,10 +1985,43 @@ private fun IOSHomeScreen(
                                                 onClick = { if (!editing) onLaunch(app.packageName) },
                                                 onPosition = { appBounds[app.packageName] = it },
                                                 onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
-                                                onLongPress = { editing = true },
                                                 onContextMenu = { selectedHomeApp = app },
                                                 onRemoveFromHome = { packageName -> removeAppFromHome(packageName) }
                                             )
+                                            if (selectedHomeApp?.packageName == app.packageName) {
+                                                HomeAppContextMenu(
+                                                    app = app,
+                                                    protected = app.packageName in protectedAppPackages,
+                                                    onDismiss = { selectedHomeApp = null },
+                                                    onOpen = {
+                                                        selectedHomeApp = null
+                                                        onLaunch(app.packageName)
+                                                    },
+                                                    onAppInfo = {
+                                                        selectedHomeApp = null
+                                                        context.startActivity(
+                                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                                data = Uri.parse("package:${app.packageName}")
+                                                            }
+                                                        )
+                                                    },
+                                                    onToggleProtection = {
+                                                        onAppProtectionChanged(
+                                                            app.packageName,
+                                                            app.packageName !in protectedAppPackages
+                                                        )
+                                                        selectedHomeApp = null
+                                                    },
+                                                    onEditHomeScreen = {
+                                                        selectedHomeApp = null
+                                                        editing = true
+                                                    },
+                                                    onRemoveFromHome = {
+                                                        selectedHomeApp = null
+                                                        removeAppFromHome(app.packageName)
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2367,106 +2400,34 @@ private fun IOSHomeScreen(
         }
     }
 
-    selectedHomeApp?.let { app ->
-        Dialog(onDismissRequest = { selectedHomeApp = null }) {
-            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
-                Column(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        WippixIconFinish(app.icon, app.label, 44.dp, 10.dp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Home Screen actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
-                        }
-                        IOSCircleButton(Icons.Default.Close, "Close app actions") { selectedHomeApp = null }
-                    }
-                    HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White) {
-                        selectedHomeApp = null
-                        onLaunch(app.packageName)
-                    }
-                    HomeAppAction(Icons.Default.Info, "App info", Color.White) {
-                        selectedHomeApp = null
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.parse("package:${app.packageName}")
-                        })
-                    }
-                    HomeAppAction(
-                        Icons.Default.Fingerprint,
-                        if (app.packageName in protectedAppPackages) "Turn Off App Authentication"
-                        else "Require Authentication",
-                        if (app.packageName in protectedAppPackages) Color(0xFFFFB4AB) else Color.White
-                    ) {
-                        onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
-                        selectedHomeApp = null
-                    }
-                    HomeAppAction(Icons.Default.Edit, "Edit Home Screen", Color.White) {
-                        selectedHomeApp = null
-                        editing = true
-                    }
-                    HomeAppAction(Icons.Default.Remove, "Remove from Home Screen", Color(0xFFFFB4AB)) {
-                        selectedHomeApp = null
-                        removeAppFromHome(app.packageName)
-                    }
-                }
-
-                selectedDockApp?.let { app ->
-                    Dialog(onDismissRequest = { selectedDockApp = null }) {
-                        LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(9.dp)
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(bottom = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    WippixIconFinish(app.icon, app.label, 44.dp, 10.dp)
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("Dock actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
-                                    }
-                                    IOSCircleButton(Icons.Default.Close, "Close dock actions") { selectedDockApp = null }
-                                }
-                                HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White) {
-                                    selectedDockApp = null
-                                    onLaunch(app.packageName)
-                                }
-                                HomeAppAction(Icons.Default.Info, "App info", Color.White) {
-                                    selectedDockApp = null
-                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                        data = Uri.parse("package:${app.packageName}")
-                                    })
-                                }
-                                HomeAppAction(
-                                    Icons.Default.Fingerprint,
-                                    if (app.packageName in protectedAppPackages) "Turn Off App Authentication"
-                                    else "Require Authentication",
-                                    if (app.packageName in protectedAppPackages) Color(0xFFFFB4AB) else Color.White
-                                ) {
-                                    onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
-                                    selectedDockApp = null
-                                }
-                                HomeAppAction(Icons.Default.Edit, "Rearrange Dock", Color.White) {
-                                    selectedDockApp = null
-                                    editing = true
-                                }
-                                HomeAppAction(Icons.Default.Remove, "Remove from Dock", Color(0xFFFFB4AB)) {
-                                    selectedDockApp = null
-                                    onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
-                                }
-                            }
-                        }
-                    }
-                }
+    selectedDockApp?.let { app ->
+        DockAppContextMenu(
+            app = app,
+            protected = app.packageName in protectedAppPackages,
+            onDismiss = { selectedDockApp = null },
+            onOpen = {
+                selectedDockApp = null
+                onLaunch(app.packageName)
+            },
+            onAppInfo = {
+                selectedDockApp = null
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${app.packageName}")
+                })
+            },
+            onToggleProtection = {
+                onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
+                selectedDockApp = null
+            },
+            onRearrange = {
+                selectedDockApp = null
+                editing = true
+            },
+            onRemoveFromDock = {
+                selectedDockApp = null
+                onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
             }
-        }
+        )
     }
 }
 
@@ -2580,11 +2541,26 @@ private fun WippixIconFinish(
             drawContent()
             drawRect(
                 Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.13f),
-                    0.38f to Color.White.copy(alpha = 0.025f),
+                    0f to Color.White.copy(alpha = 0.16f),
+                    0.34f to Color.White.copy(alpha = 0.035f),
                     0.72f to Color.Transparent,
-                    1f to Color(0x26000000)
+                    0.88f to Color(0x2479C8FF),
+                    1f to Color(0x4A08121E)
                 )
+            )
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        Color.Transparent,
+                        Color(0x4478C8FF),
+                        Color(0xA6E5F6FF),
+                        Color(0x4478C8FF),
+                        Color.Transparent
+                    )
+                ),
+                start = Offset(cornerRadius.toPx(), size.height - 1.dp.toPx()),
+                end = Offset(size.width - cornerRadius.toPx(), size.height - 1.dp.toPx()),
+                strokeWidth = 1.dp.toPx()
             )
             drawRoundRect(
                 brush = Brush.linearGradient(
@@ -2927,6 +2903,116 @@ private fun HomeAppAction(icon: ImageVector, label: String, tint: Color, onClick
     }
 }
 
+@Composable
+private fun HomeAppContextMenu(
+    app: LauncherApp,
+    protected: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onAppInfo: () -> Unit,
+    onToggleProtection: () -> Unit,
+    onEditHomeScreen: () -> Unit,
+    onRemoveFromHome: () -> Unit
+) {
+    androidx.compose.ui.window.Popup(
+        alignment = Alignment.Center,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+    ) {
+        AppActionMenuCard(
+            app = app,
+            surfaceLabel = "Home Screen",
+            protected = protected,
+            editLabel = "Edit Home Screen",
+            removeLabel = "Remove from Home Screen",
+            onDismiss = onDismiss,
+            onOpen = onOpen,
+            onAppInfo = onAppInfo,
+            onToggleProtection = onToggleProtection,
+            onEdit = onEditHomeScreen,
+            onRemove = onRemoveFromHome
+        )
+    }
+}
+
+@Composable
+private fun DockAppContextMenu(
+    app: LauncherApp,
+    protected: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onAppInfo: () -> Unit,
+    onToggleProtection: () -> Unit,
+    onRearrange: () -> Unit,
+    onRemoveFromDock: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        AppActionMenuCard(
+            app = app,
+            surfaceLabel = "Dock",
+            protected = protected,
+            editLabel = "Rearrange Dock",
+            removeLabel = "Remove from Dock",
+            onDismiss = onDismiss,
+            onOpen = onOpen,
+            onAppInfo = onAppInfo,
+            onToggleProtection = onToggleProtection,
+            onEdit = onRearrange,
+            onRemove = onRemoveFromDock
+        )
+    }
+}
+
+@Composable
+private fun AppActionMenuCard(
+    app: LauncherApp,
+    surfaceLabel: String,
+    protected: Boolean,
+    editLabel: String,
+    removeLabel: String,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onAppInfo: () -> Unit,
+    onToggleProtection: () -> Unit,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit
+) {
+    LiquidGlassPanel(
+        Modifier.widthIn(min = 260.dp, max = 310.dp),
+        RoundedCornerShape(25.dp),
+        dockStyle = true
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                WippixIconFinish(app.icon, app.label, 42.dp, 10.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(app.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$surfaceLabel actions", color = Color(0xCDEEF2F8), fontSize = 10.sp)
+                }
+                IOSCircleButton(Icons.Default.Close, "Close app actions", onDismiss)
+            }
+            HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White, onOpen)
+            HomeAppAction(Icons.Default.Info, "App info", Color.White, onAppInfo)
+            HomeAppAction(
+                Icons.Default.Fingerprint,
+                if (protected) "Turn Off App Authentication" else "Require Authentication",
+                if (protected) Color(0xFFFFB4AB) else Color.White,
+                onToggleProtection
+            )
+            HomeAppAction(Icons.Default.Edit, editLabel, Color.White, onEdit)
+            HomeAppAction(Icons.Default.Remove, removeLabel, Color(0xFFFFB4AB), onRemove)
+        }
+    }
+}
+
 private data class WippixWeather(val temperature: Int, val feelsLike: Int, val humidity: Int, val condition: String, val location: String)
 
 private suspend fun loadWippixWeather(context: Context): WippixWeather? = withContext(Dispatchers.IO) {
@@ -3200,7 +3286,6 @@ private fun IOSAppIcon(
     onClick: () -> Unit,
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onMove: (Offset) -> Unit = {},
-    onLongPress: () -> Unit = {},
     onContextMenu: () -> Unit = {},
     onRemoveFromHome: (String) -> Unit = {}
 ) {
@@ -3221,7 +3306,6 @@ private fun IOSAppIcon(
     )
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentOnContextMenu by rememberUpdatedState(onContextMenu)
     val currentEditing by rememberUpdatedState(editing)
     val wobbleAngle = rememberWippixWobble(editing, "home-icon-wobble")
@@ -3242,19 +3326,20 @@ private fun IOSAppIcon(
                 onClick = { currentOnClick() },
                 onLongClick = { currentOnContextMenu() }
             )
-            .pointerInput(app.packageName) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { currentOnLongPress() },
-                    onDragEnd = {
-                        if (dragDelta != Offset.Zero) currentOnMove(dragDelta)
-                        dragDelta = Offset.Zero
-                    },
-                    onDragCancel = { dragDelta = Offset.Zero },
-                    onDrag = { change, amount ->
-                        dragDelta += amount
-                        change.consume()
-                    }
-                )
+            .pointerInput(app.packageName, editing) {
+                if (editing) {
+                    detectDragGesturesAfterLongPress(
+                        onDragEnd = {
+                            if (dragDelta != Offset.Zero) currentOnMove(dragDelta)
+                            dragDelta = Offset.Zero
+                        },
+                        onDragCancel = { dragDelta = Offset.Zero },
+                        onDrag = { change, amount ->
+                            dragDelta += amount
+                            change.consume()
+                        }
+                    )
+                }
             }
             .graphicsLayer {
                 translationX = dragDelta.x
