@@ -6,7 +6,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.4.6: Refined Home Screen edit mode and long-press actions with Liquid Glass."
+        default: "Wippix Launcher 0.5.0: New reference-led Home Screen, glass app actions, and Wippix Pearl wallpaper."
         type: string
 
 permissions:
@@ -85,8 +85,8 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.6-build-${{ github.run_number }}
-          name: Wippix Launcher 0.4.6 (build ${{ github.run_number }})
+          tag_name: v0.5.0-build-${{ github.run_number }}
+          name: Wippix Launcher 0.5.0 (build ${{ github.run_number }})
           body: |
             ${{ inputs.release_notes }}
 

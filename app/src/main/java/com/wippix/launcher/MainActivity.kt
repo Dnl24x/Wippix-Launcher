@@ -20,6 +20,8 @@ import android.graphics.drawable.Drawable
 import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -221,6 +223,7 @@ private data class LatestRelease(
 
 class MainActivity : ComponentActivity() {
     private var wallpaperImage by mutableStateOf<ImageBitmap?>(null)
+    private var wallpaperRefreshGeneration = 0L
     private var installedApps by mutableStateOf(emptyList<LauncherApp>())
     private var lastAppsRefreshAt = 0L
     private var updateUi by mutableStateOf(UpdateUiState())
@@ -582,15 +585,75 @@ class MainActivity : ComponentActivity() {
             val width = 1080
             val height = 2400
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val canvas = Canvas(bitmap)
+            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = android.graphics.LinearGradient(
-                    0f, 0f, width.toFloat(), height.toFloat(),
-                    intArrayOf(0xFF8CC8E8.toInt(), 0xFF425F91.toInt(), 0xFF171D35.toInt()),
-                    null, Shader.TileMode.CLAMP
+                    0f, 0f, width.toFloat(), height.toFloat() * 0.85f,
+                    intArrayOf(0xFFBDA58F.toInt(), 0xFFD8CCBD.toInt(), 0xFF82766D.toInt(), 0xFF292A32.toInt()),
+                    floatArrayOf(0f, 0.34f, 0.67f, 1f), Shader.TileMode.CLAMP
                 )
             }
-            Canvas(bitmap).drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-            val file = File(filesDir, "wippix-aurora-wallpaper.png")
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    width * 0.78f, height * 0.30f, width * 0.76f,
+                    intArrayOf(0x66FFF4E4, 0x26E8D8C6, 0x00483226),
+                    floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glow)
+
+            val fluidShape = Path().apply {
+                moveTo(-width * 0.18f, height * 0.13f)
+                cubicTo(width * 0.15f, height * 0.18f, width * 0.08f, height * 0.52f,
+                    width * 0.40f, height * 0.61f)
+                cubicTo(width * 0.68f, height * 0.71f, width * 0.78f, height * 0.32f,
+                    width * 1.16f, height * 0.22f)
+                lineTo(width * 1.16f, height * 0.43f)
+                cubicTo(width * 0.82f, height * 0.58f, width * 0.70f, height * 0.87f,
+                    width * 0.38f, height * 0.84f)
+                cubicTo(width * 0.10f, height * 0.80f, width * 0.18f, height * 0.42f,
+                    -width * 0.18f, height * 0.34f)
+                close()
+            }
+            val fluidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f, height * 0.16f, width.toFloat(), height * 0.82f,
+                    intArrayOf(0xFF59483F.toInt(), 0xFFA48E78.toInt(), 0xFFEDE4D9.toInt(),
+                        0xFFB6A28D.toInt(), 0xFF514740.toInt()),
+                    floatArrayOf(0f, 0.28f, 0.52f, 0.76f, 1f), Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawPath(fluidShape, fluidPaint)
+
+            val highlight = Path().apply {
+                moveTo(-width * 0.06f, height * 0.29f)
+                cubicTo(width * 0.23f, height * 0.37f, width * 0.20f, height * 0.65f,
+                    width * 0.48f, height * 0.70f)
+                cubicTo(width * 0.76f, height * 0.75f, width * 0.84f, height * 0.43f,
+                    width * 1.08f, height * 0.35f)
+            }
+            val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeWidth = 13f
+                shader = android.graphics.LinearGradient(
+                    0f, height * 0.34f, width.toFloat(), height * 0.71f,
+                    intArrayOf(0x00FFFFFF, 0xA6FFF8EE.toInt(), 0x52FFFFFF, 0x00FFFFFF),
+                    null, Shader.TileMode.CLAMP
+                )
+                setShadowLayer(18f, 0f, 9f, 0x6E352A23)
+            }
+            canvas.drawPath(highlight, highlightPaint)
+
+            val lowerShade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f, height * 0.66f, 0f, height.toFloat(),
+                    intArrayOf(0x00000000, 0x8C10131B.toInt()), null, Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), lowerShade)
+            val file = File(filesDir, "wippix-pearl-wallpaper.png")
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
             getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
@@ -598,6 +661,12 @@ class MainActivity : ComponentActivity() {
                 .remove("custom_wallpaper_uri")
                 .apply()
             refreshWallpaper()
+        }.onFailure {
+            android.widget.Toast.makeText(
+                this,
+                "Couldn't apply Wippix Pearl wallpaper.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -695,9 +764,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshWallpaper() {
+        val generation = ++wallpaperRefreshGeneration
         lifecycleScope.launch {
             val image = withContext(Dispatchers.IO) { loadCurrentWallpaper() }
-            wallpaperImage = image
+            if (generation == wallpaperRefreshGeneration) wallpaperImage = image
         }
     }
 
@@ -1499,6 +1569,7 @@ private fun WippixLauncher(
                     onCheckUpdates = onCheckUpdates,
                     onDownloadUpdate = onDownloadUpdate,
                     onInstallUpdate = onInstallUpdate,
+                    onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
                     onPickWallpaper = onPickWallpaper,
                     onResetWallpaper = onResetWallpaper,
                     onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
@@ -1615,8 +1686,10 @@ private fun WippixLauncher(
         ) {
             if (setupRequired) {
                 SetupWizardOverlay(
+                    version = appVersion,
                     onPickWallpaper = onPickWallpaper,
                     onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
+                    onKeepCurrentWallpaper = onResetWallpaper,
                     onFinished = onSetupFinished
                 )
             }
@@ -2126,15 +2199,46 @@ private fun IOSHomeScreen(
                         repeat(4) { index ->
                             val app = dockApps.getOrNull(index)
                             if (app != null) {
-                                IOSDockApp(
-                                    app = app,
-                                    onLaunch = onLaunch,
-                                    onPosition = { appBounds["dock:" + app.packageName] = it },
-                                    onMove = { delta -> finishDockAppMove(app.packageName, delta) },
-                                    editing = editing,
-                                    onContextMenu = { selectedDockApp = app },
-                                    iconSize = dockIconSize
-                                )
+                                Box(Modifier.wrapContentSize()) {
+                                    IOSDockApp(
+                                        app = app,
+                                        onLaunch = onLaunch,
+                                        onPosition = { appBounds["dock:" + app.packageName] = it },
+                                        onMove = { delta -> finishDockAppMove(app.packageName, delta) },
+                                        editing = editing,
+                                        onContextMenu = { selectedDockApp = app },
+                                        iconSize = dockIconSize
+                                    )
+                                    if (selectedDockApp?.packageName == app.packageName) {
+                                        DockAppContextMenu(
+                                            app = app,
+                                            protected = app.packageName in protectedAppPackages,
+                                            onDismiss = { selectedDockApp = null },
+                                            onOpen = {
+                                                selectedDockApp = null
+                                                onLaunch(app.packageName)
+                                            },
+                                            onAppInfo = {
+                                                selectedDockApp = null
+                                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                    data = Uri.parse("package:${app.packageName}")
+                                                })
+                                            },
+                                            onToggleProtection = {
+                                                onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
+                                                selectedDockApp = null
+                                            },
+                                            onRearrange = {
+                                                selectedDockApp = null
+                                                editing = true
+                                            },
+                                            onRemoveFromDock = {
+                                                selectedDockApp = null
+                                                onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                                            }
+                                        )
+                                    }
+                                }
                             } else {
                                 Box(Modifier.size((dockIconSize + 13f).dp).clickable(onClick = onOpenSettings),
                                     contentAlignment = Alignment.Center) {
@@ -2396,35 +2500,6 @@ private fun IOSHomeScreen(
         }
     }
 
-    selectedDockApp?.let { app ->
-        DockAppContextMenu(
-            app = app,
-            protected = app.packageName in protectedAppPackages,
-            onDismiss = { selectedDockApp = null },
-            onOpen = {
-                selectedDockApp = null
-                onLaunch(app.packageName)
-            },
-            onAppInfo = {
-                selectedDockApp = null
-                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.parse("package:${app.packageName}")
-                })
-            },
-            onToggleProtection = {
-                onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
-                selectedDockApp = null
-            },
-            onRearrange = {
-                selectedDockApp = null
-                editing = true
-            },
-            onRemoveFromDock = {
-                selectedDockApp = null
-                onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
-            }
-        )
-    }
 }
 
 @Composable
@@ -2693,17 +2768,11 @@ private fun HomeWidgetsSection(
             horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.Top
         ) {
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f)) {
                 WeatherWidgetCard(Modifier.fillMaxWidth())
-                Text("Weather", color = Color(0xEFFFFFFF), fontSize = 10.sp,
-                    style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
             }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f)) {
                 InteractiveCalendarWidgetCard(Modifier.fillMaxWidth())
-                Text("Calendar", color = Color(0xEFFFFFFF), fontSize = 10.sp,
-                    style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
             }
         }
         return
@@ -2891,13 +2960,47 @@ private fun HomeWidgetsSection(
 private fun HomeAppAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
-            .background(Color(0x24FFFFFF)).clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(11.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+        Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private class HomeContextMenuPositionProvider(
+    private val gapPx: Int,
+    private val marginPx: Int
+) : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: androidx.compose.ui.unit.IntRect,
+        windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        popupContentSize: androidx.compose.ui.unit.IntSize
+    ): androidx.compose.ui.unit.IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+        val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+        val leftOfAnchor = anchorBounds.left - popupContentSize.width - gapPx
+        val rightOfAnchor = anchorBounds.right + gapPx
+        val centeredX = (anchorBounds.left + anchorBounds.right - popupContentSize.width) / 2
+        val x = when {
+            leftOfAnchor >= marginPx -> leftOfAnchor
+            rightOfAnchor + popupContentSize.width <= windowSize.width - marginPx -> rightOfAnchor
+            else -> centeredX
+        }.coerceIn(marginPx, maxX)
+
+        val aboveAnchor = anchorBounds.top - popupContentSize.height - gapPx
+        val belowAnchor = anchorBounds.bottom + gapPx
+        val centeredY = (anchorBounds.top + anchorBounds.bottom - popupContentSize.height) / 2
+        val y = when {
+            aboveAnchor >= marginPx -> aboveAnchor
+            belowAnchor <= maxY -> belowAnchor
+            else -> centeredY
+        }.coerceIn(marginPx, maxY)
+        return androidx.compose.ui.unit.IntOffset(x, y)
     }
 }
 
@@ -2912,24 +3015,38 @@ private fun HomeAppContextMenu(
     onEditHomeScreen: () -> Unit,
     onRemoveFromHome: () -> Unit
 ) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val positionProvider = remember(density) {
+        with(density) {
+            HomeContextMenuPositionProvider(gapPx = 8.dp.roundToPx(), marginPx = 12.dp.roundToPx())
+        }
+    }
     androidx.compose.ui.window.Popup(
-        alignment = Alignment.Center,
+        popupPositionProvider = positionProvider,
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true)
     ) {
-        AppActionMenuCard(
-            app = app,
-            surfaceLabel = "Home Screen",
-            protected = protected,
-            editLabel = "Edit Home Screen",
-            removeLabel = "Remove from Home Screen",
-            onDismiss = onDismiss,
-            onOpen = onOpen,
-            onAppInfo = onAppInfo,
-            onToggleProtection = onToggleProtection,
-            onEdit = onEditHomeScreen,
-            onRemove = onRemoveFromHome
-        )
+        AnimatedVisibility(
+            visible = true,
+            enter = fadeIn(tween(110)) + scaleIn(
+                initialScale = 0.92f,
+                animationSpec = tween(150, easing = FastOutSlowInEasing)
+            )
+        ) {
+            AppActionMenuCard(
+                app = app,
+                surfaceLabel = "Home Screen",
+                protected = protected,
+                editLabel = "Edit Home Screen",
+                removeLabel = "Remove from Home Screen",
+                onDismiss = onDismiss,
+                onOpen = onOpen,
+                onAppInfo = onAppInfo,
+                onToggleProtection = onToggleProtection,
+                onEdit = onEditHomeScreen,
+                onRemove = onRemoveFromHome
+            )
+        }
     }
 }
 
@@ -2944,20 +3061,38 @@ private fun DockAppContextMenu(
     onRearrange: () -> Unit,
     onRemoveFromDock: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        AppActionMenuCard(
-            app = app,
-            surfaceLabel = "Dock",
-            protected = protected,
-            editLabel = "Rearrange Dock",
-            removeLabel = "Remove from Dock",
-            onDismiss = onDismiss,
-            onOpen = onOpen,
-            onAppInfo = onAppInfo,
-            onToggleProtection = onToggleProtection,
-            onEdit = onRearrange,
-            onRemove = onRemoveFromDock
-        )
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val positionProvider = remember(density) {
+        with(density) {
+            HomeContextMenuPositionProvider(gapPx = 8.dp.roundToPx(), marginPx = 12.dp.roundToPx())
+        }
+    }
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+    ) {
+        AnimatedVisibility(
+            visible = true,
+            enter = fadeIn(tween(110)) + scaleIn(
+                initialScale = 0.92f,
+                animationSpec = tween(150, easing = FastOutSlowInEasing)
+            )
+        ) {
+            AppActionMenuCard(
+                app = app,
+                surfaceLabel = "Dock",
+                protected = protected,
+                editLabel = "Rearrange Dock",
+                removeLabel = "Remove from Dock",
+                onDismiss = onDismiss,
+                onOpen = onOpen,
+                onAppInfo = onAppInfo,
+                onToggleProtection = onToggleProtection,
+                onEdit = onRearrange,
+                onRemove = onRemoveFromDock
+            )
+        }
     }
 }
 
@@ -2975,38 +3110,48 @@ private fun AppActionMenuCard(
     onEdit: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val shape = RoundedCornerShape(24.dp)
     LiquidGlassPanel(
         Modifier.widthIn(min = 260.dp, max = 310.dp),
-        RoundedCornerShape(25.dp),
+        shape,
         dockStyle = true
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+        Box(
+            Modifier.fillMaxWidth().shadow(18.dp, shape, clip = false).clip(shape)
+                .background(Color(0xEAF1F2F5))
+                .border(1.dp, Color(0xF0FFFFFF), shape)
+                .padding(9.dp)
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(11.dp)
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                WippixIconFinish(app.icon, app.label, 42.dp, 10.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(app.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("$surfaceLabel actions", color = Color(0xCDEEF2F8), fontSize = 10.sp)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    WippixIconFinish(app.icon, app.label, 38.dp, 9.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(app.label, color = Color(0xFF17181C), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("$surfaceLabel actions", color = Color(0xFF737681), fontSize = 10.sp)
+                    }
+                    IOSCircleButton(Icons.Default.Close, "Close app actions", onDismiss)
                 }
-                IOSCircleButton(Icons.Default.Close, "Close app actions", onDismiss)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1F111318)))
+                HomeAppAction(Icons.Default.Remove, removeLabel, Color(0xFFD52F3A), onRemove)
+                HomeAppAction(
+                    Icons.Default.Fingerprint,
+                    if (protected) "Turn Off App Authentication" else "Require Biometrics",
+                    if (protected) Color(0xFFCE3846) else Color(0xFF17181C),
+                    onToggleProtection
+                )
+                HomeAppAction(Icons.Default.Edit, editLabel, Color(0xFF17181C), onEdit)
+                Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Color(0x1F111318)))
+                HomeAppAction(Icons.Default.PlayArrow, "Open", Color(0xFF17181C), onOpen)
+                HomeAppAction(Icons.Default.Info, "App info", Color(0xFF17181C), onAppInfo)
             }
-            HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White, onOpen)
-            HomeAppAction(Icons.Default.Info, "App info", Color.White, onAppInfo)
-            HomeAppAction(
-                Icons.Default.Fingerprint,
-                if (protected) "Turn Off App Authentication" else "Require Authentication",
-                if (protected) Color(0xFFFFB4AB) else Color.White,
-                onToggleProtection
-            )
-            HomeAppAction(Icons.Default.Edit, editLabel, Color.White, onEdit)
-            HomeAppAction(Icons.Default.Remove, removeLabel, Color(0xFFFFB4AB), onRemove)
         }
     }
 }
@@ -3939,6 +4084,7 @@ private fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onChooseBuiltinWallpaper: () -> Unit,
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
     onApplyLockScreenWallpaper: () -> Unit
@@ -4326,6 +4472,23 @@ private fun SettingsScreen(
                             }
                         }
                     }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                Row(Modifier.fillMaxWidth().clickable(onClick = onChooseBuiltinWallpaper)
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFFD8C4AE), Color(0xFF776454)))),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White,
+                            modifier = Modifier.size(19.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Wippix Pearl Wallpaper", color = settingsPrimary, fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium)
+                        Text("A warm, flowing glass-inspired finish", color = settingsSecondary, fontSize = 11.sp)
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary)
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onPickWallpaper)

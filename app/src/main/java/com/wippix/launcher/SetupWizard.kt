@@ -65,15 +65,18 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 internal fun SetupWizardOverlay(
+    version: String,
     onPickWallpaper: () -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
+    onKeepCurrentWallpaper: () -> Unit,
     onFinished: (String, String, Boolean) -> Unit
 ) {
     var step by remember { mutableIntStateOf(0) }
-    var wallpaperChoice by remember { mutableStateOf("Keep Current Wallpaper") }
+    var wallpaperChoice by remember { mutableStateOf("Built-in · Pearl") }
     var iconChoice by remember { mutableStateOf("Wippix iOS-inspired appearance") }
     var themeChoice by remember { mutableStateOf("System") }
     var islandEnabled by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { onChooseBuiltinWallpaper() }
 
     Box(
         Modifier.fillMaxSize()
@@ -104,7 +107,7 @@ internal fun SetupWizardOverlay(
                     letterSpacing = 3.2.sp
                 )
                 Text(
-                    "0.4.0  ·  SETUP",
+                    "$version  ·  SETUP",
                     color = Color(0xFF9EADC2),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -133,7 +136,8 @@ internal fun SetupWizardOverlay(
                         wallpaperChoice = wallpaperChoice,
                         onWallpaperChoice = { wallpaperChoice = it },
                         onPickWallpaper = onPickWallpaper,
-                        onChooseBuiltinWallpaper = onChooseBuiltinWallpaper
+                        onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
+                        onKeepCurrentWallpaper = onKeepCurrentWallpaper
                     )
                     2 -> SetupPreferencesPage(
                         themeChoice = themeChoice,
@@ -261,7 +265,8 @@ private fun SetupWallpaperPage(
     wallpaperChoice: String,
     onWallpaperChoice: (String) -> Unit,
     onPickWallpaper: () -> Unit,
-    onChooseBuiltinWallpaper: () -> Unit
+    onChooseBuiltinWallpaper: () -> Unit,
+    onKeepCurrentWallpaper: () -> Unit
 ) {
     Column(
         Modifier.fillMaxWidth().padding(bottom = 22.dp),
@@ -284,10 +289,11 @@ private fun SetupWallpaperPage(
         Spacer(Modifier.height(25.dp))
         SetupOption("Keep current wallpaper", wallpaperChoice == "Keep Current Wallpaper") {
             onWallpaperChoice("Keep Current Wallpaper")
+            onKeepCurrentWallpaper()
         }
         Spacer(Modifier.height(9.dp))
-        SetupOption("Wippix Aurora", wallpaperChoice == "Built-in · Aurora") {
-            onWallpaperChoice("Built-in · Aurora")
+        SetupOption("Wippix Pearl", wallpaperChoice == "Built-in · Pearl") {
+            onWallpaperChoice("Built-in · Pearl")
             onChooseBuiltinWallpaper()
         }
         Spacer(Modifier.height(9.dp))
@@ -300,13 +306,42 @@ private fun SetupWallpaperPage(
             Modifier.fillMaxWidth().height(104.dp).clip(RoundedCornerShape(22.dp))
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF9ACBE8), Color(0xFF496D9D), Color(0xFF171F3A))
+                        listOf(Color(0xFF57473E), Color(0xFFE6D9C8), Color(0xFF9D8975), Color(0xFF2A2A33))
                     )
                 ),
             contentAlignment = Alignment.Center
         ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val wave = Path().apply {
+                    moveTo(-size.width * 0.1f, size.height * 0.7f)
+                    cubicTo(size.width * 0.24f, size.height * 0.1f, size.width * 0.54f, size.height * 0.95f,
+                        size.width * 1.1f, size.height * 0.24f)
+                    lineTo(size.width * 1.1f, size.height * 0.5f)
+                    cubicTo(size.width * 0.63f, size.height * 0.6f, size.width * 0.45f, size.height * 0.55f,
+                        -size.width * 0.1f, size.height * 0.93f)
+                    close()
+                }
+                drawPath(
+                    wave,
+                    Brush.linearGradient(
+                        listOf(Color(0xFF55463D), Color(0xFFEDE3D7), Color(0xFF9A8571), Color(0xFF39363A)),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height)
+                    )
+                )
+                val glint = Path().apply {
+                    moveTo(-size.width * 0.05f, size.height * 0.72f)
+                    cubicTo(size.width * 0.3f, size.height * 0.25f, size.width * 0.53f, size.height * 0.88f,
+                        size.width * 1.05f, size.height * 0.28f)
+                }
+                drawPath(
+                    glint,
+                    Color.White.copy(alpha = 0.68f),
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
             Text(
-                "A U R O R A",
+                "W I P P I X   P E A R L",
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
