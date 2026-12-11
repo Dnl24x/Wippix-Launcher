@@ -2539,6 +2539,8 @@ private fun WippixIconFinish(
     Box(
         modifier.size(size).clip(shape).drawWithContent {
             drawContent()
+            val iconBounds = this.size
+            val reflectionY = iconBounds.height - 1.dp.toPx()
             drawRect(
                 Brush.verticalGradient(
                     0f to Color.White.copy(alpha = 0.16f),
@@ -2558,8 +2560,8 @@ private fun WippixIconFinish(
                         Color.Transparent
                     )
                 ),
-                start = Offset(cornerRadius.toPx(), size.height - 1.dp.toPx()),
-                end = Offset(size.width - cornerRadius.toPx(), size.height - 1.dp.toPx()),
+                start = Offset(cornerRadius.toPx(), reflectionY),
+                end = Offset(iconBounds.width - cornerRadius.toPx(), reflectionY),
                 strokeWidth = 1.dp.toPx()
             )
             drawRoundRect(
