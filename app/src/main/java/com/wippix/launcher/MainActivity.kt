@@ -379,6 +379,10 @@ class MainActivity : ComponentActivity() {
                 homeWidgetIds = homeWidgetIds,
                 onAddWidget = ::pickHomeWidget,
                 onRemoveWidget = ::removeHomeWidget,
+                onWidgetOrderChanged = { widgetIds ->
+                    homeWidgetIds = widgetIds.distinct()
+                    islandPrefs.edit().putString("home_widget_ids", homeWidgetIds.joinToString(",")).apply()
+                },
                 onWidgetHeightChanged = { height ->
                     homeWidgetHeightDp = height
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
@@ -1195,6 +1199,7 @@ private fun WippixLauncher(
     homeWidgetIds: List<Int>,
     onAddWidget: () -> Unit,
     onRemoveWidget: (Int) -> Unit,
+    onWidgetOrderChanged: (List<Int>) -> Unit,
     onWidgetHeightChanged: (Float) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
     onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
@@ -1513,6 +1518,7 @@ private fun WippixLauncher(
                     homeWidgetIds = homeWidgetIds,
                     onAddWidget = onAddWidget,
                     onRemoveWidget = onRemoveWidget,
+                    onWidgetOrderChanged = onWidgetOrderChanged,
                     onAppOrderChanged = onAppOrderChanged,
                     onDockPackagesChanged = onDockPackagesChanged,
                     onHomeFoldersChanged = onHomeFoldersChanged,
@@ -1610,6 +1616,7 @@ private fun IOSHomeScreen(
     homePageCount: Int, homePageAssignments: Map<String, Int>, homeWidgetHeightDp: Float,
     appWidgetHost: AppWidgetHost, homeWidgetIds: List<Int>,
     onAddWidget: () -> Unit, onRemoveWidget: (Int) -> Unit,
+    onWidgetOrderChanged: (List<Int>) -> Unit,
     onAppOrderChanged: (List<String>) -> Unit,
     onDockPackagesChanged: (List<String>) -> Unit,
     onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
@@ -1893,7 +1900,8 @@ private fun IOSHomeScreen(
                             homeWidgetIds = homeWidgetIds,
                             widgetHeightDp = homeWidgetHeightDp,
                             editing = editing,
-                            onRemoveWidget = onRemoveWidget
+                            onRemoveWidget = onRemoveWidget,
+                            onReorderWidgets = onWidgetOrderChanged
                         )
                     }
                     // A fixed grid avoids nested lazy-scroll gesture handling inside the pager.
@@ -2515,13 +2523,15 @@ private fun rememberWippixWobble(enabled: Boolean, label: String): Float {
     return angle
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeWidgetsSection(
     appWidgetHost: AppWidgetHost,
     homeWidgetIds: List<Int>,
     widgetHeightDp: Float,
     editing: Boolean,
-    onRemoveWidget: (Int) -> Unit
+    onRemoveWidget: (Int) -> Unit,
+    onReorderWidgets: (List<Int>) -> Unit
 ) {
     if (homeWidgetIds.isEmpty()) {
         Row(
@@ -2550,6 +2560,9 @@ private fun HomeWidgetsSection(
     val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val availableWidthDp = (context.resources.configuration.screenWidthDp - 38).coerceAtLeast(160)
     val sizeOptions = listOf("Small" to 110f, "Medium" to 160f, "Large" to 220f)
+    val widgetBounds = remember { mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+    val currentWidgetIds by rememberUpdatedState(homeWidgetIds)
+    val currentOnReorderWidgets by rememberUpdatedState(onReorderWidgets)
     val widgetSizes = remember(homeWidgetIds, widgetHeightDp) {
         mutableStateMapOf<Int, String?>().apply {
             homeWidgetIds.forEach { widgetId ->
@@ -2575,6 +2588,8 @@ private fun HomeWidgetsSection(
             }
             val width = widthDp.dp
             val height = maxOf(requestedHeight, (info?.minHeight ?: 0).toFloat()).dp
+            var dragDelta by remember(widgetId) { mutableStateOf(Offset.Zero) }
+            var dragOrigin by remember(widgetId) { mutableStateOf(Offset.Zero) }
             LaunchedEffect(widgetId, width, height, info) {
                 if (info != null) {
                     widgetManager.updateAppWidgetOptions(widgetId, android.os.Bundle().apply {
@@ -2585,7 +2600,16 @@ private fun HomeWidgetsSection(
                     })
                 }
             }
-            Box(Modifier.width(width + 6.dp).height(height + 6.dp)) {
+            Box(
+                Modifier.width(width + 6.dp).height(height + 6.dp)
+                    .onGloballyPositioned { widgetBounds[widgetId] = it.boundsInRoot() }
+                    .graphicsLayer {
+                        translationX = dragDelta.x
+                        translationY = dragDelta.y
+                        scaleX = if (dragDelta != Offset.Zero) 1.03f else 1f
+                        scaleY = if (dragDelta != Offset.Zero) 1.03f else 1f
+                    }
+            ) {
                 LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(21.dp), dockStyle = true) {
                     if (info != null) {
                         androidx.compose.runtime.key(widgetId) {
@@ -2602,6 +2626,53 @@ private fun HomeWidgetsSection(
                     }
                 }
                 if (editing) {
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(5.dp).size(27.dp)
+                            .clip(CircleShape).background(Color(0xD9151820))
+                            .pointerInput(widgetId, editing) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        dragOrigin = widgetBounds[widgetId]?.center ?: Offset.Zero
+                                    },
+                                    onDragEnd = {
+                                        val ids = currentWidgetIds
+                                        val targetPoint = dragOrigin + dragDelta
+                                        val targetId = widgetBounds.entries.firstOrNull { (otherId, bounds) ->
+                                            otherId != widgetId && bounds.contains(targetPoint)
+                                        }?.key
+                                        val from = ids.indexOf(widgetId)
+                                        val to = ids.indexOf(targetId)
+                                        if (from >= 0 && to >= 0 && from != to) {
+                                            val reordered = ids.toMutableList()
+                                            val moved = reordered.removeAt(from)
+                                            reordered.add(to.coerceIn(0, reordered.size), moved)
+                                            currentOnReorderWidgets(reordered)
+                                        }
+                                        dragDelta = Offset.Zero
+                                        dragOrigin = Offset.Zero
+                                    },
+                                    onDragCancel = {
+                                        dragDelta = Offset.Zero
+                                        dragOrigin = Offset.Zero
+                                    },
+                                    onDrag = { change, amount ->
+                                        dragDelta += amount
+                                        change.consume()
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            repeat(3) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    repeat(2) {
+                                        Box(Modifier.size(3.dp).clip(CircleShape).background(Color.White))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Box(
                         Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp)
                             .clip(CircleShape).background(Color(0xDDFF453A))
