@@ -1821,23 +1821,26 @@ private fun IOSHomeScreen(
             .padding(horizontal = 19.dp)
             .pointerInput(onOpenLibrary, onOpenControlCentre) {
                 var verticalDistance = 0f
-                var startedInBottomLeft = false
+                var startedInControlCentreCorner = false
                 detectVerticalDragGestures(
                     onDragStart = { start ->
-                        startedInBottomLeft = start.x <= 92.dp.toPx() && start.y >= size.height - 92.dp.toPx()
+                        startedInControlCentreCorner =
+                            start.x >= size.width - 92.dp.toPx() && start.y <= 92.dp.toPx()
                     },
                     onVerticalDrag = { change, amount ->
                         verticalDistance += amount
                         change.consume()
                     },
                     onDragEnd = {
-                        if (verticalDistance < -72.dp.toPx()) onOpenLibrary()
-                        else if (verticalDistance > 72.dp.toPx() && startedInBottomLeft && gridPrefs.getBoolean("control_centre_enabled", true)) onOpenControlCentre()
-                        else if (verticalDistance > 72.dp.toPx() && !startedInBottomLeft) onOpenSpotlight()
+                        if (verticalDistance > 72.dp.toPx() && startedInControlCentreCorner &&
+                            gridPrefs.getBoolean("control_centre_enabled", true)
+                        ) onOpenControlCentre()
+                        else if (verticalDistance < -72.dp.toPx()) onOpenLibrary()
+                        else if (verticalDistance > 72.dp.toPx() && !startedInControlCentreCorner) onOpenSpotlight()
                         verticalDistance = 0f
-                        startedInBottomLeft = false
+                        startedInControlCentreCorner = false
                     },
-                    onDragCancel = { verticalDistance = 0f; startedInBottomLeft = false }
+                    onDragCancel = { verticalDistance = 0f; startedInControlCentreCorner = false }
                 )
             },
         verticalArrangement = Arrangement.spacedBy(11.dp)
