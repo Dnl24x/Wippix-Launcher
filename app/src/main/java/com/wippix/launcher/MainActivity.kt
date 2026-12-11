@@ -2490,7 +2490,16 @@ private fun HomeWidgetsSection(
 
     val context = LocalContext.current
     val widgetManager = remember(context) { AppWidgetManager.getInstance(context) }
+    val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val availableWidthDp = (context.resources.configuration.screenWidthDp - 38).coerceAtLeast(160)
+    val sizeOptions = listOf("Small" to 110f, "Medium" to 160f, "Large" to 220f)
+    val widgetSizes = remember(homeWidgetIds, widgetHeightDp) {
+        mutableStateMapOf<Int, String?>().apply {
+            homeWidgetIds.forEach { widgetId ->
+                put(widgetId, prefs.getString("home_widget_size_$widgetId", null))
+            }
+        }
+    }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -2499,8 +2508,16 @@ private fun HomeWidgetsSection(
         homeWidgetIds.forEach { widgetId ->
             val info = remember(widgetId) { widgetManager.getAppWidgetInfo(widgetId) }
             val preferredWidth = (info?.minWidth ?: 170).coerceAtLeast(160)
-            val width = (if (widgetHeightDp <= 120f) preferredWidth else maxOf(availableWidthDp, preferredWidth)).dp
-            val height = maxOf(widgetHeightDp, (info?.minHeight ?: 0).toFloat()).dp
+            val selectedSize = widgetSizes[widgetId]
+            val requestedHeight = sizeOptions.firstOrNull { it.first == selectedSize }?.second ?: widgetHeightDp
+            val widthDp = when (selectedSize) {
+                "Small" -> preferredWidth
+                "Medium" -> maxOf((availableWidthDp * 0.62f).toInt(), preferredWidth)
+                "Large" -> maxOf(availableWidthDp, preferredWidth)
+                else -> if (widgetHeightDp <= 120f) preferredWidth else maxOf(availableWidthDp, preferredWidth)
+            }
+            val width = widthDp.dp
+            val height = maxOf(requestedHeight, (info?.minHeight ?: 0).toFloat()).dp
             LaunchedEffect(widgetId, width, height, info) {
                 if (info != null) {
                     widgetManager.updateAppWidgetOptions(widgetId, android.os.Bundle().apply {
@@ -2531,10 +2548,54 @@ private fun HomeWidgetsSection(
                     Box(
                         Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp)
                             .clip(CircleShape).background(Color(0xDDFF453A))
-                            .clickable { onRemoveWidget(widgetId) },
+                            .clickable {
+                                prefs.edit().remove("home_widget_size_$widgetId").apply()
+                                onRemoveWidget(widgetId)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Default.Close, "Remove widget", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+                if (editing) {
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .padding(horizontal = 5.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xD9151820))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        (sizeOptions.map { it.first } + "Default").forEach { size ->
+                            val isSelected = if (size == "Default") selectedSize == null else selectedSize == size
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                                    .background(if (isSelected) Color(0xCC1677F8) else Color.Transparent)
+                                    .clickable {
+                                        val updatedSize = size.takeUnless { it == "Default" }
+                                        widgetSizes[widgetId] = updatedSize
+                                        prefs.edit().apply {
+                                            if (updatedSize == null) remove("home_widget_size_$widgetId")
+                                            else putString("home_widget_size_$widgetId", updatedSize)
+                                        }.apply()
+                                    }
+                                    .padding(horizontal = 2.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    when (size) {
+                                        "Medium" -> "Med"
+                                        "Default" -> "Auto"
+                                        else -> size
+                                    },
+                                    color = Color.White,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -3815,7 +3876,7 @@ private fun SettingsScreen(
             IOSSettingsGroup {
                 Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Widget size", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Default widget size", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text("${homeWidgetHeightDp.toInt()} dp", color = settingsSecondary, fontSize = 12.sp)
                     }
                     Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f, colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color(0xFF1677F8), activeTrackColor = Color(0xFF1677F8), inactiveTrackColor = if (settingsDark) Color(0xFF454A55) else Color(0xFFD1D3DA)))
@@ -3834,7 +3895,7 @@ private fun SettingsScreen(
                         }
                     }
                 }
-                    Text("Small widgets keep their provider width; Medium and Large use the full screen width. Each widget keeps its provider's minimum size.", color = settingsSecondary, fontSize = 11.sp, lineHeight = 16.sp)
+                    Text("This sets the default size. In Home Screen edit mode, choose a size for each widget; provider minimum dimensions still apply.", color = settingsSecondary, fontSize = 11.sp, lineHeight = 16.sp)
                 }
             }
         }
