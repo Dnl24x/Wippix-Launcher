@@ -1463,7 +1463,12 @@ private fun WippixLauncher(
                     onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
                 )
                 "library" -> AppLibrary(
-                    apps, { packageName -> launchFromLauncher(packageName) },
+                    apps = apps,
+                    onLaunch = { packageName -> launchFromLauncher(packageName) },
+                    protectedAppPackages = protectedAppPackages,
+                    onAppProtectionChanged = { packageName, protect ->
+                        updateAppProtection(packageName, protect)
+                    },
                     onAppInfo = { packageName ->
                         runCatching {
                             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -5128,6 +5133,8 @@ private fun IOSSettingsRow(
 private fun AppLibrary(
     apps: List<LauncherApp>,
     onLaunch: (String) -> Unit,
+    protectedAppPackages: Set<String>,
+    onAppProtectionChanged: (String, Boolean) -> Unit,
     onAppInfo: (String) -> Unit,
     onClose: () -> Unit
 ) {
@@ -5149,6 +5156,7 @@ private fun AppLibrary(
     val reduceMotion = LocalWippixReduceMotion.current
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var selectedApp by remember { mutableStateOf<LauncherApp?>(null) }
     var launchHistory by remember {
         mutableStateOf(runCatching {
             val saved = org.json.JSONObject(prefs.getString("launch_history", "{}"))
@@ -5385,7 +5393,7 @@ private fun AppLibrary(
                             Column(
                                 Modifier.fillMaxWidth().combinedClickable(
                                     onClick = { launchApp(app.packageName) },
-                                    onLongClick = { onAppInfo(app.packageName) }
+                                    onLongClick = { selectedApp = app }
                                 ).padding(vertical = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -5406,6 +5414,46 @@ private fun AppLibrary(
             }
         }
         SwipeHandle(onSwipeUp = {}, onSwipeDown = onClose)
+    }
+    selectedApp?.let { app ->
+        Dialog(onDismissRequest = { selectedApp = null }) {
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(44.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text("App Library actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
+                        }
+                        IOSCircleButton(Icons.Default.Close, "Close app actions") { selectedApp = null }
+                    }
+                    HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White) {
+                        selectedApp = null
+                        launchApp(app.packageName)
+                    }
+                    HomeAppAction(Icons.Default.Info, "App info", Color.White) {
+                        selectedApp = null
+                        onAppInfo(app.packageName)
+                    }
+                    HomeAppAction(
+                        Icons.Default.Fingerprint,
+                        if (app.packageName in protectedAppPackages) "Turn Off App Authentication"
+                        else "Require Authentication",
+                        if (app.packageName in protectedAppPackages) Color(0xFFFFB4AB) else Color.White
+                    ) {
+                        onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
+                        selectedApp = null
+                    }
+                }
+            }
+        }
     }
 }
 private data class SpotlightContact(val id: Long, val key: String, val name: String)
