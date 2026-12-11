@@ -223,6 +223,21 @@ class WippixIslandOverlayService : AccessibilityService() {
         root.addView(expandedRow, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
+        val topCatchlight = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    Color.argb(18, 220, 240, 255),
+                    Color.argb(86, 255, 255, 255),
+                    Color.argb(24, 190, 220, 255),
+                    Color.TRANSPARENT
+                )
+            ).apply { cornerRadius = dp(1).toFloat() }
+        }
+        root.addView(topCatchlight, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, dp(1), Gravity.TOP
+        ))
         var touchStartY = 0f
         root.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -281,7 +296,8 @@ class WippixIslandOverlayService : AccessibilityService() {
     private fun capsuleBackground() = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(40).toFloat()
-        setColor(Color.BLACK)
+        orientation = GradientDrawable.Orientation.TOP_BOTTOM
+        setColors(intArrayOf(Color.rgb(7, 8, 11), Color.BLACK, Color.rgb(11, 12, 16)))
         setStroke(dp(1), Color.rgb(48, 50, 56))
     }
 

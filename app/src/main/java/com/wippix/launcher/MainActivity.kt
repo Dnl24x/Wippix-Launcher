@@ -124,6 +124,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Shadow
@@ -1439,7 +1440,6 @@ private fun WippixLauncher(
                     onClose = { showSpotlight = false }, onOpenSettings = { showSpotlight = false; showSettings = true })
                 "island" -> DynamicIslandSettingsScreen(
                     enabled = dynamicIslandEnabled,
-                    wallpaper = wallpaper,
                     islandWidthDp = islandWidthDp,
                     islandHeightDp = islandHeightDp,
                     islandExpandedWidthDp = islandExpandedWidthDp,
@@ -3552,9 +3552,12 @@ private fun WippixUpdateWelcome(
                         scaleX = pulse; scaleY = pulse
                     }, RoundedCornerShape(36.dp), dockStyle = true) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("W", color = Color.White, fontSize = 65.sp,
-                                fontWeight = FontWeight.Black,
-                                style = TextStyle(shadow = Shadow(Color(0xCC75BFFF), Offset.Zero, 26f)))
+                            Image(
+                                painter = painterResource(R.drawable.wippix_logo),
+                                contentDescription = "Wippix logo",
+                                modifier = Modifier.size(82.dp),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                            )
                         }
                     }
                 }
@@ -3696,25 +3699,27 @@ private fun WippixUpdateExperience(
                         .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(32.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    androidx.compose.animation.AnimatedContent(
-                        targetState = isReady,
-                        transitionSpec = {
-                            if (reduceMotion) fadeIn(tween(110)) togetherWith fadeOut(tween(90))
-                            else (fadeIn(tween(420, delayMillis = 80)) +
-                                scaleIn(initialScale = 0.68f, animationSpec = androidx.compose.animation.core.spring(
-                                    dampingRatio = 0.62f, stiffness = 240f
-                                )) +
-                                slideInVertically(tween(420, delayMillis = 80)) { it / 5 }) togetherWith
-                                (fadeOut(tween(140)) + scaleOut(targetScale = 0.78f, animationSpec = tween(160)))
+                    Image(
+                        painter = painterResource(R.drawable.wippix_logo),
+                        contentDescription = "Wippix logo",
+                        modifier = Modifier.size(76.dp).graphicsLayer {
+                            scaleX = pulse
+                            scaleY = pulse
                         },
-                        label = "update-logo-reveal"
-                    ) { ready ->
-                        if (ready) {
-                            Text("W", color = Color.White, fontSize = 57.sp, fontWeight = FontWeight.Black,
-                                style = TextStyle(shadow = Shadow(Color(0xCC89D8FF), Offset.Zero, 26f)))
-                        } else {
-                            Icon(Icons.Default.SystemUpdate, contentDescription = "Downloading Wippix update",
-                                tint = Color.White, modifier = Modifier.size(47.dp))
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                    )
+                    AnimatedVisibility(
+                        visible = isReady,
+                        modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
+                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.6f, animationSpec = tween(220))
+                    ) {
+                        Box(
+                            Modifier.size(27.dp).clip(CircleShape).background(Color(0xFF34C759))
+                                .border(1.5.dp, Color(0xFF121828), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = "Verified",
+                                tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -3963,67 +3968,113 @@ private fun SettingsScreen(
                     Text("Updates", color = settingsPrimary, fontSize = 30.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
                 }
-                AnimatedVisibility(visible = true,
-                    enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(animationSpec = tween(620))) {
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                            .background(if (settingsDark) Color(0xFF050608) else Color.White)
-                            .border(1.dp, if (settingsDark) Color(0xFF30343D) else Color(0xFFD8D9E0), RoundedCornerShape(26.dp))
-                            .padding(horizontal = 22.dp, vertical = 25.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                IOSSettingsGroup {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 180))) {
-                            Text("Wippix", color = settingsPrimary, fontSize = 34.sp,
-                                fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.4).sp,
-                                style = TextStyle(shadow = Shadow(color = Color(0xFF4B8DFF), offset = Offset.Zero, blurRadius = 27f)))
+                        Box(
+                            Modifier.size(62.dp).clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(Color(0xFF16233D), Color(0xFF0A0D15)))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.wippix_logo),
+                                contentDescription = "Wippix logo",
+                                modifier = Modifier.size(48.dp),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                            )
                         }
-                        AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 320))) {
-                            Text("ALPHA", color = settingsPrimary, fontSize = 23.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp,
-                                style = TextStyle(shadow = Shadow(color = Color(0xFF8A70FF), offset = Offset.Zero, blurRadius = 19f)))
-                        }
-                        AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 440))) {
-                            Text(appVersion, color = settingsPrimary, fontSize = 19.sp,
-                                fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp,
-                                style = TextStyle(shadow = Shadow(color = Color(0xFF397DFF), offset = Offset.Zero, blurRadius = 13f)))
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = tween(650, delayMillis = 560))) {
-                            Text("WORK IN PROGRESS", color = settingsSecondary, fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = 2.1.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Wippix for Android", color = settingsPrimary, fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            Text("Installed version $appVersion", color = settingsSecondary, fontSize = 11.sp)
+                            Text("Updates are verified before Android is asked to install them.",
+                                color = settingsSecondary, fontSize = 10.sp, lineHeight = 14.sp)
                         }
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("WIPPIX UPDATES", color = settingsSecondary, fontSize = 10.sp,
+                    Text("SOFTWARE UPDATE", color = settingsSecondary, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                     IOSSettingsGroup {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Update Wippix", color = settingsPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                            Text("Check for the latest launcher version and install available updates.",
-                                color = settingsSecondary, fontSize = 12.sp, lineHeight = 17.sp)
-                            Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(15.dp))
-                                .background(if (updateState.isBusy) Color(0xFF526B91) else Color(0xFF1677F8))
-                                .clickable(enabled = !updateState.isBusy, onClick = action),
-                                contentAlignment = Alignment.Center) {
-                                Text(actionLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                            val updateFailed = updateState.message.startsWith("Update check failed:", ignoreCase = true) ||
+                                updateState.message.startsWith("Couldn't", ignoreCase = true) ||
+                                updateState.message.contains("couldn't be downloaded", ignoreCase = true)
+                            val updateTitle = when {
+                                updateState.isBusy && updateState.downloadProgress > 0 -> "Downloading Wippix $offeredVersion"
+                                updateState.isBusy -> "Checking for updates"
+                                updateFailed -> "Update check failed"
+                                updateState.downloadedFilePath != null -> "Update ready to install"
+                                updateState.updateAvailable -> "Wippix $offeredVersion is available"
+                                updateState.message.startsWith("You're already on the latest", ignoreCase = true) -> "Your software is up to date"
+                                else -> "Keep Wippix up to date"
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                Icon(
+                                    when {
+                                        updateFailed -> Icons.Default.ErrorOutline
+                                        updateState.downloadedFilePath != null -> Icons.Default.CheckCircle
+                                        updateState.updateAvailable -> Icons.Default.SystemUpdate
+                                        else -> Icons.Default.SystemUpdateAlt
+                                    },
+                                    contentDescription = null,
+                                    tint = when {
+                                        updateFailed -> Color(0xFFFF6961)
+                                        updateState.downloadedFilePath != null -> Color(0xFF34C759)
+                                        else -> Color(0xFF1677F8)
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(updateTitle, color = settingsPrimary, fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(
+                                if (updateState.updateAvailable) "Version $offeredVersion"
+                                else "Current version $appVersion",
+                                color = settingsSecondary, fontSize = 12.sp
+                            )
+                            if (updateState.isBusy) {
+                                Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                                    .background(if (settingsDark) Color(0xFF343945) else Color(0xFFD8DCE5))) {
+                                    if (updateState.downloadProgress > 0) {
+                                        Box(Modifier.fillMaxWidth(updateState.downloadProgress.coerceIn(0, 100) / 100f)
+                                            .fillMaxHeight().clip(CircleShape)
+                                            .background(Color(0xFF1677F8)))
+                                    }
+                                }
                             }
                             if (updateState.message != "Check GitHub for the latest Wippix version.") {
-                                val updateFailed = updateState.message.startsWith("Update check failed:", ignoreCase = true) ||
-                                    updateState.message.startsWith("Couldn't", ignoreCase = true) ||
-                                    updateState.message.contains("couldn't be downloaded", ignoreCase = true)
                                 Text(updateState.message,
-                                    color = if (updateFailed) Color(0xFFFFB4AB) else Color(0xFFE8F1FF),
-                                    fontSize = 12.sp, lineHeight = 17.sp)
+                                    color = if (updateFailed) Color(0xFFFF6961) else settingsSecondary,
+                                    fontSize = 11.sp, lineHeight = 16.sp)
+                            } else {
+                                Text("Check the latest release, review the package integrity result, then choose when to download.",
+                                    color = settingsSecondary, fontSize = 11.sp, lineHeight = 16.sp)
                             }
                             if (updateState.updateAvailable || updateState.downloadedFilePath != null) {
-                                Text(
-                                    if (updateState.downloadedFilePath != null)
-                                        "The verified Wippix $offeredVersion update is ready. Tap Install Wippix $offeredVersion to open Android's secure installer."
-                                    else
-                                        "Download Wippix $offeredVersion, verify its package and signature, then confirm installation in Android.",
-                                    color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.Security, contentDescription = null,
+                                        tint = if (updateState.downloadedFilePath != null) Color(0xFF34C759) else settingsSecondary,
+                                        modifier = Modifier.size(15.dp))
+                                    Text(
+                                        if (updateState.downloadedFilePath != null)
+                                            "Verified package · Android will confirm installation"
+                                        else
+                                            "Package integrity is checked before installation",
+                                        color = settingsSecondary, fontSize = 10.sp
+                                    )
+                                }
+                            }
+                            Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp))
+                                .background(if (updateState.isBusy) Color(0xFF64738D) else Color(0xFF1677F8))
+                                .clickable(enabled = !updateState.isBusy, onClick = action),
+                                contentAlignment = Alignment.Center) {
+                                Text(actionLabel, color = Color.White, fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -4043,6 +4094,45 @@ private fun SettingsScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
                 Text("Settings", color = settingsPrimary, fontSize = 30.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)            }
+        }
+
+        LiquidGlassPanel(
+            Modifier.fillMaxWidth().clickable { showUpdatesPage = true },
+            RoundedCornerShape(22.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                   Modifier.size(46.dp).clip(CircleShape)
+                       .background(Brush.linearGradient(listOf(Color(0xFF1D3156), Color(0xFF101522)))),
+                   contentAlignment = Alignment.Center
+                ) {
+                   Image(
+                       painter = painterResource(R.drawable.wippix_logo),
+                       contentDescription = "Wippix logo",
+                       modifier = Modifier.size(36.dp),
+                       contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                   )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                   Text("Wippix Launcher", color = settingsPrimary, fontSize = 14.sp,
+                       fontWeight = FontWeight.SemiBold)
+                   Text(
+                       when {
+                           updateState.updateAvailable -> "Update available · ${updateState.availableVersionName}"
+                           updateState.isBusy -> "Checking for updates…"
+                           else -> "Version $appVersion · Software Update"
+                       },
+                       color = settingsSecondary, fontSize = 11.sp,
+                       maxLines = 1, overflow = TextOverflow.Ellipsis
+                   )
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = "Software Update",
+                   tint = settingsSecondary, modifier = Modifier.size(18.dp))
+            }
         }
 
         LiquidGlassPanel(
@@ -4129,7 +4219,6 @@ private fun SettingsScreen(
                 }
             }
         }
-
         }
         if (matchesSettingsSection("APPEARANCE", "theme light dark wallpaper background colour color")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4177,6 +4266,21 @@ private fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Reset Wallpaper", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text("Return to your Android system wallpaper", color = settingsSecondary, fontSize = 11.sp)
+                    }
+                }
+            }
+            IOSSettingsGroup {
+                Row(
+                    Modifier.fillMaxWidth().padding(13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    DesktopLiquidGlassSample(LocalWippixWallpaper.current)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("LIQUID GLASS", color = settingsPrimary, fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                        Text("Wallpaper-aware refraction, a soft edge highlight and a cool reflective rim.",
+                            color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp)
                     }
                 }
             }
@@ -5284,7 +5388,7 @@ private fun DockSettingsScreen(
 
 @Composable
 private fun DynamicIslandSettingsScreen(
-    enabled: Boolean, wallpaper: ImageBitmap?, islandWidthDp: Float, islandHeightDp: Float,
+    enabled: Boolean, islandWidthDp: Float, islandHeightDp: Float,
     islandExpandedWidthDp: Float, islandExpandedHeightDp: Float,
     islandOffsetXDp: Float, islandOffsetYDp: Float,
     onEnabledChange: (Boolean) -> Unit, onSizeChange: (Float, Float) -> Unit,
@@ -5297,37 +5401,64 @@ private fun DynamicIslandSettingsScreen(
     val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
     var previewExpandedWidth by remember(islandExpandedWidthDp) { mutableFloatStateOf(islandExpandedWidthDp) }
     var previewExpandedHeight by remember(islandExpandedHeightDp) { mutableFloatStateOf(islandExpandedHeightDp) }
+    var previewActive by remember { mutableStateOf(true) }
     val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
     val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
     Column(Modifier.fillMaxSize().background(if (dark) Color(0xFF101216) else Color(0xFFF2F2F7))
         .statusBarsPadding().navigationBarsPadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
-        // The square sample uses the same material values and rim treatment as Wippix Desktop.
-        Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            DesktopLiquidGlassSample(wallpaper)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("WIPPIX DESKTOP MATERIAL", color = primary, fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                Text("Liquid Glass", color = primary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text("Clear surface · optical rim · cool reflections", color = secondary,
-                    fontSize = 10.sp, lineHeight = 14.sp)
-            }
-        }
-        if (enabled) {
-            Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.TopCenter) {
-                DynamicIslandPill(islandWidthDp, islandHeightDp, Modifier.offset(x = liveX, y = liveY), expandedWidthDp = islandExpandedWidthDp, expandedHeightDp = islandExpandedHeightDp)
-            }
-        } else {
-            Spacer(Modifier.height(38.dp))
-        }
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("WIPPIX SETTINGS", color = secondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("Dynamic Island", color = primary, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+            }
+        }
+        IOSSettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("LIVE PREVIEW", color = secondary, fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        Text(if (previewActive) "Now Playing" else "Idle capsule",
+                            color = primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(false to "Idle", true to "Activity").forEach { (active, label) ->
+                            val selected = previewActive == active
+                            Box(
+                                Modifier.clip(CircleShape)
+                                    .background(if (selected) Color(0xFF1677F8) else if (dark) Color(0x24FFFFFF) else Color(0xFFE7E8ED))
+                                    .clickable { previewActive = active }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(label, color = if (selected) Color.White else primary,
+                                    fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                Box(
+                    Modifier.fillMaxWidth().height((previewExpandedHeight + 20f).coerceAtLeast(72f).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    DynamicIslandPill(
+                        widthDp = islandWidthDp,
+                        heightDp = islandHeightDp,
+                        modifier = Modifier.offset(x = liveX, y = liveY),
+                        activityTitle = if (previewActive) "Now Playing" else "",
+                        activityText = if (previewActive) "Wippix · Live Activity" else "",
+                        expandedWidthDp = previewExpandedWidth,
+                        expandedHeightDp = previewExpandedHeight
+                    )
+                }
+                Text(
+                    "Preview the camera capsule at rest or an expanded activity. Saved dimensions update the real overlay.",
+                    color = secondary, fontSize = 10.sp, lineHeight = 15.sp
+                )
             }
         }
         IOSSettingsGroup {
@@ -5457,10 +5588,29 @@ private fun DynamicIslandPill(
         modifier.width(displayWidth).height(displayHeight)
             .animateContentSize(tween(300, easing = FastOutSlowInEasing))
              .shadow(8.dp, shape).clip(shape)
-            .background(Color.Black, shape)
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF111216), Color.Black, Color(0xFF08090C))),
+                shape
+            )
             .border(1.dp, Color(0xFF303238), shape)
     ) {
         Box(Modifier.fillMaxSize().border(0.7.dp, Color(0x18FFFFFF), shape))
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0x18FFFFFF), Color.Transparent, Color(0x0CFFFFFF))
+                ),
+                shape
+            )
+        )
+        Box(
+            Modifier.align(Alignment.TopCenter).padding(top = 1.dp)
+                .fillMaxWidth(0.56f).height(1.dp)
+                .background(
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color(0x48FFFFFF), Color.Transparent)),
+                    CircleShape
+                )
+        )
         if (active) {
             Row(
                 Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
@@ -5469,7 +5619,7 @@ private fun DynamicIslandPill(
             ) {
                 Box(Modifier.size(29.dp).clip(RoundedCornerShape(9.dp))
                     .background(Color(0xFF25272C)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Notifications, contentDescription = null,
+                    Icon(Icons.Default.MusicNote, contentDescription = null,
                         tint = Color(0xFFE9EBF0), modifier = Modifier.size(16.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
