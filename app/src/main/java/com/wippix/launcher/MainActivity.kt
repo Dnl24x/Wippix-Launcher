@@ -2664,7 +2664,7 @@ private fun IOSAppIcon(
     onRemoveFromHome: (String) -> Unit = {}
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
-    val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
+    val iOSInspiredIcons = true
     val iconColorFilter = wippixIconColorFilter(iconAppearance)
     val context = LocalContext.current
     val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
@@ -2775,7 +2775,7 @@ private fun IOSDockApp(
     iconSize: Float = 55f
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
-    val iOSInspiredIcons = iconAppearance != "Keep Current Icons"
+    val iOSInspiredIcons = true
     val iconColorFilter = wippixIconColorFilter(iconAppearance)
     val context = LocalContext.current
     val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
