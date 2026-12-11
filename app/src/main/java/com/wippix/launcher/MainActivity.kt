@@ -3708,7 +3708,7 @@ private fun WippixUpdateExperience(
                         },
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
-                    AnimatedVisibility(
+                    this@Column.AnimatedVisibility(
                         visible = isReady,
                         modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
                         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.6f, animationSpec = tween(220))
@@ -3931,7 +3931,7 @@ private fun SettingsScreen(
     val notificationAccessEnabled = remember(context, permissionsRefresh) {
         val serviceId = android.content.ComponentName(context, WippixNotificationListenerService::class.java)
             .flattenToString()
-        Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS)
+        Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
             .orEmpty().split(':').contains(serviceId)
     }
     val accessibilityAccessEnabled = remember(context, permissionsRefresh) {
@@ -4804,7 +4804,6 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                             }
                         }
                     }
-                }
                 Text("Swipe down from the top to open • Tap a notification to open its app",
                     color = Color(0xAFFFFFFF), fontSize = 9.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
