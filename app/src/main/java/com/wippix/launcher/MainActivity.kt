@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
         updateWelcomeFromVersion = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
         showUpdateWelcome = updateWelcomeFromVersion.isNotBlank()
         islandPrefs.edit().putString("last_launched_version", currentVersion).apply()
-        iconAppearance = islandPrefs.getString("icon_appearance_choice", "Keep Current Icons") ?: "Keep Current Icons"
+        iconAppearance = islandPrefs.getString("icon_appearance_choice", "Wippix iOS-inspired appearance") ?: "Wippix iOS-inspired appearance"
         settingsTheme = islandPrefs.getString("settings_theme", "System") ?: "System"
         customIconUris = runCatching { val saved = JSONObject(islandPrefs.getString("custom_icon_uris", "{}")); saved.keys().asSequence().mapNotNull { key -> saved.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }.toMap() }.getOrDefault(emptyMap())
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
@@ -1878,14 +1878,14 @@ private fun IOSHomeScreen(
             }
         }
 
-        Box(Modifier.fillMaxWidth().height(90.dp)
+        Box(Modifier.fillMaxWidth().height(88.dp)
             .onGloballyPositioned { dockBounds = it.boundsInRoot() },
             contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(82.dp)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 1.dp).height(80.dp)
                 .graphicsLayer { alpha = dockOpacity }) {
                 LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true,
                     cornerRadiusDp = dockCorner, animateLiquid = true) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 6.dp),
+                    Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically) {
                         repeat(4) { index ->
@@ -2311,8 +2311,18 @@ private fun HomeWidgetsSection(
             horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.Top
         ) {
-            WeatherWidgetCard(Modifier.weight(1f))
-            InteractiveCalendarWidgetCard(Modifier.weight(1f))
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                WeatherWidgetCard(Modifier.fillMaxWidth())
+                Text("Weather", color = Color(0xEFFFFFFF), fontSize = 10.sp,
+                    style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                InteractiveCalendarWidgetCard(Modifier.fillMaxWidth())
+                Text("Calendar", color = Color(0xEFFFFFFF), fontSize = 10.sp,
+                    style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+            }
         }
         return
     }
