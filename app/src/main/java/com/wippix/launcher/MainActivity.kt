@@ -27,8 +27,14 @@ import android.media.AudioManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.location.LocationManager
 import android.os.Build
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -36,6 +42,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
@@ -101,6 +109,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.IntOffset
@@ -128,6 +137,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1231,6 +1242,9 @@ private fun WippixLauncher(
     var notificationSnapshot by remember { mutableStateOf("[]") }
     val context = LocalContext.current
     val animationPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var iosStatusBarEnabled by remember {
+        mutableStateOf(animationPrefs.getBoolean("ios_status_bar_enabled", true))
+    }
     var reduceMotionSetting by remember { mutableStateOf(animationPrefs.getBoolean("reduce_motion", false)) }
     var animationSpeedSetting by remember { mutableFloatStateOf(animationPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
     var protectedAppPackages by remember {
@@ -1379,6 +1393,22 @@ private fun WippixLauncher(
             showLibrary -> "library"
             else -> "home"
         }
+        DisposableEffect(activeScreen, iosStatusBarEnabled, setupRequired, showUpdateWelcome, context) {
+            val activity = context as? ComponentActivity
+            val controller = activity?.window?.let {
+                WindowCompat.getInsetsController(it, it.decorView)
+            }
+            val replaceStatusBar = activeScreen == "home" && iosStatusBarEnabled &&
+                !setupRequired && !showUpdateWelcome
+            if (replaceStatusBar) {
+                controller?.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller?.show(WindowInsetsCompat.Type.statusBars())
+            }
+            onDispose { controller?.show(WindowInsetsCompat.Type.statusBars()) }
+        }
         val settingsDark = when (settingsTheme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
@@ -1459,6 +1489,11 @@ private fun WippixLauncher(
                     appVersion = appVersion,
                     updateState = updateState,
                     dynamicIslandEnabled = dynamicIslandEnabled,
+                    iosStatusBarEnabled = iosStatusBarEnabled,
+                    onIosStatusBarEnabledChanged = { enabled ->
+                        iosStatusBarEnabled = enabled
+                        animationPrefs.edit().putBoolean("ios_status_bar_enabled", enabled).apply()
+                    },
                     onBack = { showSettings = false },
                     onOpenDynamicIsland = { showDynamicIslandSettings = true },
                     onCheckUpdates = onCheckUpdates,
@@ -1497,6 +1532,7 @@ private fun WippixLauncher(
                     onOpenCustomizeIcons = { showCustomizeIcons = true },
                     onOpenControlCentre = { showControlCentre = true },
                     dynamicIslandEnabled = dynamicIslandEnabled,
+                    useIosStatusBar = iosStatusBarEnabled,
                     islandNotificationTitle = islandNotificationTitle,
                     islandNotificationText = islandNotificationText,
                     islandMediaTitle = islandMediaTitle,
@@ -1608,6 +1644,7 @@ private fun IOSHomeScreen(
     protectedAppPackages: Set<String>, onAppProtectionChanged: (String, Boolean) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSpotlight: () -> Unit, onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit, dynamicIslandEnabled: Boolean,
+    useIosStatusBar: Boolean,
     islandNotificationTitle: String, islandNotificationText: String,
     islandMediaTitle: String, islandMediaArtist: String, islandMediaPackage: String, islandMediaPlaying: Boolean,
     islandWidthDp: Float, islandHeightDp: Float,
@@ -1826,7 +1863,8 @@ private fun IOSHomeScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().then(if (useIosStatusBar) Modifier else Modifier.statusBarsPadding())
+            .navigationBarsPadding()
             .padding(horizontal = 19.dp)
             .pointerInput(onOpenLibrary, onOpenControlCentre) {
                 var verticalDistance = 0f
@@ -1854,6 +1892,9 @@ private fun IOSHomeScreen(
             },
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
+        if (useIosStatusBar) {
+            IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
+        }
         // The accessibility overlay service owns the single Dynamic Island instance.
         // Keep only the edit-mode action here; rendering another Compose pill caused
         // two islands to appear on the Home Screen at the same time.
@@ -2338,7 +2379,7 @@ private fun IOSHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(44.dp))
+                        WippixIconFinish(app.icon, app.label, 44.dp, 10.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                             Text("Home Screen actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
@@ -2386,7 +2427,7 @@ private fun IOSHomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(44.dp))
+                                    WippixIconFinish(app.icon, app.label, 44.dp, 10.dp)
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                                         Text("Dock actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
@@ -2426,6 +2467,144 @@ private fun IOSHomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun IOSStatusBar(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val connectivityManager = remember(context) {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+    val batteryManager = remember(context) {
+        context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+    }
+    var statusTime by remember {
+        mutableStateOf(android.text.format.DateFormat.getTimeFormat(context).format(Date()))
+    }
+    var batteryPercent by remember {
+        mutableIntStateOf(batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 } ?: -1)
+    }
+    var charging by remember { mutableStateOf(batteryManager.isCharging) }
+    var wifiConnected by remember { mutableStateOf(false) }
+    val cellularAvailable = remember(context) {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+    }
+
+    LaunchedEffect(context, batteryManager) {
+        while (true) {
+            statusTime = android.text.format.DateFormat.getTimeFormat(context).format(Date())
+            batteryPercent = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                .takeIf { it in 0..100 } ?: -1
+            charging = batteryManager.isCharging
+            delay(60_000L)
+        }
+    }
+
+    DisposableEffect(connectivityManager) {
+        fun updateTransport(capabilities: NetworkCapabilities?) {
+            wifiConnected = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        fun refreshTransport() {
+            updateTransport(connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork))
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = refreshTransport()
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                updateTransport(networkCapabilities)
+            }
+            override fun onLost(network: Network) = refreshTransport()
+        }
+        connectivityManager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+        refreshTransport()
+        onDispose { connectivityManager.unregisterNetworkCallback(callback) }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(statusTime, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (cellularAvailable) {
+                androidx.compose.foundation.Canvas(Modifier.size(width = 15.dp, height = 12.dp)) {
+                    val gap = 1.5.dp.toPx()
+                    val barWidth = (size.width - gap * 3f) / 4f
+                    repeat(4) { index ->
+                        val height = size.height * (index + 1) / 4f
+                        drawRoundRect(
+                            Color.White,
+                            topLeft = Offset(index * (barWidth + gap), size.height - height),
+                            size = androidx.compose.ui.geometry.Size(barWidth, height),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f)
+                        )
+                    }
+                }
+            }
+            Icon(
+                if (wifiConnected) Icons.Default.Wifi else Icons.Default.WifiOff,
+                contentDescription = if (wifiConnected) "Wi-Fi connected" else "Wi-Fi disconnected",
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (batteryPercent >= 0) {
+                    Text("$batteryPercent%", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Icon(
+                    if (charging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryFull,
+                    contentDescription = if (charging) "Battery charging" else "Battery",
+                    tint = if (batteryPercent in 0..20) Color(0xFFFF6961) else Color.White,
+                    modifier = Modifier.size(width = 19.dp, height = 14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WippixIconFinish(
+    bitmap: ImageBitmap,
+    contentDescription: String?,
+    size: androidx.compose.ui.unit.Dp,
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
+    contentScale: androidx.compose.ui.layout.ContentScale = androidx.compose.ui.layout.ContentScale.Crop,
+    imageScale: Float = 1f
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier.size(size).clip(shape).drawWithContent {
+            drawContent()
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.13f),
+                    0.38f to Color.White.copy(alpha = 0.025f),
+                    0.72f to Color.Transparent,
+                    1f to Color(0x26000000)
+                )
+            )
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.035f))
+                ),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius.toPx()),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.7.dp.toPx())
+            )
+        }
+    ) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = contentDescription,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = imageScale
+                scaleY = imageScale
+            },
+            contentScale = contentScale,
+            colorFilter = colorFilter
+        )
     }
 }
 
@@ -3103,13 +3282,14 @@ private fun IOSAppIcon(
                         colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xEFFFFFFF)))
                 }
             } else {
-                Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
-                    modifier = Modifier.size(homeIconSize).clip(iconShape).graphicsLayer {
-                        scaleX = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
-                        scaleY = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f
-                    },
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    colorFilter = if (customBitmap == null) iconColorFilter else null)
+                WippixIconFinish(
+                    bitmap = customBitmap ?: app.icon,
+                    contentDescription = app.label,
+                    size = homeIconSize,
+                    cornerRadius = homeIconSize * 0.22f,
+                    imageScale = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f,
+                    colorFilter = if (customBitmap == null) iconColorFilter else null
+                )
             }
             if (editing) {
                 Box(Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)
@@ -3199,12 +3379,13 @@ private fun IOSDockApp(
             },
         contentAlignment = Alignment.Center
     ) {
-        Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
-            modifier = Modifier.size(iconSize.dp).clip(
-                if (iOSInspiredIcons) RoundedCornerShape((iconSize * 0.22f).dp) else RoundedCornerShape(10.dp)
-            ),
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            colorFilter = if (customBitmap == null) iconColorFilter else null)
+        WippixIconFinish(
+            bitmap = customBitmap ?: app.icon,
+            contentDescription = app.label,
+            size = iconSize.dp,
+            cornerRadius = if (iOSInspiredIcons) (iconSize * 0.22f).dp else 10.dp,
+            colorFilter = if (customBitmap == null) iconColorFilter else null
+        )
     }
 }
 
@@ -3663,6 +3844,8 @@ private fun SettingsScreen(
     appVersion: String,
     updateState: UpdateUiState,
     dynamicIslandEnabled: Boolean,
+    iosStatusBarEnabled: Boolean,
+    onIosStatusBarEnabledChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpenDynamicIsland: () -> Unit,
     onCheckUpdates: () -> Unit,
@@ -3673,6 +3856,21 @@ private fun SettingsScreen(
     onApplyLockScreenWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = context as? androidx.lifecycle.LifecycleOwner
+    var permissionsRefresh by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permissionsRefresh++
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permissionsRefresh++ }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissionsRefresh++ }
     val settingsDark = LocalWippixSettingsDark.current
     val settingsPrimary = if (settingsDark) Color.White else Color(0xFF17181C)
     val settingsSecondary = if (settingsDark) Color(0xDDEEF2F8) else Color(0xFF666872)
@@ -3685,6 +3883,8 @@ private fun SettingsScreen(
     val searchableSettingsSections = listOf(
         "PERSONALISATION" to "dock apps application icons dynamic island island settings",
         "APPEARANCE" to "theme light dark wallpaper background colour color",
+        "STATUS BAR" to "status bar wifi wi-fi mobile cellular battery ios icons",
+        "PERMISSIONS" to "permissions access notification accessibility camera location brightness focus do not disturb",
         "LOCK SCREEN" to "lock clock notifications notification preview widgets shortcuts wallpaper",
         "CONTROL CENTRE" to "control centre controls quick settings swipe up",
         "HOME SCREEN" to "home widgets size layout calendar weather",
@@ -3722,6 +3922,32 @@ private fun SettingsScreen(
         updateState.updateAvailable && updateState.downloadedFilePath != null -> onInstallUpdate
         updateState.updateAvailable -> onDownloadUpdate
         else -> onCheckUpdates
+    }
+    val notificationAccessEnabled = remember(context, permissionsRefresh) {
+        val serviceId = android.content.ComponentName(context, WippixNotificationListenerService::class.java)
+            .flattenToString()
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS)
+            .orEmpty().split(':').contains(serviceId)
+    }
+    val accessibilityAccessEnabled = remember(context, permissionsRefresh) {
+        val serviceId = android.content.ComponentName(context, WippixIslandOverlayService::class.java)
+            .flattenToString()
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            .orEmpty().split(':').contains(serviceId)
+    }
+    val notificationPolicyEnabled = remember(context, permissionsRefresh) {
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .isNotificationPolicyAccessGranted
+    }
+    val modifySettingsEnabled = remember(context, permissionsRefresh) {
+        Settings.System.canWrite(context)
+    }
+    val cameraPermissionEnabled = remember(context, permissionsRefresh) {
+        context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
+    val locationPermissionEnabled = remember(context, permissionsRefresh) {
+        context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 
     Box(Modifier.fillMaxSize().background(if (settingsDark) Color(0xFF101216) else Color(0xFFF2F2F7))) {
@@ -3957,6 +4183,113 @@ private fun SettingsScreen(
         }
 
         }
+        if (matchesSettingsSection("STATUS BAR", "status bar wifi wi-fi mobile cellular battery ios icons")) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("STATUS BAR", color = settingsSecondary, fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                IOSSettingsGroup {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("iOS-style Home status bar", color = settingsPrimary, fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium)
+                            Text(
+                                if (iosStatusBarEnabled) "Showing live time, connection type and battery on Home"
+                                else "Using Android's native status bar",
+                                color = settingsSecondary, fontSize = 11.sp, lineHeight = 15.sp
+                            )
+                        }
+                        IOSSettingsSwitch(
+                            checked = iosStatusBarEnabled,
+                            onCheckedChange = onIosStatusBarEnabledChanged
+                        )
+                    }
+                    Text(
+                        "Android does not let launchers replace its system status icons. This Wippix-only strip hides the native bar on Home; swipe from the top edge to reveal Android's status bar and notification shade. Wi-Fi reflects the active connection; cellular bars only indicate phone hardware, not live signal strength.",
+                        color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                    )
+                }
+            }
+        }
+
+        if (matchesSettingsSection("PERMISSIONS", "permissions access notification accessibility camera location brightness focus do not disturb")) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PERMISSIONS", color = settingsSecondary, fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                IOSSettingsGroup {
+                    IOSPermissionRow(
+                        Icons.Default.NotificationsActive, Color(0xFF1677F8),
+                        "Notification access", "Show notification and media activity",
+                        notificationAccessEnabled
+                    ) {
+                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                    IOSPermissionRow(
+                        Icons.Default.Layers, Color(0xFF17191F),
+                        "Accessibility overlay", "Keep Dynamic Island above other apps",
+                        accessibilityAccessEnabled
+                    ) {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                    IOSPermissionRow(
+                        Icons.Default.DoNotDisturbOn, Color(0xFF8E8E93),
+                        "Focus access", "Allow Wippix to set Do Not Disturb",
+                        notificationPolicyEnabled
+                    ) {
+                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                    IOSPermissionRow(
+                        Icons.Default.Brightness6, Color(0xFFFF9F0A),
+                        "Modify system settings", "Control screen brightness from Control Centre",
+                        modifySettingsEnabled
+                    ) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                    IOSPermissionRow(
+                        Icons.Default.FlashlightOn, Color(0xFFFFC400),
+                        "Camera access", "Use the Control Centre flashlight",
+                        cameraPermissionEnabled
+                    ) {
+                        if (cameraPermissionEnabled) {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                            )
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                    IOSPermissionRow(
+                        Icons.Default.LocationOn, Color(0xFF30A46C),
+                        "Location access", "Show local weather in the built-in widget",
+                        locationPermissionEnabled
+                    ) {
+                        if (locationPermissionEnabled) {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                            )
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (matchesSettingsSection("LOCK SCREEN", "lock clock notifications widgets shortcuts wallpaper")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("LOCK SCREEN", color = settingsSecondary, fontSize = 10.sp,
@@ -5456,6 +5789,44 @@ private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
 }
 
 @Composable
+private fun IOSPermissionRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    detail: String,
+    granted: Boolean,
+    onClick: () -> Unit
+) {
+    val dark = LocalWippixSettingsDark.current
+    val primary = if (dark) Color.White else Color(0xFF17181C)
+    val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        Box(
+            Modifier.size(31.dp).clip(RoundedCornerShape(8.dp)).background(tint),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(detail, color = secondary, fontSize = 10.sp, lineHeight = 14.sp)
+        }
+        Text(
+            if (granted) "Allowed" else "Set up",
+            color = if (granted) Color(0xFF30A46C) else Color(0xFF1677F8),
+            fontSize = 10.sp, fontWeight = FontWeight.SemiBold
+        )
+        Icon(Icons.Default.ChevronRight, contentDescription = null,
+            tint = secondary, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
 private fun IOSSettingsRow(
     icon: ImageVector,
     tint: Color,
@@ -5649,10 +6020,8 @@ private fun AppLibrary(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center
                                     ) {
-                                        Image(
-                                            bitmap = app.icon,
-                                            contentDescription = app.label,
-                                            modifier = Modifier.size(47.dp).clip(RoundedCornerShape(13.dp)),
+                                        WippixIconFinish(
+                                            app.icon, app.label, 47.dp, 13.dp,
                                             contentScale = androidx.compose.ui.layout.ContentScale.Fit
                                         )
                                         Spacer(Modifier.height(5.dp))
@@ -5750,10 +6119,8 @@ private fun AppLibrary(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Image(
-                                    bitmap = app.icon,
-                                    contentDescription = app.label,
-                                    modifier = Modifier.size(53.dp).clip(RoundedCornerShape(12.dp)),
+                                WippixIconFinish(
+                                    app.icon, app.label, 53.dp, 12.dp,
                                     contentScale = androidx.compose.ui.layout.ContentScale.Fit
                                 )
                                 Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
@@ -5779,7 +6146,7 @@ private fun AppLibrary(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(44.dp))
+                        WippixIconFinish(app.icon, app.label, 44.dp, 10.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                             Text("App Library actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
