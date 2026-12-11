@@ -2095,16 +2095,12 @@ private fun IOSHomeScreen(
             enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 }
         ) {
-            LiquidGlassPanel(Modifier.fillMaxWidth().height(66.dp), RoundedCornerShape(21.dp), dockStyle = true) {
-                Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 5.dp),
+            LiquidGlassPanel(Modifier.fillMaxWidth().height(56.dp), RoundedCornerShape(20.dp), dockStyle = true) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-                    EditTrayAction(Icons.Default.Settings, "Settings", onOpenSettings, Modifier.weight(1.2f))
-                    if (gridPrefs.getBoolean("control_centre_enabled", true)) {
-                        EditTrayAction(Icons.Default.Tune, "Controls", onOpenControlCentre, Modifier.weight(1f))
-                    }
-                    EditTrayAction(Icons.Default.Add, "Widget", onAddWidget, Modifier.weight(0.9f))
-                    EditTrayAction(Icons.Default.GridView, "Grid", { showGridSettings = true }, Modifier.weight(0.9f))
-                    EditTrayAction(Icons.Default.ViewCarousel, "Pages", { showPageManager = true }, Modifier.weight(0.9f))
+                    EditTrayAction(Icons.Default.Add, "Widgets", onAddWidget, Modifier.weight(1.1f))
+                    EditTrayAction(Icons.Default.GridView, "Grid", { showGridSettings = true }, Modifier.weight(1f))
+                    EditTrayAction(Icons.Default.ViewCarousel, "Pages", { showPageManager = true }, Modifier.weight(1f))
                     Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(15.dp))
                         .background(Brush.linearGradient(listOf(Color(0xFF4DA3FF), Color(0xFF0878F9))))
                         .border(1.dp, Color(0x88FFFFFF), RoundedCornerShape(15.dp))
