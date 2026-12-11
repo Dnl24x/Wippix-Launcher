@@ -3754,7 +3754,7 @@ private fun WippixUpdateExperience(
                 label = "update-version-reveal"
             ) { ready ->
                 if (ready) {
-                    Text(updateState.availableVersionName ?: "0.4.3",
+                    Text(updateState.availableVersionName ?: "0.4.4",
                         color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.9).sp,
                         style = TextStyle(shadow = Shadow(Color(0xCC6FBFFF), Offset.Zero, 25f)))
@@ -5540,7 +5540,7 @@ private fun DynamicIslandSettingsScreen(
                     Icon(Icons.Default.NotificationsActive, contentDescription = null,
                         tint = Color.White, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Open Notification Access Settings", color = primary,
+                    Text("Open Notification Access Settings", color = Color.White,
                         fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -5554,11 +5554,11 @@ private fun DynamicIslandSettingsScreen(
                     Icon(Icons.Default.Layers, contentDescription = null,
                         tint = Color.White, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Enable Wippix Accessibility Overlay", color = primary,
+                    Text("Enable Wippix Accessibility Overlay", color = Color.White,
                         fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text("Enable this accessibility service to keep the same island above apps and on supported lock-screen and system surfaces. Wippix does not read screen content.",
-                    color = Color(0xBDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
+                    color = secondary, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
     }
@@ -6229,10 +6229,8 @@ private fun AppLibrary(
                                                             .clickable { launchApp(app.packageName) },
                                                         contentAlignment = Alignment.Center
                                                     ) {
-                                                        Image(
-                                                            app.icon,
-                                                            contentDescription = app.label,
-                                                            modifier = Modifier.size(43.dp).clip(RoundedCornerShape(11.dp)),
+                                                        WippixIconFinish(
+                                                            app.icon, app.label, 43.dp, 11.dp,
                                                             contentScale = androidx.compose.ui.layout.ContentScale.Fit
                                                         )
                                                     }
