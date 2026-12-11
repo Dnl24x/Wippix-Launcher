@@ -1517,7 +1517,14 @@ private fun WippixLauncher(
             exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
                 fadeOut(tween(160))
         ) {
-            ControlCentreScreen(onBack = { showControlCentre = false })
+            ControlCentreScreen(
+                mediaTitle = islandMediaTitle,
+                mediaArtist = islandMediaArtist,
+                mediaPackage = islandMediaPackage,
+                mediaPlaying = islandMediaPlaying,
+                onOpenMediaApp = { packageName -> launchFromLauncher(packageName) },
+                onBack = { showControlCentre = false }
+            )
         }
 
         AnimatedVisibility(
@@ -4091,7 +4098,14 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
 }
 
 @Composable
-private fun ControlCentreScreen(onBack: () -> Unit) {
+private fun ControlCentreScreen(
+    mediaTitle: String,
+    mediaArtist: String,
+    mediaPackage: String,
+    mediaPlaying: Boolean,
+    onOpenMediaApp: (String) -> Unit,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -4195,6 +4209,17 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
         })
     )
     val shownControls = controls.filter { it.key in visibleControls }
+    val hasMedia = mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
+    fun sendMediaControl(action: String) {
+        if (hasMedia) {
+            context.sendBroadcast(
+                Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL)
+                    .setPackage(context.packageName)
+                    .putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage)
+                    .putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, action)
+            )
+        }
+    }
 
     Box(
         Modifier.fillMaxSize().background(Color(0x79030812)).clickable(
@@ -4240,6 +4265,64 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                             .padding(horizontal = 15.dp, vertical = 9.dp)
                     )
                 }
+                LiquidGlassPanel(
+                    Modifier.fillMaxWidth(),
+                    RoundedCornerShape(23.dp),
+                    dockStyle = true
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        Box(
+                            Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
+                                .background(Color(0x2EFFFFFF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = hasMedia) { onOpenMediaApp(mediaPackage) },
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                if (hasMedia) mediaTitle else "Not Playing",
+                                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (hasMedia) mediaArtist.ifBlank { "Now playing" } else "Media controls appear here",
+                                color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (hasMedia) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.SkipPrevious, "Previous track",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp).clip(CircleShape)
+                                        .clickable { sendMediaControl("previous") }.padding(4.dp)
+                                )
+                                Icon(
+                                    if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    if (mediaPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp).clip(CircleShape)
+                                        .clickable { sendMediaControl("play_pause") }.padding(4.dp)
+                                )
+                                Icon(
+                                    Icons.Default.SkipNext, "Next track",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp).clip(CircleShape)
+                                        .clickable { sendMediaControl("next") }.padding(4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 if (editMode) {
                     LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), dockStyle = true) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -4265,7 +4348,9 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                shownControls.chunked(3).forEach { rowControls ->
+                Text("QUICK CONTROLS", color = Color(0xDDEEF2F8), fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                shownControls.chunked(2).forEach { rowControls ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         rowControls.forEach { control ->
                             ControlCentreTile(
@@ -4274,7 +4359,7 @@ private fun ControlCentreScreen(onBack: () -> Unit) {
                                 active = control.active
                             )
                         }
-                        repeat(3 - rowControls.size) { Spacer(Modifier.weight(1f)) }
+                        repeat(2 - rowControls.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
                 LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(23.dp), dockStyle = true) {
@@ -4370,14 +4455,14 @@ private fun ControlCentreTile(
     active: Boolean = false
 ) {
     LiquidGlassPanel(
-        modifier.height(96.dp).combinedClickable(
+        modifier.height(84.dp).combinedClickable(
             onClick = onClick,
             onLongClick = { onLongClick?.invoke() }
         ),
         RoundedCornerShape(20.dp),
         dockStyle = true
     ) {
-        Column(Modifier.fillMaxSize().padding(11.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Icon(icon, contentDescription = null, tint = if (active) Color(0xFF8FC2FF) else Color.White,
                 modifier = Modifier.size(22.dp))
             Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
