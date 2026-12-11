@@ -756,17 +756,24 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putString("dock_packages", dockPackages.joinToString("|")).apply()
                 }
             }
-            if (!prefs.getBoolean("camera_dock_migrated", false)) {
+            if (!prefs.getBoolean("camera_dock_migrated_v2", false)) {
                 val cameraPackage = loaded.firstOrNull { it.label.contains("camera", true) }?.packageName
-                val musicIndex = dockPackages.indexOfFirst { packageName ->
-                    loaded.firstOrNull { it.packageName == packageName }?.label?.contains("music", true) == true
+                if (cameraPackage != null) {
+                    val musicIndex = dockPackages.indexOfFirst { packageName ->
+                        loaded.firstOrNull { it.packageName == packageName }?.label?.contains("music", true) == true
+                    }
+                    val updatedDock = when {
+                        cameraPackage in dockPackages -> dockPackages
+                        musicIndex >= 0 -> dockPackages.toMutableList().apply { set(musicIndex, cameraPackage) }
+                        dockPackages.size < 4 -> dockPackages + cameraPackage
+                        else -> dockPackages
+                    }
+                    if (updatedDock != dockPackages) {
+                        dockPackages = updatedDock
+                        prefs.edit().putString("dock_packages", updatedDock.joinToString("|")).apply()
+                    }
+                    prefs.edit().putBoolean("camera_dock_migrated_v2", true).apply()
                 }
-                if (cameraPackage != null && musicIndex >= 0 && cameraPackage !in dockPackages) {
-                    val updatedDock = dockPackages.toMutableList().apply { set(musicIndex, cameraPackage) }
-                    dockPackages = updatedDock
-                    prefs.edit().putString("dock_packages", updatedDock.joinToString("|")).apply()
-                }
-                prefs.edit().putBoolean("camera_dock_migrated", true).apply()
             }
         }
     }
