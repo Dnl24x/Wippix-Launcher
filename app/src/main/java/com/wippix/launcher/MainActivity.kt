@@ -3417,9 +3417,15 @@ private fun IOSMiniWidget(
 
 @Composable
 private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val settingsDark = LocalWippixSettingsDark.current
     LiquidGlassPanel(Modifier.size(39.dp).clickable(onClick = onClick), CircleShape) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(19.dp))
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (settingsDark) Color.White else Color(0xFF17181C),
+            modifier = Modifier.size(19.dp)
+        )
         }
     }
 }
@@ -6279,6 +6285,10 @@ private fun AppLibrary(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val settingsDark = LocalWippixSettingsDark.current
+    val libraryPrimary = if (settingsDark) Color.White else Color(0xFF17181C)
+    val librarySecondary = if (settingsDark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    val libraryMuted = if (settingsDark) Color(0xBFFFFFFF) else Color(0xFF777981)
     val prefs = remember { context.getSharedPreferences("wippix_app_library", android.content.Context.MODE_PRIVATE) }
     var installTimes by remember { mutableStateOf(emptyMap<String, Long>()) }
     LaunchedEffect(apps) {
@@ -6377,7 +6387,7 @@ private fun AppLibrary(
         Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(if (selectedCategory != null && searchQuery.isBlank()) selectedCategory!! else if (searchQuery.isNotBlank()) "Search Results" else "App Library",
-                    color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
+                    color = libraryPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (selectedCategory != null || searchQuery.isNotBlank()) IOSCircleButton(Icons.Default.ChevronLeft, "Back to App Library") { selectedCategory = null; query = "" }
@@ -6386,11 +6396,12 @@ private fun AppLibrary(
         }
         LiquidGlassPanel(Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(20.dp), dockStyle = true) {
             Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xEFFFFFFF), modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Search, contentDescription = null, tint = libraryMuted, modifier = Modifier.size(18.dp))
                 BasicTextField(value = query, onValueChange = { query = it; if (it.isNotBlank()) selectedCategory = null }, modifier = Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp), cursorBrush = SolidColor(Color.White), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    decorationBox = { inner -> if (query.isEmpty()) Text("App Library", color = Color(0xDDEEF2F8), fontSize = 14.sp); inner() })
-                if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White, modifier = Modifier.size(18.dp).clickable { query = "" })
+                    textStyle = TextStyle(color = libraryPrimary, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Color(0xFF1677F8)), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    decorationBox = { inner -> if (query.isEmpty()) Text("App Library", color = libraryMuted, fontSize = 14.sp); inner() })
+                if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = libraryMuted, modifier = Modifier.size(18.dp).clickable { query = "" })
             }
         }
         AnimatedContent(targetState = screenKey, modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -6411,13 +6422,13 @@ private fun AppLibrary(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("SUGGESTIONS", color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                            Text("SUGGESTIONS", color = librarySecondary, fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("SEE ALL", color = Color(0xBFFFFFFF), fontSize = 9.sp,
+                                Text("SEE ALL", color = libraryMuted, fontSize = 9.sp,
                                     fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
                                 Icon(Icons.Default.ChevronRight, contentDescription = null,
-                                    tint = Color(0xBFFFFFFF), modifier = Modifier.size(14.dp))
+                                    tint = libraryMuted, modifier = Modifier.size(14.dp))
                             }
                         }
                         LiquidGlassPanel(
@@ -6442,7 +6453,7 @@ private fun AppLibrary(
                                             contentScale = androidx.compose.ui.layout.ContentScale.Fit
                                         )
                                         Spacer(Modifier.height(5.dp))
-                                        Text(app.label, color = Color.White, fontSize = 9.sp,
+                                        Text(app.label, color = libraryPrimary, fontSize = 9.sp,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             textAlign = TextAlign.Center)
                                     }
@@ -6451,8 +6462,8 @@ private fun AppLibrary(
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("CATEGORIES", color = Color(0xDDEEF2F8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                        Text(apps.size.toString() + " APPS", color = Color(0x99FFFFFF), fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                        Text("CATEGORIES", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                        Text(apps.size.toString() + " APPS", color = libraryMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
@@ -6478,10 +6489,10 @@ private fun AppLibrary(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(category, color = Color.White, fontSize = 12.sp,
+                                            Text(category, color = libraryPrimary, fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold, maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                            Text(categoryApps.size.toString(), color = Color(0xBFFFFFFF),
+                                            Text(categoryApps.size.toString(), color = libraryMuted,
                                                 fontSize = 10.sp, fontWeight = FontWeight.Medium)
                                         }
                                         categoryApps.take(4).chunked(2).forEach { rowApps ->
@@ -6514,15 +6525,15 @@ private fun AppLibrary(
             } else if (visibleApps.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Icon(Icons.Default.Apps, contentDescription = null, tint = Color(0xBFFFFFFF), modifier = Modifier.size(30.dp))
-                        Text(if (apps.isEmpty()) "Finding your apps…" else if (searchQuery.isNotBlank()) "No apps match “" + searchQuery + "”" else "No apps in this category", color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center)
+                        Icon(Icons.Default.Apps, contentDescription = null, tint = libraryMuted, modifier = Modifier.size(30.dp))
+                        Text(if (apps.isEmpty()) "Finding your apps…" else if (searchQuery.isNotBlank()) "No apps match “" + searchQuery + "”" else "No apps in this category", color = libraryPrimary, fontSize = 14.sp, textAlign = TextAlign.Center)
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (searchQuery.isNotBlank()) "INSTANT RESULTS" else "APPLICATIONS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
-                        Text(visibleApps.size.toString(), color = Color(0xDDEEF2F8), fontSize = 11.sp)
+                        Text(if (searchQuery.isNotBlank()) "INSTANT RESULTS" else "APPLICATIONS", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+                        Text(visibleApps.size.toString(), color = libraryMuted, fontSize = 11.sp)
                     }
                     LazyVerticalGrid(columns = GridCells.Adaptive(70.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(visibleApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
@@ -6538,9 +6549,12 @@ private fun AppLibrary(
                                     app.icon, app.label, 53.dp, 12.dp,
                                     contentScale = androidx.compose.ui.layout.ContentScale.Fit
                                 )
-                                Text(app.label, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
+                                Text(app.label, color = libraryPrimary, fontSize = 10.sp, lineHeight = 12.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                                    style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+                                    style = TextStyle(shadow = Shadow(
+                                        if (settingsDark) Color(0x80000000) else Color(0x40FFFFFF),
+                                        Offset(0f, 1f), 3f
+                                    )))
                             }
                         }
                     }
@@ -6563,16 +6577,16 @@ private fun AppLibrary(
                     ) {
                         WippixIconFinish(app.icon, app.label, 44.dp, 10.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Text("App Library actions", color = Color(0xCDEEF2F8), fontSize = 11.sp)
+                            Text(app.label, color = libraryPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text("App Library actions", color = librarySecondary, fontSize = 11.sp)
                         }
                         IOSCircleButton(Icons.Default.Close, "Close app actions") { selectedApp = null }
                     }
-                    HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White) {
+                    HomeAppAction(Icons.Default.PlayArrow, "Open", libraryPrimary) {
                         selectedApp = null
                         launchApp(app.packageName)
                     }
-                    HomeAppAction(Icons.Default.Info, "App info", Color.White) {
+                    HomeAppAction(Icons.Default.Info, "App info", libraryPrimary) {
                         selectedApp = null
                         onAppInfo(app.packageName)
                     }
@@ -6580,7 +6594,7 @@ private fun AppLibrary(
                         Icons.Default.Fingerprint,
                         if (app.packageName in protectedAppPackages) "Turn Off App Authentication"
                         else "Require Authentication",
-                        if (app.packageName in protectedAppPackages) Color(0xFFFFB4AB) else Color.White
+                        if (app.packageName in protectedAppPackages) Color(0xFFFFB4AB) else libraryPrimary
                     ) {
                         onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
                         selectedApp = null
