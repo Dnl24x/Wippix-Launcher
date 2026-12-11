@@ -1511,7 +1511,7 @@ private fun IOSHomeScreen(
         orderedApps.filter { it.packageName !in folderPackages || foldersByAnchor.containsKey(it.packageName) }
             .map { app -> foldersByAnchor[app.packageName]?.let { HomeGridEntry(folder = it) } ?: HomeGridEntry(app = app) }
     }
-    val firstPageCapacity = gridColumns * (gridRows - 1).coerceAtLeast(1)
+    val firstPageCapacity = gridColumns * gridRows
     val laterPageCapacity = gridColumns * gridRows
     fun entryKey(entry: HomeGridEntry): String = entry.app?.packageName ?: "folder:${entry.folder!!.id}"
     val effectivePageAssignments = remember(gridEntries, homePageAssignments, gridColumns, gridRows) {
@@ -1758,7 +1758,7 @@ private fun IOSHomeScreen(
                         Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        val rowCount = if (visiblePage == 0) (gridRows - 1).coerceAtLeast(1) else gridRows
+                        val rowCount = gridRows
                         repeat(rowCount) { rowIndex ->
                             Row(
                                 Modifier.weight(1f).fillMaxWidth(),
