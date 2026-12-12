@@ -311,6 +311,114 @@ internal val IOS27LiquidGlassShaderSource = """
     }
 """
 
+/**
+ * True 3D Optical Liquid Glass AGSL RuntimeShader for Android 13+ when the system
+ * wallpaper bitmap is restricted by Android (wallpaper == null).
+ * Renders a physically sculpted 3D convex crystal shell with Schlick Fresnel edge
+ * thickness, RGB prism rim dispersion, dual tilt-reactive 3D Blinn-Phong studio
+ * speculars, and inner caustic bounce directly over the live wallpaper/backdrop.
+ */
+internal val IOS27TransparentLiquidGlassShaderSource = """
+    uniform float2 resolution;
+    uniform float cornerRadius;
+    uniform float density;
+    uniform float glassOpacity;
+    uniform float refractionStrength;
+    uniform float3 tintColor;
+    uniform float tintAlpha;
+    uniform float2 lightDir;
+
+    float roundedBoxSDF(float2 p, float2 halfSize, float radius) {
+        float2 q = abs(p) - halfSize + radius;
+        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    }
+
+    half4 main(float2 p) {
+        float minDim = max(min(resolution.x, resolution.y), 1.0);
+        float2 halfSize = resolution * 0.5;
+        float2 centered = p - halfSize;
+        float r = clamp(cornerRadius, 0.0, minDim * 0.5);
+        float d = roundedBoxSDF(centered, halfSize, r);
+
+        float aa = max(1.0, density * 0.65);
+        float inside = 1.0 - smoothstep(-aa, aa, d);
+        if (inside <= 0.001) return half4(0.0);
+
+        float2 q = abs(centered) - halfSize + r;
+        float2 outsideCorner = max(q, float2(0.0));
+        float2 grad2D;
+        if (length(outsideCorner) > 0.001) {
+            grad2D = normalize(outsideCorner) * sign(centered);
+        } else if (q.x > q.y) {
+            grad2D = float2(sign(centered.x), 0.0);
+        } else {
+            grad2D = float2(0.0, sign(centered.y));
+        }
+        float2 normal2D = normalize(grad2D + float2(0.00001));
+
+        // True 3D convex dome heightfield around the bevel
+        float edgeDepth = max(-d, 0.0);
+        float meniscusWidth = clamp(minDim * 0.34, 13.0 * density, 38.0 * density);
+        float t = clamp(edgeDepth / meniscusWidth, 0.0, 1.0);
+        float oneMinusT = 1.0 - t;
+        float domeSlope = oneMinusT * oneMinusT * (3.0 - 2.0 * oneMinusT);
+        float tiltAngle = domeSlope * 1.18;
+        float3 N = normalize(float3(normal2D * sin(tiltAngle), cos(tiltAngle)));
+        float3 V = float3(0.0, 0.0, 1.0);
+
+        // Schlick Fresnel grazing-angle glass reflectivity
+        float ndotv = max(dot(N, V), 0.0);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 3.2);
+
+        // Dual 3D Blinn-Phong studio specular catchlights (tilt-reactive)
+        float2 primary2D = normalize(lightDir + float2(0.0001, -0.0001));
+        float3 L1 = normalize(float3(primary2D.x, primary2D.y, 0.62));
+        float3 L2 = normalize(float3(-primary2D.x * 0.85, -primary2D.y * 0.85, 0.55));
+        float3 H1 = normalize(L1 + V);
+        float3 H2 = normalize(L2 + V);
+        float spec1 = pow(max(dot(N, H1), 0.0), 36.0);
+        float spec2 = pow(max(dot(N, H2), 0.0), 28.0);
+
+        // Razor-crisp optical rim catchlight + subtle RGB prism dispersion along curved lip
+        float rimBand = (1.0 - smoothstep(0.0, 2.4 * density, edgeDepth));
+        float topLeftLight = max(0.0, dot(normal2D, primary2D));
+        float bottomRightLight = max(0.0, dot(normal2D, -primary2D));
+        float rimSpec = pow(topLeftLight, 2.0) * 0.95 + pow(bottomRightLight, 2.5) * 0.48 + 0.14;
+
+        // Subtle prismatic chromatic edge tint (ice-cyan on top-left, soft violet-rose on opposite rim)
+        half3 prismTint = mix(
+            half3(0.72, 0.92, 1.0),
+            half3(0.96, 0.78, 1.0),
+            clamp(bottomRightLight * 0.85 + 0.15, 0.0, 1.0)
+        );
+        float prismBand = exp(-pow((edgeDepth - 3.0 * density) / (3.2 * density), 2.0)) * clamp(refractionStrength, 0.6, 1.6);
+
+        // Crystal body tint (super clear in center, denser on dark smoked glass)
+        half3 tint = half3(tintColor.x, tintColor.y, tintColor.z);
+        float tintLuma = dot(float3(tint), float3(0.2126, 0.7152, 0.0722));
+        float isDarkTint = 1.0 - smoothstep(0.25, 0.55, tintLuma);
+        float centerAlpha = clamp((tintAlpha + mix(0.06, 0.10, isDarkTint)) * glassOpacity, 0.08, 0.86);
+
+        // Overhead studio gradient sheen across center
+        float ny = p.y / max(resolution.y, 1.0);
+        float topSheen = (1.0 - smoothstep(0.0, 0.48, ny)) * (1.0 - domeSlope) * mix(0.14, 0.07, isDarkTint);
+
+        float specEnergy = spec1 * 0.82 + spec2 * 0.36;
+        float edgeAlpha = fresnel * mix(0.38, 0.28, isDarkTint) + rimBand * rimSpec * 0.78 + prismBand * 0.16;
+        float outAlpha = clamp(centerAlpha + edgeAlpha + specEnergy * 0.65 + topSheen, 0.0, 0.96) * inside;
+
+        half3 rgb = tint * centerAlpha;
+        rgb += half3(0.90, 0.96, 1.0) * fresnel * mix(0.42, 0.28, isDarkTint);
+        rgb += prismTint * prismBand * (0.20 + 0.22 * topLeftLight);
+        rgb += half3(1.0, 0.99, 0.98) * (specEnergy * 0.92 + rimBand * rimSpec * 0.95);
+        rgb += half3(1.0, 1.0, 1.0) * topSheen;
+
+        // Normalize & return premultiplied alpha for Skia/AGSL Canvas compositing
+        half3 finalRgb = clamp(rgb / max(outAlpha, 0.001), half3(0.0), half3(1.0));
+        return half4(finalRgb * outAlpha, outAlpha);
+    }
+"""
+
 private fun buildWallpaperCropMatrix(bitmap: Bitmap, screenW: Float, screenH: Float): Matrix {
     val sw = screenW.coerceAtLeast(1f)
     val sh = screenH.coerceAtLeast(1f)
@@ -404,6 +512,14 @@ internal fun LiquidGlassPanel(
         }.getOrNull()
     }
 
+    // True 3D transparent crystal AGSL shader for Android 13+ when system wallpaper is restricted
+    val transparentShader = remember(backdropCache) {
+        if (Build.VERSION.SDK_INT < 33 || backdropCache != null) null
+        else runCatching {
+            RuntimeShader(IOS27TransparentLiquidGlassShaderSource)
+        }.getOrNull()
+    }
+
     // Fallback frosted BitmapShader for Android 8–12 (API 26–32) so blur STILL works everywhere!
     val fallbackFrostedShader = remember(backdropCache) {
         if (Build.VERSION.SDK_INT >= 33 || backdropCache == null) null
@@ -440,7 +556,7 @@ internal fun LiquidGlassPanel(
             .clip(shape)
     ) {
         // Layer 1: True frosted + refractive backdrop (matches parent size, NEVER forces screen stretch)
-        if (runtimeShader == null && fallbackFrostedShader == null) {
+        if (runtimeShader == null && transparentShader == null && fallbackFrostedShader == null) {
             // High-craft luminous frosted Liquid Glass fallback when Android restricts reading system wallpaper
             val isLightGlass = (tintColor.red * 0.299f + tintColor.green * 0.587f + tintColor.blue * 0.114f) > 0.55f
             val baseAlpha = (effectiveTintAlpha + if (isLightGlass) 0.14f else 0.18f).coerceIn(0.24f, 0.94f) * glassOpacity
@@ -492,6 +608,28 @@ internal fun LiquidGlassPanel(
                     (-0.78f + tilt.y * 0.36f).coerceIn(-0.98f, 0.98f)
                 )
                 drawPaint.shader = runtimeShader
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRoundRect(
+                        RectF(0f, 0f, size.width, size.height),
+                        radiusPx,
+                        radiusPx,
+                        drawPaint
+                    )
+                }
+            } else if (transparentShader != null && Build.VERSION.SDK_INT >= 33) {
+                transparentShader.setFloatUniform("resolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                transparentShader.setFloatUniform("cornerRadius", radiusPx)
+                transparentShader.setFloatUniform("density", context.resources.displayMetrics.density)
+                transparentShader.setFloatUniform("glassOpacity", glassOpacity)
+                transparentShader.setFloatUniform("refractionStrength", if (dockStyle) refractionStrength else refractionStrength * 0.92f)
+                transparentShader.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
+                transparentShader.setFloatUniform("tintAlpha", effectiveTintAlpha)
+                transparentShader.setFloatUniform(
+                    "lightDir",
+                    (-0.62f + tilt.x * 0.45f).coerceIn(-0.98f, 0.98f),
+                    (-0.78f + tilt.y * 0.36f).coerceIn(-0.98f, 0.98f)
+                )
+                drawPaint.shader = transparentShader
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
                         RectF(0f, 0f, size.width, size.height),

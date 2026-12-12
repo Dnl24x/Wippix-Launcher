@@ -1510,13 +1510,13 @@ private fun WippixLauncher(
             0f to Color(0x16000000), 0.45f to Color(0x08000000), 1f to Color(0x44000000)
         )))
 
-        DisposableEffect(activeScreen, iosStatusBarEnabled, setupRequired, showUpdateWelcome, context) {
+        DisposableEffect(activeScreen, showControlCentre, showNotificationCentre, iosStatusBarEnabled, setupRequired, showUpdateWelcome, context) {
             val activity = context as? ComponentActivity
             val controller = activity?.window?.let {
                 WindowCompat.getInsetsController(it, it.decorView)
             }
-            val replaceStatusBar = activeScreen == "home" && iosStatusBarEnabled &&
-                !setupRequired && !showUpdateWelcome
+            val replaceStatusBar = activeScreen == "home" && !showControlCentre && !showNotificationCentre &&
+                iosStatusBarEnabled && !setupRequired && !showUpdateWelcome
             if (replaceStatusBar) {
                 controller?.systemBarsBehavior =
                     androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -6053,7 +6053,7 @@ private fun ControlCentreScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 28.dp, top = 10.dp, bottom = 14.dp),
+                .padding(start = 20.dp, end = 28.dp, top = 16.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Top bar: + (left) and Power/Close (right)
