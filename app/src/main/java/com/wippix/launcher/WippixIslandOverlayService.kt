@@ -40,10 +40,12 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var params: WindowManager.LayoutParams? = null
     private var receiverRegistered = false
     private var expanded = false
+    private var preset = PRESET_IPHONE_18_PRO
     private var idleWidthDp = IDLE_WIDTH
     private var idleHeightDp = IDLE_HEIGHT
     private var expandedWidthDp = EXPANDED_WIDTH
     private var expandedHeightDp = EXPANDED_HEIGHT
+    private var cameraLensView: View? = null
     private var currentPackage = ""
     private var currentTitle = ""
     private var currentMessage = ""
@@ -122,8 +124,10 @@ class WippixIslandOverlayService : AccessibilityService() {
     override fun onInterrupt() { }
 
     private fun createIsland() {
+        val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        preset = islandPrefs.getString("dynamic_island_preset", PRESET_IPHONE_18_PRO).orEmpty().ifBlank { PRESET_IPHONE_18_PRO }
         val root = FrameLayout(this).apply {
-            background = capsuleBackground()
+            background = capsuleBackground(isExpanded = false)
             clipToOutline = true
             elevation = dp(12).toFloat()
             alpha = 1f
@@ -228,9 +232,9 @@ class WippixIslandOverlayService : AccessibilityService() {
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(
                     Color.TRANSPARENT,
-                    Color.argb(18, 220, 240, 255),
-                    Color.argb(86, 255, 255, 255),
-                    Color.argb(24, 190, 220, 255),
+                    Color.argb(14, 220, 240, 255),
+                    Color.argb(64, 255, 255, 255),
+                    Color.argb(18, 190, 220, 255),
                     Color.TRANSPARENT
                 )
             ).apply { cornerRadius = dp(1).toFloat() }
@@ -238,6 +242,20 @@ class WippixIslandOverlayService : AccessibilityService() {
         root.addView(topCatchlight, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, dp(1), Gravity.TOP
         ))
+        // Subtle sapphire front-camera optical lens glint on the right side of the idle capsule (iPhone 18 Pro accuracy)
+        cameraLensView = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(16, 22, 34))
+                setStroke(dp(1), Color.argb(90, 68, 118, 210))
+            }
+        }
+        root.addView(
+            cameraLensView,
+            FrameLayout.LayoutParams(dp(11), dp(11), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(10)
+            }
+        )
         var touchStartY = 0f
         root.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -261,11 +279,10 @@ class WippixIslandOverlayService : AccessibilityService() {
             }
         }
         island = root
-        val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         idleWidthDp = islandPrefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat())
-            .toInt().coerceIn(80, 160)
+            .toInt().coerceIn(72, 180)
         idleHeightDp = islandPrefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat())
-            .toInt().coerceIn(30, 46)
+            .toInt().coerceIn(24, 46)
         expandedWidthDp = islandPrefs.getFloat("dynamic_island_expanded_width", EXPANDED_WIDTH.toFloat()).toInt().coerceIn(218, 420)
         expandedHeightDp = islandPrefs.getFloat("dynamic_island_expanded_height", EXPANDED_HEIGHT.toFloat()).toInt().coerceIn(48, 140)
         params = WindowManager.LayoutParams(
@@ -280,7 +297,7 @@ class WippixIslandOverlayService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = dp(islandPrefs.getFloat("dynamic_island_x", 0f))
-            y = islandScreenY(islandPrefs.getFloat("dynamic_island_y", 0f))
+            y = if (preset == PRESET_IPHONE_13_NOTCH) 0 else islandScreenY(islandPrefs.getFloat("dynamic_island_y", 8f))
         }
         runCatching { windowManager.addView(root, params) }.onFailure { island = null; params = null }
         root.alpha = 0f
@@ -293,12 +310,18 @@ class WippixIslandOverlayService : AccessibilityService() {
             .start()
     }
 
-    private fun capsuleBackground() = GradientDrawable().apply {
+    private fun capsuleBackground(isExpanded: Boolean = expanded) = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(40).toFloat()
-        orientation = GradientDrawable.Orientation.TOP_BOTTOM
-        setColors(intArrayOf(Color.rgb(7, 8, 11), Color.BLACK, Color.rgb(11, 12, 16)))
-        setStroke(dp(1), Color.rgb(48, 50, 56))
+        if (preset == PRESET_IPHONE_13_NOTCH && !isExpanded) {
+            val bottomR = dp(20).toFloat()
+            cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, bottomR, bottomR, bottomR, bottomR)
+            setColor(Color.BLACK)
+        } else {
+            cornerRadius = dp(if (isExpanded) 32 else 40).toFloat()
+            orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            setColors(intArrayOf(Color.rgb(4, 5, 7), Color.BLACK, Color.rgb(7, 8, 11)))
+            setStroke(dp(1), Color.argb(120, 56, 60, 70))
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -314,28 +337,31 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     private fun applyLayoutSettings() {
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-        val nextIdleWidthDp = prefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat()).toInt().coerceIn(80, 160)
-        val nextIdleHeightDp = prefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat()).toInt().coerceIn(30, 46)
+        val nextPreset = prefs.getString("dynamic_island_preset", PRESET_IPHONE_18_PRO).orEmpty().ifBlank { PRESET_IPHONE_18_PRO }
+        val nextIdleWidthDp = prefs.getFloat("dynamic_island_width", IDLE_WIDTH.toFloat()).toInt().coerceIn(72, 180)
+        val nextIdleHeightDp = prefs.getFloat("dynamic_island_height", IDLE_HEIGHT.toFloat()).toInt().coerceIn(24, 46)
         val nextExpandedWidthDp = prefs.getFloat("dynamic_island_expanded_width", EXPANDED_WIDTH.toFloat()).toInt().coerceIn(218, 420)
         val nextExpandedHeightDp = prefs.getFloat("dynamic_island_expanded_height", EXPANDED_HEIGHT.toFloat()).toInt().coerceIn(48, 140)
 
-        // Compare saved dimensions, not the live LayoutParams dimensions. During an
-        // expand/collapse animation those values are intentionally between sizes;
-        // a position-slider broadcast must not restart that animation.
         val sizeSettingsChanged =
+            nextPreset != preset ||
             nextIdleWidthDp != idleWidthDp ||
             nextIdleHeightDp != idleHeightDp ||
             nextExpandedWidthDp != expandedWidthDp ||
             nextExpandedHeightDp != expandedHeightDp
 
+        preset = nextPreset
         idleWidthDp = nextIdleWidthDp
         idleHeightDp = nextIdleHeightDp
         expandedWidthDp = nextExpandedWidthDp
         expandedHeightDp = nextExpandedHeightDp
 
+        island?.background = capsuleBackground(isExpanded = expanded)
+        cameraLensView?.visibility = if (expanded || preset == PRESET_IPHONE_13_NOTCH) View.GONE else View.VISIBLE
+
         val target = params ?: return
         target.x = dp(prefs.getFloat("dynamic_island_x", 0f))
-        target.y = islandScreenY(prefs.getFloat("dynamic_island_y", 0f))
+        target.y = if (preset == PRESET_IPHONE_13_NOTCH) 0 else islandScreenY(prefs.getFloat("dynamic_island_y", 8f))
         runCatching { windowManager.updateViewLayout(island, target) }
 
         // Moving the island only changes x/y. Resize only when one of the saved
@@ -449,6 +475,8 @@ class WippixIslandOverlayService : AccessibilityService() {
         val target = params ?: return
         collapseRunnable?.let(handler::removeCallbacks)
         expanded = true
+        root.background = capsuleBackground(isExpanded = true)
+        cameraLensView?.visibility = View.GONE
         val row = root.getChildAt(0)
         row.animate().cancel()
         row.visibility = View.VISIBLE
@@ -475,6 +503,8 @@ class WippixIslandOverlayService : AccessibilityService() {
         collapseRunnable = null
         if (!expanded) return
         expanded = false
+        root.background = capsuleBackground(isExpanded = false)
+        cameraLensView?.visibility = if (preset == PRESET_IPHONE_13_NOTCH) View.GONE else View.VISIBLE
         val row = root.getChildAt(0)
         row.animate().alpha(0f).translationY(-dp(3).toFloat())
             .setDuration(165L)
@@ -548,10 +578,14 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     companion object {
         const val ACTION_SETTINGS_UPDATED = "com.wippix.launcher.ISLAND_SETTINGS_UPDATED"
-        private const val IDLE_WIDTH = 126
-        private const val IDLE_HEIGHT = 37
-        private const val EXPANDED_WIDTH = 340
-        private const val EXPANDED_HEIGHT = 94
+        const val PRESET_IPHONE_18_PRO = "iphone_18_pro"
+        const val PRESET_IPHONE_CLASSIC = "iphone_classic"
+        const val PRESET_IPHONE_13_NOTCH = "iphone_13_notch"
+        // Default: sleek iPhone 18 Pro Dynamic Island dimensions
+        private const val IDLE_WIDTH = 96
+        private const val IDLE_HEIGHT = 30
+        private const val EXPANDED_WIDTH = 332
+        private const val EXPANDED_HEIGHT = 88
         private const val NOTIFICATION_DISPLAY_MS = 5200L
     }
 }

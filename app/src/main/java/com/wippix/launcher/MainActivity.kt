@@ -247,12 +247,12 @@ class MainActivity : ComponentActivity() {
     private var iconAppearance by mutableStateOf("iOS 27 Glass")
     private var settingsTheme by mutableStateOf("Light")
     private var customIconUris by mutableStateOf(emptyMap<String, String>())
-    private var islandWidthDp by mutableFloatStateOf(126f)
-    private var islandHeightDp by mutableFloatStateOf(37f)
-    private var islandExpandedWidthDp by mutableFloatStateOf(340f)
-    private var islandExpandedHeightDp by mutableFloatStateOf(94f)
+    private var islandWidthDp by mutableFloatStateOf(96f)
+    private var islandHeightDp by mutableFloatStateOf(30f)
+    private var islandExpandedWidthDp by mutableFloatStateOf(332f)
+    private var islandExpandedHeightDp by mutableFloatStateOf(88f)
     private var islandOffsetXDp by mutableFloatStateOf(0f)
-    private var islandOffsetYDp by mutableFloatStateOf(0f)
+    private var islandOffsetYDp by mutableFloatStateOf(8f)
     private var appOrder by mutableStateOf(emptyList<String>())
     private var dockPackages by mutableStateOf(emptyList<String>())
     private var dockConfigured by mutableStateOf(false)
@@ -302,12 +302,12 @@ class MainActivity : ComponentActivity() {
         islandMediaArtist = islandPrefs.getString("island_media_artist", "").orEmpty()
         islandMediaPackage = islandPrefs.getString("island_media_package", "").orEmpty()
         islandMediaPlaying = islandPrefs.getBoolean("island_media_playing", false)
-        islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 126f).coerceIn(80f, 160f)
-        islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 37f)
-        islandExpandedWidthDp = islandPrefs.getFloat("dynamic_island_expanded_width", 340f).coerceIn(218f, 420f)
-        islandExpandedHeightDp = islandPrefs.getFloat("dynamic_island_expanded_height", 94f).coerceIn(48f, 140f)
+        islandWidthDp = islandPrefs.getFloat("dynamic_island_width", 96f).coerceIn(72f, 180f)
+        islandHeightDp = islandPrefs.getFloat("dynamic_island_height", 30f).coerceIn(24f, 46f)
+        islandExpandedWidthDp = islandPrefs.getFloat("dynamic_island_expanded_width", 332f).coerceIn(218f, 420f)
+        islandExpandedHeightDp = islandPrefs.getFloat("dynamic_island_expanded_height", 88f).coerceIn(48f, 140f)
         islandOffsetXDp = islandPrefs.getFloat("dynamic_island_x", 0f)
-        islandOffsetYDp = islandPrefs.getFloat("dynamic_island_y", 0f)
+        islandOffsetYDp = islandPrefs.getFloat("dynamic_island_y", 8f)
         appOrder = islandPrefs.getString("home_app_order", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockPackages = islandPrefs.getString("dock_packages", "").orEmpty().split("|").filter { it.isNotBlank() }
         dockConfigured = islandPrefs.getBoolean("dock_configured", false)
@@ -1609,6 +1609,7 @@ private fun WippixLauncher(
                             })
                         }
                     },
+                    onOpenSettings = { showLibrary = false; showSettings = true },
                     onClose = { showLibrary = false }
                 )
                 else -> IOSHomeScreen(
@@ -1669,6 +1670,7 @@ private fun WippixLauncher(
                 mediaPackage = islandMediaPackage,
                 mediaPlaying = islandMediaPlaying,
                 onOpenMediaApp = { packageName -> launchFromLauncher(packageName) },
+                onOpenWippixSettings = { showControlCentre = false; showSettings = true },
                 onBack = { showControlCentre = false }
             )
         }
@@ -1896,20 +1898,24 @@ private fun IOSHomeScreen(
             moveHomeEntryToPage(packageName, pageTarget)
             return
         }
-        if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.contains(dropPoint)) {
-            val targetDockPackage = appBounds.entries.firstOrNull {
-                it.key.startsWith("dock:") && it.key != "dock:$packageName" && it.value.contains(dropPoint)
+        if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.inflate(36f).contains(dropPoint)) {
+            val dockEntries = appBounds.entries.filter { it.key.startsWith("dock:") }
+            val closestDockPackage = dockEntries.minByOrNull { (_, rect) ->
+                kotlin.math.abs(rect.center.x - dropPoint.x)
             }?.key?.removePrefix("dock:")
             val updatedDock = dockPackages.toMutableList()
             if (packageName !in updatedDock) {
-                if (targetDockPackage != null) {
-                    val targetIndex = updatedDock.indexOf(targetDockPackage)
+                if (updatedDock.size < 4) {
+                    val insertIdx = closestDockPackage?.let { updatedDock.indexOf(it) } ?: updatedDock.size
+                    updatedDock.add(insertIdx.coerceIn(0, updatedDock.size), packageName)
+                } else if (closestDockPackage != null) {
+                    // Authentic iOS 27 swap: dropping a Home Screen app onto a full Dock replaces the icon under your finger
+                    val targetIndex = updatedDock.indexOf(closestDockPackage)
                     if (targetIndex >= 0) updatedDock[targetIndex] = packageName
-                    else if (updatedDock.size < 4) updatedDock.add(packageName)
-                } else if (updatedDock.size < 4) updatedDock.add(packageName)
-            } else if (targetDockPackage != null) {
+                }
+            } else if (closestDockPackage != null && closestDockPackage != packageName) {
                 val from = updatedDock.indexOf(packageName)
-                val to = updatedDock.indexOf(targetDockPackage)
+                val to = updatedDock.indexOf(closestDockPackage)
                 if (from >= 0 && to >= 0) {
                     updatedDock.removeAt(from)
                     updatedDock.add(to.coerceIn(0, updatedDock.size), packageName)
@@ -2185,33 +2191,35 @@ private fun IOSHomeScreen(
             }
         }
 
-        // Authentic iOS 27 Floating Liquid Glass Dock (no duplicate SwipeHandle below it)
+        // Exact iOS 27 Floating Liquid Glass Dock (Image 1 & Image 3 right)
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp)
-                .height(84.dp)
+                .padding(bottom = 10.dp)
+                .height(92.dp)
                 .onGloballyPositioned { dockBounds = it.boundsInRoot() },
             contentAlignment = Alignment.Center
         ) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
+                    .height(90.dp)
                     .graphicsLayer { alpha = dockOpacity }
             ) {
                 LiquidGlassPanel(
                     modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(dockCorner.dp),
+                    shape = RoundedCornerShape(36.dp),
                     dockStyle = true,
-                    cornerRadiusDp = dockCorner,
-                    frostStrength = 0.86f,
-                    refractionStrength = 1.15f
+                    cornerRadiusDp = 36f,
+                    tintOverride = Color(0xFFF2F5FA),
+                    tintAlphaOverride = 0.24f,
+                    frostStrength = 0.90f,
+                    refractionStrength = 1.20f
                 ) {
                     Row(
                         Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2226,7 +2234,10 @@ private fun IOSHomeScreen(
                                         onMove = { delta -> finishDockAppMove(app.packageName, delta) },
                                         editing = editing,
                                         onContextMenu = { selectedDockApp = app },
-                                        iconSize = dockIconSize
+                                        onRemoveFromDock = {
+                                            onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                                        },
+                                        iconSize = dockIconSize.coerceAtLeast(58f)
                                     )
                                     if (selectedDockApp?.packageName == app.packageName) {
                                         DockAppContextMenu(
@@ -2260,14 +2271,16 @@ private fun IOSHomeScreen(
                                 }
                             } else {
                                 Box(
-                                    Modifier.size((dockIconSize + 10f).dp).clickable(onClick = onOpenSettings),
+                                    Modifier.size(62.dp).clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0x18FFFFFF))
+                                        .clickable(onClick = onOpenSettings),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         Icons.Default.Add,
                                         contentDescription = "Add dock app",
-                                        tint = Color(0xDFFFFFFF),
-                                        modifier = Modifier.size(21.dp)
+                                        tint = Color(0xE0FFFFFF),
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }
@@ -2370,6 +2383,8 @@ private fun IOSHomeScreen(
                                 Icon(icon, contentDescription = null, tint = Color(0xE8FFFFFF), modifier = Modifier.size(18.dp))
                             }
                         }
+                        EditMenuRow("Wippix Settings & Updates", Icons.Default.Settings, onOpenSettings)
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
                         EditMenuRow("Add Widget", Icons.Default.AddCircleOutline, onAddWidget)
                         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
                         EditMenuRow("Customize", Icons.Default.Palette, onOpenCustomizeIcons)
@@ -3886,23 +3901,23 @@ private fun IOSDockApp(
     onMove: (Offset) -> Unit,
     editing: Boolean,
     onContextMenu: () -> Unit,
-    iconSize: Float = 55f
+    onRemoveFromDock: () -> Unit = {},
+    iconSize: Float = 60f
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
-    val iOSInspiredIcons = true
-    val iconColorFilter = wippixIconColorFilter(iconAppearance)
     val context = LocalContext.current
     val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
     val currentContextMenu by rememberUpdatedState(onContextMenu)
+    val wobbleAngle = rememberWippixWobble(editing, "dock-icon-wobble")
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = when {
-            dragDelta != Offset.Zero -> 1.18f
-            pressed -> 0.94f
+            dragDelta != Offset.Zero -> 1.15f
+            pressed -> 0.93f
             else -> 1f
         },
         animationSpec = androidx.compose.animation.core.spring(
@@ -3912,22 +3927,20 @@ private fun IOSDockApp(
         label = "dock-icon-press-and-drag-scale"
     )
     val dockGestureModifier = if (editing) {
-        Modifier.clickable(interactionSource = interactionSource, indication = null,
-            onClick = { currentLaunch(app.packageName) })
-            .pointerInput(app.packageName, editing) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { },
-                    onDragEnd = {
-                        if (dragDelta != Offset.Zero) currentMove(dragDelta)
-                        dragDelta = Offset.Zero
-                    },
-                    onDragCancel = { dragDelta = Offset.Zero },
-                    onDrag = { change, amount ->
-                        dragDelta += amount
-                        change.consume()
-                    }
-                )
-            }
+        Modifier.pointerInput(app.packageName, editing) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { },
+                onDragEnd = {
+                    if (dragDelta != Offset.Zero) currentMove(dragDelta)
+                    dragDelta = Offset.Zero
+                },
+                onDragCancel = { dragDelta = Offset.Zero },
+                onDrag = { change, amount ->
+                    dragDelta += amount
+                    change.consume()
+                }
+            )
+        }
     } else {
         Modifier.combinedClickable(
             interactionSource = interactionSource,
@@ -3937,7 +3950,7 @@ private fun IOSDockApp(
         )
     }
     Box(
-        Modifier.size((iconSize + 13f).dp)
+        Modifier.size((iconSize + 10f).dp)
             .onGloballyPositioned { onPosition(it.boundsInRoot()) }
             .then(dockGestureModifier)
             .graphicsLayer {
@@ -3945,6 +3958,7 @@ private fun IOSDockApp(
                 translationY = dragDelta.y
                 scaleX = animatedDragScale
                 scaleY = animatedDragScale
+                rotationZ = if (editing) wobbleAngle else 0f
             },
         contentAlignment = Alignment.Center
     ) {
@@ -3956,6 +3970,27 @@ private fun IOSDockApp(
             appearance = iconAppearance,
             hasCustomBitmap = customBitmap != null
         )
+        if (editing) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-2).dp, y = (-2).dp)
+                    .size(21.dp)
+                    .shadow(4.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color(0xD6E4E7F0))
+                    .border(0.8.dp, Color(0xE8FFFFFF), CircleShape)
+                    .clickable(onClick = onRemoveFromDock),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Remove,
+                    contentDescription = "Remove ${app.label} from Dock",
+                    tint = Color(0xFF1C1D22),
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
     }
 }
 
@@ -5610,6 +5645,7 @@ private fun ControlCentreScreen(
     mediaPackage: String,
     mediaPlaying: Boolean,
     onOpenMediaApp: (String) -> Unit,
+    onOpenWippixSettings: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -6254,7 +6290,8 @@ private fun ControlCentreScreen(
                             icon = Icons.Default.Settings,
                             active = false,
                             activeIconTint = Color.White,
-                            onClick = { openSystemPanel(Settings.ACTION_SETTINGS) }
+                            onClick = onOpenWippixSettings,
+                            onLongClick = { openSystemPanel(Settings.ACTION_SETTINGS) }
                         )
                     }
                 }
@@ -6603,11 +6640,63 @@ private fun DynamicIslandSettingsScreen(
     val dark = LocalWippixSettingsDark.current
     val primary = if (dark) Color.White else Color(0xFF17181C)
     val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    val islandPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var selectedPreset by remember {
+        mutableStateOf(
+            islandPrefs.getString("dynamic_island_preset", WippixIslandOverlayService.PRESET_IPHONE_18_PRO)
+                .orEmpty().ifBlank { WippixIslandOverlayService.PRESET_IPHONE_18_PRO }
+        )
+    }
+    var autoDetectStatus by remember { mutableStateOf("") }
     var previewExpandedWidth by remember(islandExpandedWidthDp) { mutableFloatStateOf(islandExpandedWidthDp) }
     var previewExpandedHeight by remember(islandExpandedHeightDp) { mutableFloatStateOf(islandExpandedHeightDp) }
-    var previewActive by remember { mutableStateOf(true) }
+    var previewActive by remember { mutableStateOf(false) }
     val liveX by androidx.compose.animation.core.animateDpAsState(islandOffsetXDp.dp, tween(90), label = "island-live-x")
     val liveY by androidx.compose.animation.core.animateDpAsState(islandOffsetYDp.dp, tween(90), label = "island-live-y")
+
+    fun applyPreset(presetId: String, w: Float, h: Float, expW: Float, expH: Float, yDp: Float? = null) {
+        selectedPreset = presetId
+        islandPrefs.edit().putString("dynamic_island_preset", presetId).apply()
+        onSizeChange(w, h)
+        previewExpandedWidth = expW
+        previewExpandedHeight = expH
+        onExpandedSizeChange(expW, expH)
+        if (yDp != null) onPositionChange(islandOffsetXDp, yDp)
+        context.sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(context.packageName))
+    }
+
+    fun autoDetectFrontCamera() {
+        val activity = context as? ComponentActivity
+        val metrics = context.resources.displayMetrics
+        val density = metrics.density.coerceAtLeast(1f)
+        val screenW = metrics.widthPixels.toFloat().coerceAtLeast(1f)
+        val screenH = metrics.heightPixels.toFloat().coerceAtLeast(1f)
+        val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            activity?.window?.decorView?.rootWindowInsets?.displayCutout
+        } else null
+        val topCutoutRect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            cutout?.boundingRects?.firstOrNull { it.top < screenH * 0.25f && it.width() > 0 && it.height() > 0 }
+        } else null
+
+        if (topCutoutRect != null) {
+            val centerXPx = topCutoutRect.exactCenterX()
+            val centerYPx = topCutoutRect.exactCenterY()
+            val targetX = ((centerXPx - screenW / 2f) / density).coerceIn(-100f, 100f)
+            val targetY = if (selectedPreset == WippixIslandOverlayService.PRESET_IPHONE_13_NOTCH) {
+                0f
+            } else {
+                ((centerYPx / density) - (islandHeightDp / 2f)).coerceIn(-48f, 100f)
+            }
+            onPositionChange(targetX, targetY)
+            autoDetectStatus = "Locked to front camera (X: ${targetX.toInt()}dp, Y: ${targetY.toInt()}dp)"
+        } else {
+            val fallbackY = if (selectedPreset == WippixIslandOverlayService.PRESET_IPHONE_13_NOTCH) 0f else 8f
+            onPositionChange(0f, fallbackY)
+            autoDetectStatus = "No hardware cutout reported — centered at top (0dp, ${fallbackY.toInt()}dp)"
+        }
+        context.sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(context.packageName))
+    }
+
     Column(Modifier.fillMaxSize().background(if (dark) Color(0xFF101216) else Color(0xFFF2F2F7))
         .statusBarsPadding().navigationBarsPadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
@@ -6634,7 +6723,7 @@ private fun DynamicIslandSettingsScreen(
                             val selected = previewActive == active
                             Box(
                                 Modifier.clip(CircleShape)
-                                    .background(if (selected) Color(0xFF1677F8) else if (dark) Color(0x24FFFFFF) else Color(0xFFE7E8ED))
+                                    .background(if (selected) Color(0xFF007AFF) else if (dark) Color(0x24FFFFFF) else Color(0xFFE7E8ED))
                                     .clickable { previewActive = active }
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                 contentAlignment = Alignment.Center
@@ -6656,13 +6745,83 @@ private fun DynamicIslandSettingsScreen(
                         activityTitle = if (previewActive) "Now Playing" else "",
                         activityText = if (previewActive) "Wippix · Live Activity" else "",
                         expandedWidthDp = previewExpandedWidth,
-                        expandedHeightDp = previewExpandedHeight
+                        expandedHeightDp = previewExpandedHeight,
+                        isNotchPreset = selectedPreset == WippixIslandOverlayService.PRESET_IPHONE_13_NOTCH
                     )
                 }
-                Text(
-                    "Preview the camera capsule at rest or an expanded activity. Saved dimensions update the real overlay.",
-                    color = secondary, fontSize = 10.sp, lineHeight = 15.sp
+                // Auto-Detect Front Camera Button
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF007AFF))
+                        .clickable { autoDetectFrontCamera() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.CenterFocusStrong, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Auto-Detect Front Camera", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (autoDetectStatus.isNotBlank()) {
+                    Text(autoDetectStatus, color = Color(0xFF34C759), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        // iPhone 18 Pro / Classic / iPhone 13 Notch Presets
+        IOSSettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("STYLE PRESETS", color = secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                data class IslandPresetOption(
+                    val id: String,
+                    val title: String,
+                    val subtitle: String,
+                    val w: Float,
+                    val h: Float,
+                    val expW: Float,
+                    val expH: Float,
+                    val yDp: Float?
                 )
+                listOf(
+                    IslandPresetOption(
+                        WippixIslandOverlayService.PRESET_IPHONE_18_PRO,
+                        "iPhone 18 Pro (Default)",
+                        "Sleek smaller capsule · 96 × 30 dp",
+                        96f, 30f, 332f, 88f, null
+                    ),
+                    IslandPresetOption(
+                        WippixIslandOverlayService.PRESET_IPHONE_CLASSIC,
+                        "iPhone 14–17 Pro",
+                        "Classic wider Dynamic Island · 124 × 36 dp",
+                        124f, 36f, 344f, 96f, null
+                    ),
+                    IslandPresetOption(
+                        WippixIslandOverlayService.PRESET_IPHONE_13_NOTCH,
+                        "iPhone 13 Notch",
+                        "Top-attached classic notch · 154 × 32 dp",
+                        154f, 32f, 340f, 92f, 0f
+                    )
+                ).forEachIndexed { idx, opt ->
+                    if (idx > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(if (dark) Color(0x28FFFFFF) else Color(0xFFD9DAE0)))
+                    val isSelected = selectedPreset == opt.id
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { applyPreset(opt.id, opt.w, opt.h, opt.expW, opt.expH, opt.yDp) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(opt.title, color = primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(opt.subtitle, color = secondary, fontSize = 11.sp)
+                        }
+                        if (isSelected) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = Color(0xFF007AFF), modifier = Modifier.size(21.dp))
+                        }
+                    }
+                }
             }
         }
         IOSSettingsGroup {
@@ -6680,12 +6839,12 @@ private fun DynamicIslandSettingsScreen(
                     Text("Width", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandWidthDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = islandWidthDp, onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 80f..160f)
+                Slider(value = islandWidthDp.coerceIn(72f, 180f), onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 72f..180f)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Height", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandHeightDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = islandHeightDp, onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 30f..46f)
+                Slider(value = islandHeightDp.coerceIn(24f, 46f), onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 24f..46f)
                 Text("Stretched width · preview", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Expanded width", color = secondary, fontSize = 11.sp)
@@ -6770,13 +6929,14 @@ private fun DynamicIslandSettingsScreen(
 
 @Composable
 private fun DynamicIslandPill(
-    widthDp: Float = 126f,
-    heightDp: Float = 37f,
+    widthDp: Float = 96f,
+    heightDp: Float = 30f,
     modifier: Modifier = Modifier,
     activityTitle: String = "",
     activityText: String = "",
-    expandedWidthDp: Float = 340f,
-    expandedHeightDp: Float = 94f
+    expandedWidthDp: Float = 332f,
+    expandedHeightDp: Float = 88f,
+    isNotchPreset: Boolean = false
 ) {
     val active = activityTitle.isNotBlank()
     val displayWidth by androidx.compose.animation.core.animateDpAsState(
@@ -6787,7 +6947,11 @@ private fun DynamicIslandPill(
         if (active) expandedHeightDp.dp else heightDp.dp,
         tween(360, easing = FastOutSlowInEasing), label = "island-height"
     )
-    val shape = RoundedCornerShape(50)
+    val shape = if (isNotchPreset && !active) {
+        RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    } else {
+        RoundedCornerShape(50)
+    }
     Box(
         modifier.width(displayWidth).height(displayHeight)
             .animateContentSize(tween(300, easing = FastOutSlowInEasing))
@@ -6958,6 +7122,7 @@ private fun AppLibrary(
     protectedAppPackages: Set<String>,
     onAppProtectionChanged: (String, Boolean) -> Unit,
     onAppInfo: (String) -> Unit,
+    onOpenSettings: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -7066,8 +7231,44 @@ private fun AppLibrary(
                     color = libraryPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (selectedCategory != null || searchQuery.isNotBlank()) IOSCircleButton(Icons.Default.ChevronLeft, "Back to App Library") { selectedCategory = null; query = "" }
-                IOSCircleButton(Icons.Default.Close, "Close App Library", onClose)
+                if (selectedCategory != null || searchQuery.isNotBlank()) {
+                    LiquidGlassPanel(
+                        modifier = Modifier.size(38.dp).clickable { selectedCategory = null; query = "" },
+                        shape = CircleShape,
+                        dockStyle = true,
+                        cornerRadiusDp = 19f,
+                        tintOverride = Color(0xFF1A1E28),
+                        tintAlphaOverride = 0.44f
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.ChevronLeft, "Back to App Library", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                LiquidGlassPanel(
+                    modifier = Modifier.size(38.dp).clickable(onClick = onOpenSettings),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 19f,
+                    tintOverride = Color(0xFF1A1E28),
+                    tintAlphaOverride = 0.44f
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Settings, "Wippix Settings", tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                }
+                LiquidGlassPanel(
+                    modifier = Modifier.size(38.dp).clickable(onClick = onClose),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 19f,
+                    tintOverride = Color(0xFF1A1E28),
+                    tintAlphaOverride = 0.44f
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Close, "Close App Library", tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                }
             }
         }
         LiquidGlassPanel(Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(20.dp), dockStyle = true) {
@@ -7379,6 +7580,15 @@ private fun SpotlightSearchScreen(
             Text("QUICK SETTINGS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
             LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
                 Column {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Wippix Settings & Updates", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("Launcher", color = Color(0xFF64B5FF), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                    }
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x22FFFFFF)))
                     listOf(settings[0], settings[2], settings[4], settings[6]).forEach { item ->
                         Row(Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(item.third)) } }.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically) {
