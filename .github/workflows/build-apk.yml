@@ -6,7 +6,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.5.0: New reference-led Home Screen, glass app actions, and Wippix Pearl wallpaper."
+        default: "Wippix Launcher 0.5.1: iOS 27 Liquid Glass, iPhone 18 Pro Dynamic Island + camera auto-detect, Lock Screen stacked notifications, Control Center, and update fixes."
         type: string
 
 permissions:
@@ -65,11 +65,12 @@ jobs:
 
       - name: Build signed debug APK
         env:
-          WIPPIX_VERSION_CODE: ${{ github.run_number }}
           WIPPIX_KEYSTORE_PASSWORD: ${{ secrets.WIPPIX_KEYSTORE_PASSWORD }}
           WIPPIX_KEY_ALIAS: ${{ secrets.WIPPIX_KEY_ALIAS }}
           WIPPIX_KEY_PASSWORD: ${{ secrets.WIPPIX_KEY_PASSWORD }}
-        run: gradle --build-cache --parallel --configuration-cache assembleDebug
+        run: |
+          export WIPPIX_VERSION_CODE=$((1000 + ${{ github.run_number }}))
+          gradle --build-cache --parallel --configuration-cache assembleDebug
 
       - name: Prepare update APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Wippix-Launcher.apk
@@ -85,8 +86,8 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.5.0-build-${{ github.run_number }}
-          name: Wippix Launcher 0.5.0 (build ${{ github.run_number }})
+          tag_name: v0.5.1-build-${{ github.run_number }}
+          name: Wippix Launcher 0.5.1 (build ${{ github.run_number }})
           body: |
             ${{ inputs.release_notes }}
 

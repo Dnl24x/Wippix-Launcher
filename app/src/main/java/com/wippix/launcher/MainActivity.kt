@@ -940,7 +940,12 @@ class MainActivity : ComponentActivity() {
             try {
                 val integrityReport = withContext(Dispatchers.IO) { inspectInstalledApk() }
                 val release = withContext(Dispatchers.IO) { fetchLatestRelease() }
-                if (release.versionCode > getInstalledVersionCode()) {
+                val installedCode = getInstalledVersionCode()
+                val installedName = getInstalledVersionLabel()
+                val normalizedReleaseCode = if (release.versionCode < 1000L) 1000L + release.versionCode else release.versionCode
+                val hasNewerBuild = normalizedReleaseCode > installedCode ||
+                    (release.versionName.isNotBlank() && release.versionName != installedName)
+                if (hasNewerBuild) {
                     val cachedUpdate = withContext(Dispatchers.IO) {
                         findCachedUpdate(release.versionCode)
                     }
@@ -7429,14 +7434,17 @@ private fun AppLibrary(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                WippixIconFinish(
-                                    app.icon, app.label, 53.dp, 12.dp,
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                                IOS27AppIconTile(
+                                    bitmap = app.icon,
+                                    packageName = app.packageName,
+                                    label = app.label,
+                                    size = 54.dp,
+                                    appearance = LocalWippixIconAppearance.current
                                 )
                                 Text(app.label, color = libraryPrimary, fontSize = 10.sp, lineHeight = 12.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                                     style = TextStyle(shadow = Shadow(
-                                        if (settingsDark) Color(0x80000000) else Color(0x40FFFFFF),
+                                        Color(0x99000000),
                                         Offset(0f, 1f), 3f
                                     )))
                             }
