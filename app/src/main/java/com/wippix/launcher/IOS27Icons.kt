@@ -156,9 +156,9 @@ internal fun IOS27AppIconTile(
                 dockStyle = true,
                 cornerRadiusDp = cornerRadius.value,
                 tintOverride = Color(0xFFF6FAFF),
-                tintAlphaOverride = 0.22f,
-                frostStrength = 0.76f,
-                refractionStrength = 1.15f
+                tintAlphaOverride = 0.11f,
+                frostStrength = 0.20f,
+                refractionStrength = 1.35f
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Image(

@@ -1309,6 +1309,7 @@ private fun WippixLauncher(
     var showLockScreenSettings by remember { mutableStateOf(false) }
     var showControlCentre by remember { mutableStateOf(false) }
     var showNotificationCentre by remember { mutableStateOf(false) }
+    var showWippixAI by remember { mutableStateOf(false) }
     var notificationSnapshot by remember { mutableStateOf("[]") }
     val context = LocalContext.current
     val animationPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
@@ -1468,7 +1469,7 @@ private fun WippixLauncher(
     }
 
     val targetOverlayDepth = when {
-        showControlCentre || showNotificationCentre || showSpotlight || showLibrary || activeOverlayScreen != null -> 1f
+        showControlCentre || showNotificationCentre || showWippixAI || showSpotlight || showLibrary || activeOverlayScreen != null -> 1f
         else -> maxOf(liveSpotlightDrag, liveControlCentreDrag, liveLibraryDrag, liveNotificationDrag).coerceIn(0f, 1f)
     }
     val smoothOverlayDepth by animateFloatAsState(
@@ -1580,6 +1581,7 @@ private fun WippixLauncher(
                 onOpenSettings = { showSettings = true },
                 onOpenCustomizeIcons = { showCustomizeIcons = true },
                 onOpenControlCentre = { showControlCentre = true },
+                onOpenWippixAI = { showWippixAI = true },
                 onSpotlightDragProgress = { liveSpotlightDrag = it },
                 onControlCentreDragProgress = { liveControlCentreDrag = it },
                 onLibraryDragProgress = { liveLibraryDrag = it },
@@ -1826,8 +1828,21 @@ private fun WippixLauncher(
                 )
             }
         }
+        // iOS 27 Siri-inspired Wippix AI overlay (emerging from Dynamic Island)
+        AnimatedVisibility(
+            visible = showWippixAI,
+            enter = fadeIn(tween(170)) + scaleIn(initialScale = 0.94f, animationSpec = WippixSprings.bouncyPop()),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = WippixSprings.sheet())
+        ) {
+            WippixAIOverlay(
+                apps = apps,
+                onLaunchApp = { pkg -> launchFromLauncher(pkg, null) },
+                onOpenSettings = { showWippixAI = false; showSettings = true },
+                onDismiss = { showWippixAI = false }
+            )
         }
-        if (!showNotificationCentre && !showControlCentre && !setupRequired) {
+        }
+        if (!showNotificationCentre && !showControlCentre && !showWippixAI && !setupRequired) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
                 .pointerInput(Unit) {
                     var drag = 0f
@@ -1891,6 +1906,7 @@ private fun IOSHomeScreen(
     protectedAppPackages: Set<String>, onAppProtectionChanged: (String, Boolean) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSpotlight: () -> Unit, onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit,
+    onOpenWippixAI: () -> Unit = {},
     onSpotlightDragProgress: (Float) -> Unit = {},
     onControlCentreDragProgress: (Float) -> Unit = {},
     onLibraryDragProgress: (Float) -> Unit = {},
@@ -2204,7 +2220,19 @@ private fun IOSHomeScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (useIosStatusBar) {
-            IOSStatusBar(Modifier.fillMaxWidth().padding(top = 6.dp).height(26.dp))
+            IOSStatusBar(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .height(26.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        WippixHaptics.tap(view)
+                        onOpenWippixAI()
+                    }
+            )
         } else {
             Spacer(Modifier.height(4.dp))
         }
@@ -2380,35 +2408,67 @@ private fun IOSHomeScreen(
                 }
             }
 
-            // Authentic compact centered iOS 27 Liquid Glass Search pill
-            LiquidGlassPanel(
-                modifier = Modifier.wrapContentWidth().height(30.dp),
-                shape = CircleShape,
-                dockStyle = true,
-                cornerRadiusDp = 15f,
-                frostStrength = 0.20f,
-                refractionStrength = 1.32f
+            // Authentic compact centered iOS 27 Liquid Glass Search pill + Wippix AI Sparkle pill
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    Modifier
-                        .fillMaxHeight()
-                        .clickable(onClick = onOpenSpotlight)
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                LiquidGlassPanel(
+                    modifier = Modifier.wrapContentWidth().height(30.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 15f,
+                    frostStrength = 0.20f,
+                    refractionStrength = 1.32f
                 ) {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = Color(0xF0FFFFFF),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        "Search",
-                        color = Color(0xF0FFFFFF),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        Modifier
+                            .fillMaxHeight()
+                            .clickable(onClick = onOpenSpotlight)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = Color(0xF0FFFFFF),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            "Search",
+                            color = Color(0xF0FFFFFF),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                LiquidGlassPanel(
+                    modifier = Modifier.size(30.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 15f,
+                    tintOverride = Color(0xFF10182C),
+                    tintAlphaOverride = 0.26f,
+                    frostStrength = 0.20f,
+                    refractionStrength = 1.32f
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clickable {
+                                WippixHaptics.tap(view)
+                                onOpenWippixAI()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.AutoAwesome,
+                            contentDescription = "Open Wippix AI",
+                            tint = Color(0xFF93E5FF),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -3626,7 +3686,13 @@ private suspend fun loadWippixWeather(context: Context): WippixWeather? = withCo
         val city = runCatching {
             android.location.Geocoder(context, Locale.getDefault()).getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()?.locality
         }.getOrNull().orEmpty().ifBlank { "Local weather" }
-        WippixWeather(current.optDouble("temperature_2m").toInt(), current.optDouble("apparent_temperature").toInt(),
+        val temp = current.optDouble("temperature_2m").toInt()
+        context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE).edit()
+            .putString("weather_location", city)
+            .putInt("weather_temp", temp)
+            .putString("weather_condition", condition)
+            .apply()
+        WippixWeather(temp, current.optDouble("apparent_temperature").toInt(),
             current.optInt("relative_humidity_2m"), condition, city)
     }.getOrNull()
 }
@@ -3647,6 +3713,7 @@ private fun WeatherWidgetCard(modifier: Modifier) {
     LaunchedEffect(locationAllowed, refresh) {
         if (locationAllowed) { loading = true; weather = loadWippixWeather(context); loading = false }
     }
+    val isDarkWidget = LocalWippixSettingsDark.current
     val shape = RoundedCornerShape(24.dp)
     LiquidGlassPanel(
         modifier = modifier.aspectRatio(1f).clickable {
@@ -3656,8 +3723,8 @@ private fun WeatherWidgetCard(modifier: Modifier) {
         shape = shape,
         dockStyle = true,
         cornerRadiusDp = 24f,
-        tintOverride = Color(0xFF1D62B8),
-        tintAlphaOverride = 0.56f,
+        tintOverride = if (isDarkWidget) Color(0xFF0A1428) else Color(0xFF0B53B8),
+        tintAlphaOverride = if (isDarkWidget) 0.72f else 0.76f,
         frostStrength = 0.28f,
         refractionStrength = 1.05f
     ) {
@@ -3666,11 +3733,19 @@ private fun WeatherWidgetCard(modifier: Modifier) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            Color(0xA61957B8),
-                            Color(0x882E86DE),
-                            Color(0x7A57B1FA)
-                        )
+                        if (isDarkWidget) {
+                            listOf(
+                                Color(0xCC091224),
+                                Color(0xBB10203E),
+                                Color(0xAA17315E)
+                            )
+                        } else {
+                            listOf(
+                                Color(0xDD0047AB),
+                                Color(0xCC1565C0),
+                                Color(0xBB2E86DE)
+                            )
+                        }
                     )
                 )
                 .padding(14.dp)
@@ -3724,10 +3799,11 @@ private fun WeatherWidgetCard(modifier: Modifier) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        if (weather != null) "Feels ${weather!!.feelsLike}° · ${weather!!.humidity}%"
+                        if (weather != null) "H:${weather!!.temperature + 3}°  L:${weather!!.temperature - 3}°"
                         else if (!locationAllowed) "Location required" else "Tap to refresh",
-                        color = Color(0xD9FFFFFF),
-                        fontSize = 10.sp,
+                        color = Color(0xE0FFFFFF),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -3743,6 +3819,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
     val today = remember { Calendar.getInstance() }
     val weekday = remember { SimpleDateFormat("EEEE", Locale.getDefault()).format(Date()) }
     val dayNumber = today.get(Calendar.DAY_OF_MONTH)
+    val isDarkWidget = LocalWippixSettingsDark.current
     val shape = RoundedCornerShape(24.dp)
     val monthName = remember { SimpleDateFormat("MMMM", Locale.getDefault()).format(Date()) }
     LiquidGlassPanel(
@@ -3754,9 +3831,9 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
         shape = shape,
         dockStyle = true,
         cornerRadiusDp = 24f,
-        tintOverride = Color(0xFFFAFAFD),
-        tintAlphaOverride = 0.84f,
-        frostStrength = 0.34f,
+        tintOverride = if (isDarkWidget) Color(0xFF161820) else Color(0xFFFAFAFD),
+        tintAlphaOverride = if (isDarkWidget) 0.78f else 0.86f,
+        frostStrength = 0.30f,
         refractionStrength = 1.0f
     ) {
         Box(
@@ -3764,7 +3841,8 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xD9FFFFFF), Color(0xCCF2F4F8))
+                        if (isDarkWidget) listOf(Color(0xCC1C1E28), Color(0xCC12141C))
+                        else listOf(Color(0xE6FFFFFF), Color(0xD9F4F6FA))
                     ),
                     shape
                 )
@@ -3774,14 +3852,14 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
                 Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                     Text(
                         weekday.uppercase(Locale.getDefault()),
-                        color = Color(0xFFFF3B30),
+                        color = if (isDarkWidget) Color(0xFFFF453A) else Color(0xFFFF3B30),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.5.sp
                     )
                     Text(
                         dayNumber.toString(),
-                        color = Color(0xFF111216),
+                        color = if (isDarkWidget) Color.White else Color(0xFF111216),
                         fontSize = 44.sp,
                         fontWeight = FontWeight.Light,
                         letterSpacing = (-1.8).sp,
@@ -3791,7 +3869,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         monthName,
-                        color = Color(0xFF3A3C44),
+                        color = if (isDarkWidget) Color(0xFFE6EAF2) else Color(0xFF3A3C44),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -3799,7 +3877,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
                     )
                     Text(
                         "No events today",
-                        color = Color(0xFF787B86),
+                        color = if (isDarkWidget) Color(0xFF98A0B2) else Color(0xFF787B86),
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

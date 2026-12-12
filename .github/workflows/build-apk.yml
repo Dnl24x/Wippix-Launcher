@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.6.2: Fix 3D Liquid Glass shader when using Android system wallpaper (Dock, Control Centre, App Library & Search Pill) + fix Control Centre status bar overlap."
+        default: "Wippix Launcher 0.7.0: Sleek refined iOS 27 Liquid Glass rim (zero puffy halo), new iOS 27 Siri-style Wippix AI with obsidian-to-glass wave & Weather/Battery/App intent cards, Light & Dark iOS 27 Widgets, and crystal Clear Glass icons."
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.2-build-${{ github.run_number }}
-          name: Wippix Launcher 0.6.2 (build ${{ github.run_number }})
+          tag_name: v0.7.0-build-${{ github.run_number }}
+          name: Wippix Launcher 0.7.0 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.6.2: Fix 3D Liquid Glass shader when using Android system wallpaper (Dock, Control Centre, App Library & Search Pill) + fix Control Centre status bar overlap.' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.7.0: Sleek refined iOS 27 Liquid Glass rim (zero puffy halo), new iOS 27 Siri-style Wippix AI with obsidian-to-glass wave & Weather/Battery/App intent cards, Light & Dark iOS 27 Widgets, and crystal Clear Glass icons.' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}
