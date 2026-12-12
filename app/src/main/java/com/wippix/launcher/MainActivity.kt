@@ -2386,8 +2386,8 @@ private fun IOSHomeScreen(
                 shape = CircleShape,
                 dockStyle = true,
                 cornerRadiusDp = 15f,
-                frostStrength = 0.85f,
-                refractionStrength = 1.05f
+                frostStrength = 0.20f,
+                refractionStrength = 1.32f
             ) {
                 Row(
                     Modifier
@@ -2433,10 +2433,10 @@ private fun IOSHomeScreen(
                     shape = RoundedCornerShape(36.dp),
                     dockStyle = true,
                     cornerRadiusDp = 36f,
-                    tintOverride = Color(0xFFF2F5FA),
-                    tintAlphaOverride = 0.24f,
-                    frostStrength = 0.90f,
-                    refractionStrength = 1.20f
+                    tintOverride = Color(0xFFF4F8FF),
+                    tintAlphaOverride = 0.09f,
+                    frostStrength = 0.22f,
+                    refractionStrength = 1.38f
                 ) {
                     Row(
                         Modifier
@@ -3128,7 +3128,7 @@ private fun IOSFolderIcon(
             shape = RoundedCornerShape(14.dp),
             dockStyle = true,
             cornerRadiusDp = 14f,
-            frostStrength = 0.85f
+            frostStrength = 0.26f
         ) {
             Box(Modifier.fillMaxSize().padding(6.dp)) {
                 val preview = apps.take(4)
@@ -3560,7 +3560,7 @@ private fun AppActionMenuCard(
         cornerRadiusDp = 24f,
         tintOverride = Color(0xFFF3F5FA),
         tintAlphaOverride = 0.84f,
-        frostStrength = 0.94f,
+        frostStrength = 0.34f,
         refractionStrength = 1.05f
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -3658,7 +3658,7 @@ private fun WeatherWidgetCard(modifier: Modifier) {
         cornerRadiusDp = 24f,
         tintOverride = Color(0xFF1D62B8),
         tintAlphaOverride = 0.56f,
-        frostStrength = 0.88f,
+        frostStrength = 0.28f,
         refractionStrength = 1.05f
     ) {
         Box(
@@ -3756,7 +3756,7 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
         cornerRadiusDp = 24f,
         tintOverride = Color(0xFFFAFAFD),
         tintAlphaOverride = 0.84f,
-        frostStrength = 0.94f,
+        frostStrength = 0.34f,
         refractionStrength = 1.0f
     ) {
         Box(
@@ -5671,7 +5671,7 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                                 cornerRadiusDp = 24f,
                                 tintOverride = Color(0xFF1A1D26),
                                 tintAlphaOverride = 0.46f,
-                                frostStrength = 0.90f
+                                frostStrength = 0.30f
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
@@ -6112,7 +6112,7 @@ private fun ControlCentreScreen(
                     cornerRadiusDp = 28f,
                     tintOverride = Color(0xFF181C26),
                     tintAlphaOverride = 0.52f,
-                    frostStrength = 0.92f
+                    frostStrength = 0.32f
                 ) {
                     Column(
                         Modifier.fillMaxSize().padding(13.dp),
@@ -6190,7 +6190,7 @@ private fun ControlCentreScreen(
                     cornerRadiusDp = 28f,
                     tintOverride = Color(0xFF181C26),
                     tintAlphaOverride = 0.52f,
-                    frostStrength = 0.92f
+                    frostStrength = 0.32f
                 ) {
                     Column(
                         Modifier.fillMaxSize().padding(14.dp),
@@ -6314,7 +6314,7 @@ private fun ControlCentreScreen(
                         cornerRadiusDp = 34f,
                         tintOverride = if (focusEnabled) Color.White else Color(0xFF181C26),
                         tintAlphaOverride = if (focusEnabled) 0.90f else 0.52f,
-                        frostStrength = 0.92f
+                        frostStrength = 0.32f
                     ) {
                         Row(
                             Modifier.fillMaxSize().padding(horizontal = 14.dp),
@@ -6421,7 +6421,7 @@ private fun ControlCentreScreen(
                     cornerRadiusDp = 28f,
                     tintOverride = if (torchEnabled) Color.White else Color(0xFF181C26),
                     tintAlphaOverride = if (torchEnabled) 0.90f else 0.52f,
-                    frostStrength = 0.92f
+                    frostStrength = 0.32f
                 ) {
                     Column(
                         Modifier.fillMaxSize().padding(15.dp),
@@ -6642,9 +6642,10 @@ private fun IOS27GlassToggleButton(
         shape = CircleShape,
         dockStyle = true,
         cornerRadiusDp = 36f,
-        tintOverride = if (active) Color.White else Color(0xFF141822),
-        tintAlphaOverride = if (active) 0.90f else 0.42f,
-        frostStrength = 0.90f
+        tintOverride = if (active) Color.White else Color(0xFF101624),
+        tintAlphaOverride = if (active) 0.86f else 0.26f,
+        frostStrength = 0.30f,
+        refractionStrength = 1.32f
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
@@ -6693,9 +6694,10 @@ private fun IOS27VerticalGlassSlider(
         shape = RoundedCornerShape(28.dp),
         dockStyle = true,
         cornerRadiusDp = 28f,
-        tintOverride = Color(0xFF181C26),
-        tintAlphaOverride = 0.54f,
-        frostStrength = 0.92f
+        tintOverride = Color(0xFF101624),
+        tintAlphaOverride = 0.30f,
+        frostStrength = 0.32f,
+        refractionStrength = 1.32f
     ) {
         Box(Modifier.fillMaxSize()) {
             Box(

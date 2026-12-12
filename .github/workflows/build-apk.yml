@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.6.0: 1:1 finger-tracked gestures, icon-origin app launch zoom, full tactile haptics, tilt-reactive zero-recomposition Liquid Glass, 120Hz pager depth & parallax, and the new Living Glass Widget Deck (Pulse Keys synth, Lumina Orb, Hydra Glass, Focus Ring)."
+        default: "Wippix Launcher 0.6.1: True 3D Snell's Law Liquid Glass engine across Dock, Control Centre, Notification Centre, Search pill, and Widgets + upgraded 3D WebGL2 lens-test lab."
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.0-build-${{ github.run_number }}
-          name: Wippix Launcher 0.6.0 (build ${{ github.run_number }})
+          tag_name: v0.6.1-build-${{ github.run_number }}
+          name: Wippix Launcher 0.6.1 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.6.0: 1:1 finger-tracked gestures, icon-origin app launch zoom, full tactile haptics, tilt-reactive zero-recomposition Liquid Glass, 120Hz pager depth & parallax, and the new Living Glass Widget Deck (Pulse Keys synth, Lumina Orb, Hydra Glass, Focus Ring).' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.6.1: True 3D Snell''s Law Liquid Glass engine across Dock, Control Centre, Notification Centre, Search pill, and Widgets + upgraded 3D WebGL2 lens-test lab.' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

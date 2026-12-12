@@ -156,13 +156,13 @@ internal object LiquidGlassBackdropStore {
 }
 
 /**
- * Authentic iOS 26/27 Liquid Glass AGSL RuntimeShader (Android 13+ / API 33+).
+ * True 3D Snell's Law Liquid Glass AGSL RuntimeShader (Android 13+ / API 33+).
  * Combines:
- * 1. Frosted multi-pass backdrop blur with Apple-style vibrancy saturation lift.
- * 2. Curved glass meniscus lens refraction using a continuous rounded-box SDF.
- * 3. Subtle chromatic dispersion (RGB spectral split) along the curved rim.
- * 4. Dual-light specular rim (top-left primary catchlight + bottom-right bounce).
- * 5. Adaptive inner luminance so icons & text stay crystal clear on any wallpaper.
+ * 1. Continuous rounded-box SDF with a true 3D convex meniscus dome normal (float3).
+ * 2. Physical 3D Snell's Law ray refraction with separate R/G/B IOR chromatic dispersion.
+ * 3. Subtle center barrel magnification + crystal vibrancy (no milky grey washout).
+ * 4. Schlick Fresnel reflection + dual 3D Blinn-Phong studio specular catchlights (tilt-reactive).
+ * 5. Razor-crisp optical rim highlight + inner meniscus caustic glow.
  */
 internal val IOS27LiquidGlassShaderSource = """
     uniform shader frostedBackdrop;
@@ -183,6 +183,13 @@ internal val IOS27LiquidGlassShaderSource = """
         return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
     }
 
+    float3 snellRefract(float3 I, float3 N, float eta) {
+        float cosi = dot(N, I);
+        float k = 1.0 - eta * eta * (1.0 - cosi * cosi);
+        if (k < 0.0) return float3(0.0, 0.0, -1.0);
+        return eta * I - (eta * cosi + sqrt(k)) * N;
+    }
+
     half3 boostVibrancy(half3 c, float sat) {
         float luma = dot(float3(c), float3(0.2126, 0.7152, 0.0722));
         float3 boosted = mix(float3(luma), float3(c), sat);
@@ -199,76 +206,106 @@ internal val IOS27LiquidGlassShaderSource = """
         float aa = max(1.0, density * 0.6);
         float inside = 1.0 - smoothstep(-aa, aa, d);
 
-        // Compute outward normal from SDF
+        // Exact analytical 2D outward normal from rounded-box SDF
         float2 q = abs(centered) - halfSize + r;
         float2 outsideCorner = max(q, float2(0.0));
-        float2 grad;
+        float2 grad2D;
         if (length(outsideCorner) > 0.001) {
-            grad = normalize(outsideCorner) * sign(centered);
+            grad2D = normalize(outsideCorner) * sign(centered);
         } else if (q.x > q.y) {
-            grad = float2(sign(centered.x), 0.0);
+            grad2D = float2(sign(centered.x), 0.0);
         } else {
-            grad = float2(0.0, sign(centered.y));
+            grad2D = float2(0.0, sign(centered.y));
         }
-        float2 normal = normalize(grad + float2(0.00001));
+        float2 normal2D = normalize(grad2D + float2(0.00001));
 
-        // Curved glass meniscus zone around perimeter
+        // True 3D convex glass dome heightfield near perimeter (meniscus bevel)
         float edgeDepth = max(-d, 0.0);
-        float meniscusWidth = clamp(minDim * 0.22, 10.0 * density, 26.0 * density);
-        float rimT = clamp(1.0 - edgeDepth / meniscusWidth, 0.0, 1.0);
-        float lensCurve = rimT * rimT * (3.0 - 2.0 * rimT);
+        float meniscusWidth = clamp(minDim * 0.36, 14.0 * density, 40.0 * density);
+        float t = clamp(edgeDepth / meniscusWidth, 0.0, 1.0);
+        float oneMinusT = 1.0 - t;
+        float domeSlope = oneMinusT * oneMinusT * (3.0 - 2.0 * oneMinusT);
+        float tiltAngle = domeSlope * 1.16;
+        float3 N = normalize(float3(normal2D * sin(tiltAngle), cos(tiltAngle)));
+        float3 V = float3(0.0, 0.0, 1.0);
 
-        // Convex lens displacement + chromatic dispersion near the curved edge
-        float refractPx = (8.0 * density) * refractionStrength * lensCurve;
+        // True 3D Snell's Law refraction with physical R/G/B prism dispersion
+        float refStr = clamp(refractionStrength, 0.35, 2.0);
+        float iorBase = 1.48;
+        float disp = 0.055 * refStr;
+        float3 refrR = snellRefract(-V, N, 1.0 / (iorBase - disp));
+        float3 refrG = snellRefract(-V, N, 1.0 / iorBase);
+        float3 refrB = snellRefract(-V, N, 1.0 / (iorBase + disp));
+
+        float thicknessPx = (24.0 * density) * refStr;
+        float2 offR = (refrR.xy / max(abs(refrR.z), 0.28)) * thicknessPx;
+        float2 offG = (refrG.xy / max(abs(refrG.z), 0.28)) * thicknessPx;
+        float2 offB = (refrB.xy / max(abs(refrB.z), 0.28)) * thicknessPx;
+
+        // Subtle center barrel magnification
+        float2 centerMag = -(centered / minDim) * (4.5 * density) * refStr;
         float2 screenCoord = origin + p;
-        float2 displaced = screenCoord - normal * refractPx;
-        float dispPx = (1.6 * density) * refractionStrength * lensCurve;
+        float2 posR = screenCoord + offR + centerMag;
+        float2 posG = screenCoord + offG + centerMag;
+        float2 posB = screenCoord + offB + centerMag;
 
-        // Blend between frosted blurred backdrop and sharp refracted edge for crisp glass optics
-        half3 frostC = frostedBackdrop.eval(displaced).rgb;
-        half3 sharpR = sharpBackdrop.eval(displaced + normal * dispPx).rgb;
-        half3 sharpG = sharpBackdrop.eval(displaced).rgb;
-        half3 sharpB = sharpBackdrop.eval(displaced - normal * dispPx).rgb;
-        half3 refractedSharp = half3(sharpR.r, sharpG.g, sharpB.b);
+        // Sample both sharp refracted optics and frosted backdrop
+        half3 sharpSpec = half3(
+            sharpBackdrop.eval(posR).r,
+            sharpBackdrop.eval(posG).g,
+            sharpBackdrop.eval(posB).b
+        );
+        half3 frostedSpec = half3(
+            frostedBackdrop.eval(posR).r,
+            frostedBackdrop.eval(posG).g,
+            frostedBackdrop.eval(posB).b
+        );
 
-        // Slight spectral shift on frosted layer too
-        half3 frostR = frostedBackdrop.eval(displaced + normal * (dispPx * 1.4)).rgb;
-        half3 frostB = frostedBackdrop.eval(displaced - normal * (dispPx * 1.4)).rgb;
-        half3 frostedSpec = half3(frostR.r, frostC.g, frostB.b);
+        // Keep curved meniscus crystal-sharp while center obeys frostAmount (Clear Crystal vs Frosted Silk)
+        float effectiveFrost = clamp(frostAmount * (1.0 - domeSlope * 0.62), 0.0, 0.92);
+        half3 baseGlass = mix(sharpSpec, frostedSpec, effectiveFrost);
 
-        float edgeClarity = lensCurve * 0.26 * refractionStrength;
-        half3 baseGlass = mix(frostedSpec, refractedSharp, clamp(1.0 - frostAmount + edgeClarity, 0.0, 0.65));
+        // Apple Vibrancy lift (vivid, luminous — never muddy grey)
+        baseGlass = boostVibrancy(baseGlass, mix(1.26, 1.38, effectiveFrost));
 
-        // Apple Vibrancy lift + subtle tonal contrast
-        baseGlass = boostVibrancy(baseGlass, 1.24);
-
-        // Adaptive luminance veil (keeps dark wallpapers luminous & bright wallpapers crisp)
-        float luma = dot(float3(baseGlass), float3(0.2126, 0.7152, 0.0722));
-        float adaptiveLift = mix(0.16, 0.07, clamp(luma, 0.0, 1.0));
+        // Restrained crystal tint (preserves dark smoked glass & bright clear glass)
         half3 tint = half3(tintColor.x, tintColor.y, tintColor.z);
-        float bodyMix = clamp(tintAlpha * glassOpacity, 0.0, 0.85);
+        float tintLuma = dot(float3(tint), float3(0.2126, 0.7152, 0.0722));
+        float isDarkTint = 1.0 - smoothstep(0.25, 0.55, tintLuma);
+        float bodyMix = clamp(tintAlpha * glassOpacity, 0.0, 0.88);
         half3 color = mix(baseGlass, tint, bodyMix);
-        color += half3(adaptiveLift) * glassOpacity;
 
-        // Soft top-to-bottom internal glass gradient (overhead studio light)
-        float ny = p.y / max(resolution.y, 1.0);
-        float topSheen = (1.0 - smoothstep(0.0, 0.45, ny)) * 0.09 * glassOpacity;
-        float bottomDepth = smoothstep(0.65, 1.0, ny) * 0.06;
-        color += half3(1.0, 1.0, 1.0) * topSheen;
-        color -= half3(0.08, 0.09, 0.11) * bottomDepth;
+        // Physically-based Schlick Fresnel reflection
+        float ndotv = max(dot(N, V), 0.0);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 3.6);
+        color += half3(0.92, 0.97, 1.0) * fresnel * mix(0.30, 0.20, isDarkTint) * glassOpacity;
 
-        // Specular rim highlight (iOS 26/27 signature diagonal light catch, shifts live with device tilt)
+        // Dual 3D Blinn-Phong studio specular catchlights (shift live with device tilt)
+        float2 primary2D = normalize(lightDir + float2(0.0001, -0.0001));
+        float3 L1 = normalize(float3(primary2D.x, primary2D.y, 0.65));
+        float3 L2 = normalize(float3(-primary2D.x * 0.85, -primary2D.y * 0.85, 0.55));
+        float3 H1 = normalize(L1 + V);
+        float3 H2 = normalize(L2 + V);
+        float spec1 = pow(max(dot(N, H1), 0.0), 42.0);
+        float spec2 = pow(max(dot(N, H2), 0.0), 34.0);
+        color += half3(1.0, 0.99, 0.98) * (spec1 * 0.74 + spec2 * 0.30);
+
+        // Razor-crisp optical rim catchlight right on the curved lip
         float rimBand = (1.0 - smoothstep(0.0, 2.2 * density, edgeDepth)) * inside;
-        float2 primaryLight = normalize(lightDir + float2(0.0001, -0.0001));
-        float topLeftLight = max(0.0, dot(normal, primaryLight));
-        float bottomRightLight = max(0.0, dot(normal, -primaryLight));
-        float specular = pow(topLeftLight, 2.2) * 0.74 + pow(bottomRightLight, 2.6) * 0.38 + 0.14;
-        color += half3(1.0, 0.99, 0.98) * rimBand * specular;
+        float topLeftLight = max(0.0, dot(normal2D, primary2D));
+        float bottomRightLight = max(0.0, dot(normal2D, -primary2D));
+        float rimSpec = pow(topLeftLight, 2.2) * 0.92 + pow(bottomRightLight, 2.8) * 0.44 + 0.12;
+        color += half3(1.0, 0.99, 1.0) * rimBand * rimSpec;
 
-        // Subtle inner caustic glow just inside the meniscus
-        float causticCenter = 3.2 * density;
-        float caustic = exp(-pow((edgeDepth - causticCenter) / (2.4 * density), 2.0)) * inside;
-        color += mix(half3(0.85, 0.92, 1.0), tint, 0.4) * caustic * (0.12 + 0.14 * topLeftLight);
+        // Inner caustic glow just inside the meniscus
+        float causticCenter = 3.8 * density;
+        float caustic = exp(-pow((edgeDepth - causticCenter) / (2.8 * density), 2.0)) * inside;
+        color += mix(half3(0.76, 0.92, 1.0), tint, 0.25) * caustic * (0.14 + 0.22 * topLeftLight);
+
+        // Soft top studio reflection sheen across flat center
+        float ny = p.y / max(resolution.y, 1.0);
+        float topSheen = (1.0 - smoothstep(0.0, 0.45, ny)) * (1.0 - domeSlope) * mix(0.075, 0.035, isDarkTint) * glassOpacity;
+        color += half3(1.0, 1.0, 1.0) * topSheen;
 
         return half4(clamp(color, half3(0.0), half3(1.0)), inside);
     }
@@ -302,8 +339,8 @@ internal fun LiquidGlassPanel(
     cornerRadiusDp: Float = 22f,
     tintOverride: Color? = null,
     tintAlphaOverride: Float? = null,
-    frostStrength: Float = 0.88f,
-    refractionStrength: Float = 1f,
+    frostStrength: Float = 0.28f,
+    refractionStrength: Float = 1.25f,
     content: @Composable BoxScope.() -> Unit
 ) {
     val context = LocalContext.current
@@ -323,9 +360,14 @@ internal fun LiquidGlassPanel(
         else -> Color(0xFFF2F7FF)
     }
     val effectiveTintAlpha = tintAlphaOverride ?: when (glassTintPref) {
-        "clear" -> if (dockStyle) 0.14f else 0.11f
-        "frosted" -> if (dockStyle) 0.28f else 0.22f
-        else -> if (dockStyle) 0.18f else 0.14f
+        "clear" -> if (dockStyle) 0.08f else 0.07f
+        "frosted" -> if (dockStyle) 0.20f else 0.17f
+        else -> if (dockStyle) 0.11f else 0.09f
+    }
+    val effectiveFrost = when (glassTintPref) {
+        "clear" -> (frostStrength * 0.45f).coerceIn(0.08f, 0.35f)
+        "frosted" -> frostStrength.coerceAtLeast(0.68f)
+        else -> frostStrength.coerceIn(0.14f, 0.58f)
     }
 
     val backdropCache = remember(wallpaper) {
@@ -440,8 +482,8 @@ internal fun LiquidGlassPanel(
                 runtimeShader.setFloatUniform("cornerRadius", radiusPx)
                 runtimeShader.setFloatUniform("density", context.resources.displayMetrics.density)
                 runtimeShader.setFloatUniform("glassOpacity", glassOpacity)
-                runtimeShader.setFloatUniform("refractionStrength", if (dockStyle) refractionStrength else refractionStrength * 0.85f)
-                runtimeShader.setFloatUniform("frostAmount", frostStrength)
+                runtimeShader.setFloatUniform("refractionStrength", if (dockStyle) refractionStrength else refractionStrength * 0.92f)
+                runtimeShader.setFloatUniform("frostAmount", effectiveFrost)
                 runtimeShader.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
                 runtimeShader.setFloatUniform("tintAlpha", effectiveTintAlpha)
                 runtimeShader.setFloatUniform(
