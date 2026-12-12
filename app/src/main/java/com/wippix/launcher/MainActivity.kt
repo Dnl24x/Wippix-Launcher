@@ -6627,6 +6627,17 @@ private fun DockSettingsScreen(
     }
 }
 
+private data class IslandPresetOption(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val w: Float,
+    val h: Float,
+    val expW: Float,
+    val expH: Float,
+    val yDp: Float?
+)
+
 @Composable
 private fun DynamicIslandSettingsScreen(
     enabled: Boolean, islandWidthDp: Float, islandHeightDp: Float,
@@ -6773,16 +6784,6 @@ private fun DynamicIslandSettingsScreen(
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("STYLE PRESETS", color = secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                data class IslandPresetOption(
-                    val id: String,
-                    val title: String,
-                    val subtitle: String,
-                    val w: Float,
-                    val h: Float,
-                    val expW: Float,
-                    val expH: Float,
-                    val yDp: Float?
-                )
                 listOf(
                     IslandPresetOption(
                         WippixIslandOverlayService.PRESET_IPHONE_18_PRO,
