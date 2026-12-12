@@ -176,6 +176,7 @@ internal val IOS27LiquidGlassShaderSource = """
     uniform float frostAmount;
     uniform float3 tintColor;
     uniform float tintAlpha;
+    uniform float2 lightDir;
 
     float roundedBoxSDF(float2 p, float2 halfSize, float radius) {
         float2 q = abs(p) - halfSize + radius;
@@ -256,11 +257,12 @@ internal val IOS27LiquidGlassShaderSource = """
         color += half3(1.0, 1.0, 1.0) * topSheen;
         color -= half3(0.08, 0.09, 0.11) * bottomDepth;
 
-        // Specular rim highlight (iOS 26/27 signature diagonal light catch: top-left & bottom-right)
+        // Specular rim highlight (iOS 26/27 signature diagonal light catch, shifts live with device tilt)
         float rimBand = (1.0 - smoothstep(0.0, 2.2 * density, edgeDepth)) * inside;
-        float topLeftLight = max(0.0, dot(normal, normalize(float2(-0.62, -0.78))));
-        float bottomRightLight = max(0.0, dot(normal, normalize(float2(0.62, 0.78))));
-        float specular = pow(topLeftLight, 2.2) * 0.72 + pow(bottomRightLight, 2.6) * 0.36 + 0.14;
+        float2 primaryLight = normalize(lightDir + float2(0.0001, -0.0001));
+        float topLeftLight = max(0.0, dot(normal, primaryLight));
+        float bottomRightLight = max(0.0, dot(normal, -primaryLight));
+        float specular = pow(topLeftLight, 2.2) * 0.74 + pow(bottomRightLight, 2.6) * 0.38 + 0.14;
         color += half3(1.0, 0.99, 0.98) * rimBand * specular;
 
         // Subtle inner caustic glow just inside the meniscus
@@ -284,10 +286,13 @@ private fun buildWallpaperCropMatrix(bitmap: Bitmap, screenW: Float, screenH: Fl
     }
 }
 
+private class GlassOriginHolder(var value: Offset = Offset.Zero)
+
 /**
  * Unified iOS 27 Liquid Glass surface used across the entire launcher.
  * Properly wraps its content height/width (fixing Popup/Dialog stretching) while
- * rendering true frosted backdrop blur + curved-rim refraction + specular highlights.
+ * rendering true frosted backdrop blur + curved-rim refraction + live tilt-reactive specular highlights
+ * with zero recompositions during motion.
  */
 @Composable
 internal fun LiquidGlassPanel(
@@ -303,7 +308,8 @@ internal fun LiquidGlassPanel(
 ) {
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    val tilt = LocalWippixTilt.current
+    val originHolder = remember { GlassOriginHolder() }
     val glassPrefs = remember(context) {
         context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
     }
@@ -424,8 +430,9 @@ internal fun LiquidGlassPanel(
         Canvas(
             Modifier
                 .matchParentSize()
-                .onGloballyPositioned { origin = it.positionInRoot() }
+                .onGloballyPositioned { originHolder.value = it.positionInRoot() }
         ) {
+            val origin = originHolder.value
             val radiusPx = cornerRadiusDp.dp.toPx().coerceIn(0f, min(size.width, size.height) / 2f)
             if (runtimeShader != null && Build.VERSION.SDK_INT >= 33) {
                 runtimeShader.setFloatUniform("resolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
@@ -437,6 +444,11 @@ internal fun LiquidGlassPanel(
                 runtimeShader.setFloatUniform("frostAmount", frostStrength)
                 runtimeShader.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
                 runtimeShader.setFloatUniform("tintAlpha", effectiveTintAlpha)
+                runtimeShader.setFloatUniform(
+                    "lightDir",
+                    (-0.62f + tilt.x * 0.45f).coerceIn(-0.98f, 0.98f),
+                    (-0.78f + tilt.y * 0.36f).coerceIn(-0.98f, 0.98f)
+                )
                 drawPaint.shader = runtimeShader
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(

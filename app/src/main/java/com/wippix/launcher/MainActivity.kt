@@ -62,12 +62,16 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -126,6 +130,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.text.TextStyle
@@ -485,19 +490,8 @@ class MainActivity : ComponentActivity() {
                 onPickWallpaper = ::pickWallpaper,
                 onResetWallpaper = ::resetWallpaper,
                 onApplyLockScreenWallpaper = ::applyLockScreenWallpaper,
-                onLaunch = { packageName ->
-                    packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
-                        runCatching {
-                            startActivity(
-                                launchIntent,
-                                android.app.ActivityOptions.makeCustomAnimation(
-                                    this,
-                                    android.R.anim.fade_in,
-                                    android.R.anim.fade_out
-                                ).toBundle()
-                            )
-                        }
-                    }
+                onLaunch = { packageName, sourceBounds ->
+                    launchAppFromBounds(this, packageName, sourceBounds)
                 }
             )
         }
@@ -1304,7 +1298,7 @@ private fun WippixLauncher(
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
     onApplyLockScreenWallpaper: () -> Unit,
-    onLaunch: (String) -> Unit
+    onLaunch: (String, androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
     var showLibrary by remember { mutableStateOf(false) }
     var showSpotlight by remember { mutableStateOf(false) }
@@ -1333,7 +1327,7 @@ private fun WippixLauncher(
         val packageName = pendingCredentialPackage
         pendingCredentialPackage = null
         if (result.resultCode == android.app.Activity.RESULT_OK && packageName != null) {
-            onLaunch(packageName)
+            onLaunch(packageName, null)
         }
     }
 
@@ -1360,9 +1354,9 @@ private fun WippixLauncher(
         }
     }
 
-    fun launchFromLauncher(packageName: String) {
+    fun launchFromLauncher(packageName: String, sourceBounds: androidx.compose.ui.geometry.Rect? = null) {
         if (packageName !in protectedAppPackages) {
-            onLaunch(packageName)
+            onLaunch(packageName, sourceBounds)
             return
         }
         val appLabel = apps.firstOrNull { it.packageName == packageName }?.label ?: packageName
@@ -1394,7 +1388,7 @@ private fun WippixLauncher(
                     override fun onAuthenticationSucceeded(
                         result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult
                     ) {
-                        onLaunch(packageName)
+                        onLaunch(packageName, sourceBounds)
                     }
                 }
             )
@@ -1414,7 +1408,7 @@ private fun WippixLauncher(
                         override fun onAuthenticationSucceeded(
                             result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult
                         ) {
-                            onLaunch(packageName)
+                            onLaunch(packageName, sourceBounds)
                         }
                     }
                 )
@@ -1450,25 +1444,72 @@ private fun WippixLauncher(
         }
     }
 
+    val view = LocalView.current
+    val tiltState = rememberDeviceTiltState(enabled = !reduceMotionSetting)
+    var wallpaperParallaxPages by remember { mutableFloatStateOf(0f) }
+    var liveSpotlightDrag by remember { mutableFloatStateOf(0f) }
+    var liveControlCentreDrag by remember { mutableFloatStateOf(0f) }
+    var liveLibraryDrag by remember { mutableFloatStateOf(0f) }
+    var liveNotificationDrag by remember { mutableFloatStateOf(0f) }
+
+    val activeOverlayScreen = when {
+        showDynamicIslandSettings -> "island"
+        showDockSettings -> "dock-settings"
+        showLockScreenSettings -> "lock-screen"
+        showSettings -> "settings"
+        showCustomizeIcons -> "customize-icons"
+        else -> null
+    }
+    val activeScreen = when {
+        showSpotlight -> "spotlight"
+        activeOverlayScreen != null -> activeOverlayScreen
+        showLibrary -> "library"
+        else -> "home"
+    }
+
+    val targetOverlayDepth = when {
+        showControlCentre || showNotificationCentre || showSpotlight || showLibrary || activeOverlayScreen != null -> 1f
+        else -> maxOf(liveSpotlightDrag, liveControlCentreDrag, liveLibraryDrag, liveNotificationDrag).coerceIn(0f, 1f)
+    }
+    val smoothOverlayDepth by animateFloatAsState(
+        targetValue = targetOverlayDepth,
+        animationSpec = if (reduceMotionSetting) tween(1) else WippixSprings.sheet(),
+        label = "wippix-overlay-depth"
+    )
+    val effectiveDepth = maxOf(
+        smoothOverlayDepth,
+        maxOf(liveSpotlightDrag, liveControlCentreDrag, liveLibraryDrag, liveNotificationDrag)
+    ).coerceIn(0f, 1f)
+    val smoothBlurDp by animateDpAsState(
+        targetValue = if (reduceMotionSetting) 0.dp else (effectiveDepth * 18f).dp,
+        animationSpec = if (reduceMotionSetting) tween(1) else WippixSprings.sheet(),
+        label = "wippix-blur-dp"
+    )
+
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
-            Image(bitmap = wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize().blur(if (showControlCentre) 18.dp else 0.dp),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            val tilt = tiltState.value
+            Image(
+                bitmap = wallpaper,
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val depthScale = 1.07f + effectiveDepth * 0.05f
+                        scaleX = depthScale
+                        scaleY = depthScale
+                        translationX = (-wallpaperParallaxPages * 18.dp.toPx()).coerceIn(-48.dp.toPx(), 48.dp.toPx()) +
+                            (if (reduceMotionSetting) 0f else tilt.x * 7.dp.toPx())
+                        translationY = if (reduceMotionSetting) 0f else tilt.y * 5.dp.toPx()
+                    }
+                    .blur(smoothBlurDp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color(0x16000000), 0.45f to Color(0x08000000), 1f to Color(0x44000000)
         )))
 
-        val activeScreen = when {
-            showSpotlight -> "spotlight"
-            showDynamicIslandSettings -> "island"
-            showDockSettings -> "dock-settings"
-            showLockScreenSettings -> "lock-screen"
-            showSettings -> "settings"
-            showCustomizeIcons -> "customize-icons"
-            showLibrary -> "library"
-            else -> "home"
-        }
         DisposableEffect(activeScreen, iosStatusBarEnabled, setupRequired, showUpdateWelcome, context) {
             val activity = context as? ComponentActivity
             val controller = activity?.window?.let {
@@ -1511,98 +1552,114 @@ private fun WippixLauncher(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
             LocalWippixSettingsDark provides settingsDark,
-            LocalWippixReduceMotion provides reduceMotionSetting
+            LocalWippixReduceMotion provides reduceMotionSetting,
+            LocalWippixTilt provides tiltState.value
         ) {
-        AnimatedContent(
-            modifier = Modifier.blur(if (showControlCentre) 18.dp else 0.dp),
-            targetState = activeScreen,
-            transitionSpec = {
-                if (reduceMotionSetting) {
-                    fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                } else {
-                    (fadeIn(tween((190 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
-                        scaleIn(initialScale = 0.975f, animationSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = 0.88f, stiffness = 430f / animationSpeedSetting
-                        ))) togetherWith
-                        (fadeOut(tween((145 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) +
-                            scaleOut(targetScale = 0.99f, animationSpec = tween((170 * animationSpeedSetting).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)))
+        // Persistent Home Screen base layer: NEVER torn down when opening overlays,
+        // scaling and blurring smoothly in real time with finger drag & spring physics!
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val homeScale = 1f - effectiveDepth * 0.065f
+                    scaleX = homeScale
+                    scaleY = homeScale
+                    alpha = (1f - effectiveDepth * 0.35f).coerceIn(0.35f, 1f)
                 }
-            },
-            label = "liquid-glass-screen-transitions"
-        ) { screen ->
-            when (screen) {
-                "spotlight" -> SpotlightSearchScreen(apps, { packageName -> launchFromLauncher(packageName) },
+                .blur(if (reduceMotionSetting) 0.dp else (effectiveDepth * 14f).dp)
+        ) {
+            IOSHomeScreen(
+                apps = apps,
+                onLaunch = { packageName, sourceBounds -> launchFromLauncher(packageName, sourceBounds) },
+                protectedAppPackages = protectedAppPackages,
+                onAppProtectionChanged = { packageName, protect ->
+                    updateAppProtection(packageName, protect)
+                },
+                onOpenLibrary = { showLibrary = true },
+                onOpenSpotlight = { showSpotlight = true },
+                onOpenSettings = { showSettings = true },
+                onOpenCustomizeIcons = { showCustomizeIcons = true },
+                onOpenControlCentre = { showControlCentre = true },
+                onSpotlightDragProgress = { liveSpotlightDrag = it },
+                onControlCentreDragProgress = { liveControlCentreDrag = it },
+                onLibraryDragProgress = { liveLibraryDrag = it },
+                onWallpaperParallax = { wallpaperParallaxPages = it },
+                dynamicIslandEnabled = dynamicIslandEnabled,
+                useIosStatusBar = iosStatusBarEnabled,
+                islandNotificationTitle = islandNotificationTitle,
+                islandNotificationText = islandNotificationText,
+                islandMediaTitle = islandMediaTitle,
+                islandMediaArtist = islandMediaArtist,
+                islandMediaPackage = islandMediaPackage,
+                islandMediaPlaying = islandMediaPlaying,
+                islandWidthDp = islandWidthDp,
+                islandHeightDp = islandHeightDp,
+                islandExpandedWidthDp = islandExpandedWidthDp,
+                islandExpandedHeightDp = islandExpandedHeightDp,
+                islandOffsetXDp = islandOffsetXDp,
+                islandOffsetYDp = islandOffsetYDp,
+                appOrder = appOrder,
+                dockPackages = dockPackages,
+                homeFolders = homeFolders,
+                homePageCount = homePageCount,
+                homePageAssignments = homePageAssignments,
+                homeWidgetHeightDp = homeWidgetHeightDp,
+                appWidgetHost = appWidgetHost,
+                homeWidgetIds = homeWidgetIds,
+                onAddWidget = onAddWidget,
+                onRemoveWidget = onRemoveWidget,
+                onWidgetOrderChanged = onWidgetOrderChanged,
+                onAppOrderChanged = onAppOrderChanged,
+                onDockPackagesChanged = onDockPackagesChanged,
+                onHomeFoldersChanged = onHomeFoldersChanged,
+                onHomePageCountChanged = onHomePageCountChanged,
+                onHomePageAssignmentsChanged = onHomePageAssignmentsChanged
+            )
+        }
+
+        // Interactive Spotlight overlay (tracks finger drag live + spring settle)
+        AnimatedVisibility(
+            visible = showSpotlight || liveSpotlightDrag > 0.02f,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.96f, animationSpec = WippixSprings.sheet()),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = WippixSprings.sheet())
+        ) {
+            val dragAlpha = if (showSpotlight) 1f else liveSpotlightDrag.coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = dragAlpha
+                        translationY = (1f - dragAlpha) * (-36.dp.toPx())
+                    }
+            ) {
+                SpotlightSearchScreen(
+                    apps,
+                    { packageName -> launchFromLauncher(packageName, null) },
                     onAppInfo = { packageName -> runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$packageName") }) } },
-                    onClose = { showSpotlight = false }, onOpenSettings = { showSpotlight = false; showSettings = true })
-                "island" -> DynamicIslandSettingsScreen(
-                    enabled = dynamicIslandEnabled,
-                    islandWidthDp = islandWidthDp,
-                    islandHeightDp = islandHeightDp,
-                    islandExpandedWidthDp = islandExpandedWidthDp,
-                    islandExpandedHeightDp = islandExpandedHeightDp,
-                    islandOffsetXDp = islandOffsetXDp,
-                    islandOffsetYDp = islandOffsetYDp,
-                    onEnabledChange = onDynamicIslandChanged,
-                    onSizeChange = onIslandSizeChanged,
-                    onExpandedSizeChange = onIslandExpandedSizeChanged,
-                    onPositionChange = onIslandPositionChanged,
-                    onBack = { showDynamicIslandSettings = false }
+                    onClose = { showSpotlight = false; liveSpotlightDrag = 0f },
+                    onOpenSettings = { showSpotlight = false; liveSpotlightDrag = 0f; showSettings = true }
                 )
-                "dock-settings" -> DockSettingsScreen(
+            }
+        }
+
+        // Interactive App Library overlay (slides up smoothly from bottom with finger drag)
+        AnimatedVisibility(
+            visible = showLibrary || liveLibraryDrag > 0.02f,
+            enter = fadeIn(tween(160)) + slideInVertically(animationSpec = WippixSprings.sheet()) { it / 6 },
+            exit = fadeOut(tween(140)) + slideOutVertically(animationSpec = WippixSprings.sheet()) { it / 6 }
+        ) {
+            val dragAlpha = if (showLibrary) 1f else liveLibraryDrag.coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = dragAlpha
+                        translationY = (1f - dragAlpha) * 64.dp.toPx()
+                    }
+            ) {
+                AppLibrary(
                     apps = apps,
-                    selectedPackages = dockPackages,
-                    onSelectionChanged = onDockPackagesChanged,
-                    onBack = { showDockSettings = false }
-                )
-                "lock-screen" -> LockScreenCustomizer(
-                    wallpaper = wallpaper,
-                    onPickWallpaper = onPickWallpaper,
-                    onBack = { showLockScreenSettings = false }
-                )
-                "customize-icons" -> CustomizeIconsScreen(
-                    apps = apps,
-                    customIconUris = customIconUris,
-                    iconAppearance = iconAppearance,
-                    onIconAppearanceChanged = onIconAppearanceChanged,
-                    onCustomIconUriChanged = onCustomIconUriChanged,
-                    onBack = { showCustomizeIcons = false }
-                )
-                "settings" -> SettingsScreen(
-                    apps = apps,
-                    dockPackages = dockPackages,
-                    homeWidgetHeightDp = homeWidgetHeightDp,
-                    onWidgetHeightChanged = onWidgetHeightChanged,
-                    onOpenDockSettings = { showDockSettings = true },
-                    onOpenLockScreenSettings = { showLockScreenSettings = true },
-                    iconAppearance = iconAppearance,
-                    onIconAppearanceChanged = onIconAppearanceChanged,
-                    settingsTheme = settingsTheme,
-                    onSettingsThemeChanged = onSettingsThemeChanged,
-                    onMotionSettingsChanged = { reduce, speed ->
-                        reduceMotionSetting = reduce
-                        animationSpeedSetting = speed
-                    },
-                    appVersion = appVersion,
-                    updateState = updateState,
-                    dynamicIslandEnabled = dynamicIslandEnabled,
-                    iosStatusBarEnabled = iosStatusBarEnabled,
-                    onIosStatusBarEnabledChanged = { enabled ->
-                        iosStatusBarEnabled = enabled
-                        animationPrefs.edit().putBoolean("ios_status_bar_enabled", enabled).apply()
-                    },
-                    onBack = { showSettings = false },
-                    onOpenDynamicIsland = { showDynamicIslandSettings = true },
-                    onCheckUpdates = onCheckUpdates,
-                    onDownloadUpdate = onDownloadUpdate,
-                    onInstallUpdate = onInstallUpdate,
-                    onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
-                    onPickWallpaper = onPickWallpaper,
-                    onResetWallpaper = onResetWallpaper,
-                    onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
-                )
-                "library" -> AppLibrary(
-                    apps = apps,
-                    onLaunch = { packageName -> launchFromLauncher(packageName) },
+                    onLaunch = { packageName -> launchFromLauncher(packageName, null) },
                     protectedAppPackages = protectedAppPackages,
                     onAppProtectionChanged = { packageName, protect ->
                         updateAppProtection(packageName, protect)
@@ -1614,95 +1671,184 @@ private fun WippixLauncher(
                             })
                         }
                     },
-                    onOpenSettings = { showLibrary = false; showSettings = true },
-                    onClose = { showLibrary = false }
-                )
-                else -> IOSHomeScreen(
-                    apps = apps,
-                    onLaunch = { packageName -> launchFromLauncher(packageName) },
-                    protectedAppPackages = protectedAppPackages,
-                    onAppProtectionChanged = { packageName, protect ->
-                        updateAppProtection(packageName, protect)
-                    },
-                    onOpenLibrary = { showLibrary = true },
-                    onOpenSpotlight = { showSpotlight = true },
-                    onOpenSettings = { showSettings = true },
-                    onOpenCustomizeIcons = { showCustomizeIcons = true },
-                    onOpenControlCentre = { showControlCentre = true },
-                    dynamicIslandEnabled = dynamicIslandEnabled,
-                    useIosStatusBar = iosStatusBarEnabled,
-                    islandNotificationTitle = islandNotificationTitle,
-                    islandNotificationText = islandNotificationText,
-                    islandMediaTitle = islandMediaTitle,
-                    islandMediaArtist = islandMediaArtist,
-                    islandMediaPackage = islandMediaPackage,
-                    islandMediaPlaying = islandMediaPlaying,
-                    islandWidthDp = islandWidthDp,
-                    islandHeightDp = islandHeightDp,
-                    islandExpandedWidthDp = islandExpandedWidthDp,
-                    islandExpandedHeightDp = islandExpandedHeightDp,
-                    islandOffsetXDp = islandOffsetXDp,
-                    islandOffsetYDp = islandOffsetYDp,
-                    appOrder = appOrder,
-                    dockPackages = dockPackages,
-                    homeFolders = homeFolders,
-                    homePageCount = homePageCount,
-                    homePageAssignments = homePageAssignments,
-                    homeWidgetHeightDp = homeWidgetHeightDp,
-                    appWidgetHost = appWidgetHost,
-                    homeWidgetIds = homeWidgetIds,
-                    onAddWidget = onAddWidget,
-                    onRemoveWidget = onRemoveWidget,
-                    onWidgetOrderChanged = onWidgetOrderChanged,
-                    onAppOrderChanged = onAppOrderChanged,
-                    onDockPackagesChanged = onDockPackagesChanged,
-                    onHomeFoldersChanged = onHomeFoldersChanged,
-                    onHomePageCountChanged = onHomePageCountChanged,
-                    onHomePageAssignmentsChanged = onHomePageAssignmentsChanged
+                    onOpenSettings = { showLibrary = false; liveLibraryDrag = 0f; showSettings = true },
+                    onClose = { showLibrary = false; liveLibraryDrag = 0f }
                 )
             }
         }
+
+        // Settings & customization sub-screens with spring transitions
         AnimatedVisibility(
-            visible = showControlCentre,
-            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                scaleIn(initialScale = 1.04f, animationSpec = tween(240, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                scaleOut(targetScale = 1.03f, animationSpec = tween(180, easing = FastOutSlowInEasing))
+            visible = activeOverlayScreen != null,
+            enter = if (reduceMotionSetting) fadeIn(tween(1)) else
+                fadeIn(tween(170)) + scaleIn(initialScale = 0.96f, animationSpec = WippixSprings.sheet()),
+            exit = if (reduceMotionSetting) fadeOut(tween(1)) else
+                fadeOut(tween(140)) + scaleOut(targetScale = 0.98f, animationSpec = WippixSprings.sheet())
         ) {
-            ControlCentreScreen(
-                mediaTitle = islandMediaTitle,
-                mediaArtist = islandMediaArtist,
-                mediaPackage = islandMediaPackage,
-                mediaPlaying = islandMediaPlaying,
-                onOpenMediaApp = { packageName -> launchFromLauncher(packageName) },
-                onOpenWippixSettings = { showControlCentre = false; showSettings = true },
-                onBack = { showControlCentre = false }
-            )
+            AnimatedContent(
+                targetState = activeOverlayScreen,
+                transitionSpec = {
+                    if (reduceMotionSetting) {
+                        fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                    } else {
+                        (fadeIn(tween((180 * animationSpeedSetting).toInt().coerceAtLeast(1))) +
+                            scaleIn(initialScale = 0.975f, animationSpec = WippixSprings.sheet())) togetherWith
+                            fadeOut(tween((130 * animationSpeedSetting).toInt().coerceAtLeast(1)))
+                    }
+                },
+                label = "liquid-glass-settings-transitions"
+            ) { screen ->
+                when (screen) {
+                    "island" -> DynamicIslandSettingsScreen(
+                        enabled = dynamicIslandEnabled,
+                        islandWidthDp = islandWidthDp,
+                        islandHeightDp = islandHeightDp,
+                        islandExpandedWidthDp = islandExpandedWidthDp,
+                        islandExpandedHeightDp = islandExpandedHeightDp,
+                        islandOffsetXDp = islandOffsetXDp,
+                        islandOffsetYDp = islandOffsetYDp,
+                        onEnabledChange = onDynamicIslandChanged,
+                        onSizeChange = onIslandSizeChanged,
+                        onExpandedSizeChange = onIslandExpandedSizeChanged,
+                        onPositionChange = onIslandPositionChanged,
+                        onBack = { showDynamicIslandSettings = false }
+                    )
+                    "dock-settings" -> DockSettingsScreen(
+                        apps = apps,
+                        selectedPackages = dockPackages,
+                        onSelectionChanged = onDockPackagesChanged,
+                        onBack = { showDockSettings = false }
+                    )
+                    "lock-screen" -> LockScreenCustomizer(
+                        wallpaper = wallpaper,
+                        onPickWallpaper = onPickWallpaper,
+                        onBack = { showLockScreenSettings = false }
+                    )
+                    "customize-icons" -> CustomizeIconsScreen(
+                        apps = apps,
+                        customIconUris = customIconUris,
+                        iconAppearance = iconAppearance,
+                        onIconAppearanceChanged = onIconAppearanceChanged,
+                        onCustomIconUriChanged = onCustomIconUriChanged,
+                        onBack = { showCustomizeIcons = false }
+                    )
+                    "settings" -> SettingsScreen(
+                        apps = apps,
+                        dockPackages = dockPackages,
+                        homeWidgetHeightDp = homeWidgetHeightDp,
+                        onWidgetHeightChanged = onWidgetHeightChanged,
+                        onOpenDockSettings = { showDockSettings = true },
+                        onOpenLockScreenSettings = { showLockScreenSettings = true },
+                        iconAppearance = iconAppearance,
+                        onIconAppearanceChanged = onIconAppearanceChanged,
+                        settingsTheme = settingsTheme,
+                        onSettingsThemeChanged = onSettingsThemeChanged,
+                        onMotionSettingsChanged = { reduce, speed ->
+                            reduceMotionSetting = reduce
+                            animationSpeedSetting = speed
+                        },
+                        appVersion = appVersion,
+                        updateState = updateState,
+                        dynamicIslandEnabled = dynamicIslandEnabled,
+                        iosStatusBarEnabled = iosStatusBarEnabled,
+                        onIosStatusBarEnabledChanged = { enabled ->
+                            iosStatusBarEnabled = enabled
+                            animationPrefs.edit().putBoolean("ios_status_bar_enabled", enabled).apply()
+                        },
+                        onBack = { showSettings = false },
+                        onOpenDynamicIsland = { showDynamicIslandSettings = true },
+                        onCheckUpdates = onCheckUpdates,
+                        onDownloadUpdate = onDownloadUpdate,
+                        onInstallUpdate = onInstallUpdate,
+                        onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
+                        onPickWallpaper = onPickWallpaper,
+                        onResetWallpaper = onResetWallpaper,
+                        onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
+                    )
+                    else -> Unit
+                }
+            }
         }
 
+        // Interactive Control Centre overlay (tracks top-right swipe 1:1 + spring settle)
         AnimatedVisibility(
-            visible = showNotificationCentre,
-            enter = slideInVertically(initialOffsetY = { -it }, animationSpec = tween(360, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
-            exit = slideOutVertically(targetOffsetY = { -it / 2 }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(180))
+            visible = showControlCentre || liveControlCentreDrag > 0.02f,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 1.04f, animationSpec = WippixSprings.sheet()),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 1.03f, animationSpec = WippixSprings.sheet())
         ) {
-            NotificationCentreScreen(
-                notificationJson = notificationSnapshot,
-                onBack = { showNotificationCentre = false },
-                onOpenApp = { appPackage ->
-                    launchFromLauncher(appPackage)
-                    showNotificationCentre = false
-                }
-            )
+            val dragAlpha = if (showControlCentre) 1f else liveControlCentreDrag.coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = dragAlpha
+                        val s = 1.04f - dragAlpha * 0.04f
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - dragAlpha) * (-32.dp.toPx())
+                    }
+            ) {
+                ControlCentreScreen(
+                    mediaTitle = islandMediaTitle,
+                    mediaArtist = islandMediaArtist,
+                    mediaPackage = islandMediaPackage,
+                    mediaPlaying = islandMediaPlaying,
+                    onOpenMediaApp = { packageName -> launchFromLauncher(packageName, null) },
+                    onOpenWippixSettings = { showControlCentre = false; liveControlCentreDrag = 0f; showSettings = true },
+                    onBack = { showControlCentre = false; liveControlCentreDrag = 0f }
+                )
+            }
+        }
+
+        // Interactive Notification Centre overlay (tracks top-edge pull 1:1 + spring settle)
+        AnimatedVisibility(
+            visible = showNotificationCentre || liveNotificationDrag > 0.02f,
+            enter = slideInVertically(initialOffsetY = { -it / 3 }, animationSpec = WippixSprings.sheet()) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { -it / 3 }, animationSpec = WippixSprings.sheet()) + fadeOut(tween(150))
+        ) {
+            val dragProgress = if (showNotificationCentre) 1f else liveNotificationDrag.coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = dragProgress
+                        translationY = (1f - dragProgress) * (-180.dp.toPx())
+                    }
+            ) {
+                NotificationCentreScreen(
+                    notificationJson = notificationSnapshot,
+                    onBack = { showNotificationCentre = false; liveNotificationDrag = 0f },
+                    onOpenApp = { appPackage ->
+                        launchFromLauncher(appPackage, null)
+                        showNotificationCentre = false
+                        liveNotificationDrag = 0f
+                    }
+                )
+            }
         }
         }
         if (!showNotificationCentre && !showControlCentre && !setupRequired) {
-            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(24.dp)
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
                 .pointerInput(Unit) {
                     var drag = 0f
                     detectVerticalDragGestures(
-                        onVerticalDrag = { change, amount -> drag += amount; change.consume() },
-                        onDragEnd = { if (drag > 28.dp.toPx()) showNotificationCentre = true; drag = 0f },
-                        onDragCancel = { drag = 0f }
+                        onVerticalDrag = { change, amount ->
+                            drag = (drag + amount).coerceAtLeast(0f)
+                            liveNotificationDrag = (drag / 140.dp.toPx()).coerceIn(0f, 1f)
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            if (drag > 42.dp.toPx()) {
+                                WippixHaptics.confirm(view)
+                                showNotificationCentre = true
+                            }
+                            liveNotificationDrag = 0f
+                            drag = 0f
+                        },
+                        onDragCancel = {
+                            liveNotificationDrag = 0f
+                            drag = 0f
+                        }
                     )
                 })
         }
@@ -1741,10 +1887,15 @@ private fun WippixLauncher(
 
 @Composable
 private fun IOSHomeScreen(
-    apps: List<LauncherApp>, onLaunch: (String) -> Unit,
+    apps: List<LauncherApp>, onLaunch: (String, androidx.compose.ui.geometry.Rect?) -> Unit,
     protectedAppPackages: Set<String>, onAppProtectionChanged: (String, Boolean) -> Unit,
     onOpenLibrary: () -> Unit,
-    onOpenSpotlight: () -> Unit, onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit, dynamicIslandEnabled: Boolean,
+    onOpenSpotlight: () -> Unit, onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit,
+    onSpotlightDragProgress: (Float) -> Unit = {},
+    onControlCentreDragProgress: (Float) -> Unit = {},
+    onLibraryDragProgress: (Float) -> Unit = {},
+    onWallpaperParallax: (Float) -> Unit = {},
+    dynamicIslandEnabled: Boolean,
     useIosStatusBar: Boolean,
     islandNotificationTitle: String, islandNotificationText: String,
     islandMediaTitle: String, islandMediaArtist: String, islandMediaPackage: String, islandMediaPlaying: Boolean,
@@ -1770,6 +1921,7 @@ private fun IOSHomeScreen(
     var selectedDockApp by remember { mutableStateOf<LauncherApp?>(null) }
     var showGridSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val view = LocalView.current
     val gridPrefs = remember(context) { context.getSharedPreferences("wippix_settings", android.content.Context.MODE_PRIVATE) }
     var dockIconSize by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_icon_size", 57f).coerceIn(42f, 58f)) }
     var dockSpacing by remember { mutableFloatStateOf(gridPrefs.getFloat("dock_spacing", 5f).coerceIn(0f, 10f)) }
@@ -1829,12 +1981,19 @@ private fun IOSHomeScreen(
     val homePagerFling = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
         state = pagerState,
         pagerSnapDistance = androidx.compose.foundation.pager.PagerSnapDistance.atMost(1),
-        snapAnimationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.92f,
-            stiffness = 680f
-        )
+        snapAnimationSpec = WippixSprings.pageSnap()
     )
     val page = pagerState.currentPage
+    var lastSettledHomePage by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != lastSettledHomePage) {
+            lastSettledHomePage = pagerState.settledPage
+            WippixHaptics.tick(view)
+        }
+    }
+    LaunchedEffect(pagerState.currentPage, pagerState.currentPageOffsetFraction) {
+        onWallpaperParallax(pagerState.currentPage + pagerState.currentPageOffsetFraction)
+    }
     LaunchedEffect(page) {
         appBounds.keys.filter { !it.startsWith("dock:") && !it.startsWith("page:") }
             .forEach { appBounds.remove(it) }
@@ -1876,8 +2035,12 @@ private fun IOSHomeScreen(
             reordered.removeAt(from)
             val target = targetPackage?.let { reordered.indexOf(it) } ?: -1
             if (target >= 0) reordered.add(target, packageName) else reordered.add(packageName)
-            if (reordered != dockPackages) onDockPackagesChanged(reordered.take(4))
+            if (reordered != dockPackages) {
+                WippixHaptics.confirm(view)
+                onDockPackagesChanged(reordered.take(4))
+            }
         } else if (homeGridBounds.contains(dropPoint)) {
+            WippixHaptics.confirm(view)
             onDockPackagesChanged(dockPackages.filterNot { it == packageName })
         }
     }
@@ -1926,7 +2089,10 @@ private fun IOSHomeScreen(
                     updatedDock.add(to.coerceIn(0, updatedDock.size), packageName)
                 }
             }
-            if (updatedDock != dockPackages) onDockPackagesChanged(updatedDock.take(4))
+            if (updatedDock != dockPackages) {
+                WippixHaptics.confirm(view)
+                onDockPackagesChanged(updatedDock.take(4))
+            }
             return
         }
         val folderTarget = appBounds.entries.firstOrNull {
@@ -1935,6 +2101,7 @@ private fun IOSHomeScreen(
         if (folderTarget != null) {
             val folder = homeFolders.firstOrNull { it.id == folderTarget } ?: return
             if (packageName !in folder.packages) {
+                WippixHaptics.confirm(view)
                 onHomeFoldersChanged(homeFolders.map { if (it.id == folder.id) it.copy(packages = it.packages + packageName) else it })
             }
             return
@@ -1945,6 +2112,7 @@ private fun IOSHomeScreen(
         if (targetKey.startsWith("folder:")) return
         val targetPackage = targetKey
         if (targetPackage != packageName && targetPackage !in folderPackages) {
+            WippixHaptics.confirm(view)
             val folder = HomeFolder(targetPackage, "Folder", listOf(targetPackage, packageName).distinct())
             onHomeFoldersChanged(homeFolders + folder)
             return
@@ -1953,6 +2121,7 @@ private fun IOSHomeScreen(
         val from = reordered.indexOfFirst { it.packageName == packageName }
         val to = reordered.indexOfFirst { it.packageName == targetPackage }
         if (from >= 0 && to >= 0 && from != to) {
+            WippixHaptics.confirm(view)
             val moved = reordered.removeAt(from)
             reordered.add(to.coerceIn(0, reordered.size), moved)
             onAppOrderChanged(reordered.map { it.packageName })
@@ -1973,28 +2142,63 @@ private fun IOSHomeScreen(
         Modifier.fillMaxSize().then(if (useIosStatusBar) Modifier else Modifier.statusBarsPadding())
             .navigationBarsPadding()
             .padding(horizontal = 18.dp)
-            .pointerInput(onOpenLibrary, onOpenControlCentre) {
+            .pointerInput(onOpenLibrary, onOpenControlCentre, onOpenSpotlight) {
                 var verticalDistance = 0f
                 var startedInControlCentreCorner = false
                 detectVerticalDragGestures(
                     onDragStart = { start ->
+                        verticalDistance = 0f
                         startedInControlCentreCorner =
-                            start.x >= size.width - 92.dp.toPx() && start.y <= 92.dp.toPx()
+                            start.x >= size.width - 104.dp.toPx() && start.y <= 112.dp.toPx()
                     },
                     onVerticalDrag = { change, amount ->
                         verticalDistance += amount
+                        val dragSpan = 160.dp.toPx()
+                        if (verticalDistance > 0f) {
+                            val p = (verticalDistance / dragSpan).coerceIn(0f, 1f)
+                            if (startedInControlCentreCorner && gridPrefs.getBoolean("control_centre_enabled", true)) {
+                                onControlCentreDragProgress(p)
+                                onSpotlightDragProgress(0f)
+                            } else if (!startedInControlCentreCorner) {
+                                onSpotlightDragProgress(p)
+                                onControlCentreDragProgress(0f)
+                            }
+                            onLibraryDragProgress(0f)
+                        } else {
+                            val p = (-verticalDistance / dragSpan).coerceIn(0f, 1f)
+                            onLibraryDragProgress(p)
+                            onSpotlightDragProgress(0f)
+                            onControlCentreDragProgress(0f)
+                        }
                         change.consume()
                     },
                     onDragEnd = {
-                        if (verticalDistance > 72.dp.toPx() && startedInControlCentreCorner &&
+                        val triggerPx = 56.dp.toPx()
+                        if (verticalDistance > triggerPx && startedInControlCentreCorner &&
                             gridPrefs.getBoolean("control_centre_enabled", true)
-                        ) onOpenControlCentre()
-                        else if (verticalDistance < -72.dp.toPx()) onOpenLibrary()
-                        else if (verticalDistance > 72.dp.toPx() && !startedInControlCentreCorner) onOpenSpotlight()
+                        ) {
+                            WippixHaptics.confirm(view)
+                            onOpenControlCentre()
+                        } else if (verticalDistance < -triggerPx) {
+                            WippixHaptics.confirm(view)
+                            onOpenLibrary()
+                        } else if (verticalDistance > triggerPx && !startedInControlCentreCorner) {
+                            WippixHaptics.confirm(view)
+                            onOpenSpotlight()
+                        }
+                        onSpotlightDragProgress(0f)
+                        onControlCentreDragProgress(0f)
+                        onLibraryDragProgress(0f)
                         verticalDistance = 0f
                         startedInControlCentreCorner = false
                     },
-                    onDragCancel = { verticalDistance = 0f; startedInControlCentreCorner = false }
+                    onDragCancel = {
+                        onSpotlightDragProgress(0f)
+                        onControlCentreDragProgress(0f)
+                        onLibraryDragProgress(0f)
+                        verticalDistance = 0f
+                        startedInControlCentreCorner = false
+                    }
                 )
             },
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2016,14 +2220,21 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                // Avoid precomposing a second full icon grid while the current page is swiped.
-                // The pager keeps the active page responsive and composes neighbours on demand.
-                beyondViewportPageCount = 0,
+                // Pre-compose 1 neighbor page so horizontal swipes start at a locked 120fps with zero hitch.
+                beyondViewportPageCount = 1,
                 flingBehavior = homePagerFling
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
                 Column(
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val pageOffset = ((pagerState.currentPage - visiblePage) + pagerState.currentPageOffsetFraction)
+                            .coerceIn(-1f, 1f)
+                        val absOffset = kotlin.math.abs(pageOffset)
+                        val pageScale = 1f - absOffset * 0.055f
+                        scaleX = pageScale
+                        scaleY = pageScale
+                        alpha = 1f - absOffset * 0.16f
+                    },
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
                     // Keep the compact widget row inside page zero so pager measurement stays stable.
@@ -2062,10 +2273,16 @@ private fun IOSHomeScreen(
                                             }
                                             IOSFolderIcon(
                                                 folder, members, editing,
-                                                onClick = { openedFolderId = folder.id },
+                                                onClick = {
+                                                    WippixHaptics.tap(view)
+                                                    openedFolderId = folder.id
+                                                },
                                                 onPosition = { appBounds["folder:${folder.id}"] = it },
                                                 onMove = { delta -> finishHomeFolderMove(folder.id, delta) },
-                                                onLongPress = { editing = true }
+                                                onLongPress = {
+                                                    WippixHaptics.longPress(view)
+                                                    editing = true
+                                                }
                                             )
                                         } else if (entry?.app != null) {
                                             val app = entry.app
@@ -2073,7 +2290,7 @@ private fun IOSHomeScreen(
                                                 app = app,
                                                 editing = editing,
                                                 hideLabel = hideHomeLabels,
-                                                onClick = { if (!editing) onLaunch(app.packageName) },
+                                                onClick = { if (!editing) onLaunch(app.packageName, appBounds[app.packageName]) },
                                                 onPosition = { appBounds[app.packageName] = it },
                                                 onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
                                                 onContextMenu = { selectedHomeApp = app },
@@ -2086,7 +2303,7 @@ private fun IOSHomeScreen(
                                                     onDismiss = { selectedHomeApp = null },
                                                     onOpen = {
                                                         selectedHomeApp = null
-                                                        onLaunch(app.packageName)
+                                                        onLaunch(app.packageName, appBounds[app.packageName])
                                                     },
                                                     onAppInfo = {
                                                         selectedHomeApp = null
@@ -2234,7 +2451,7 @@ private fun IOSHomeScreen(
                                 Box(Modifier.wrapContentSize()) {
                                     IOSDockApp(
                                         app = app,
-                                        onLaunch = onLaunch,
+                                        onLaunch = { pkg -> onLaunch(pkg, appBounds["dock:$pkg"]) },
                                         onPosition = { appBounds["dock:" + app.packageName] = it },
                                         onMove = { delta -> finishDockAppMove(app.packageName, delta) },
                                         editing = editing,
@@ -2251,7 +2468,7 @@ private fun IOSHomeScreen(
                                             onDismiss = { selectedDockApp = null },
                                             onOpen = {
                                                 selectedDockApp = null
-                                                onLaunch(app.packageName)
+                                                onLaunch(app.packageName, appBounds["dock:${app.packageName}"])
                                             },
                                             onAppInfo = {
                                                 selectedDockApp = null
@@ -2628,8 +2845,9 @@ private fun IOSHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(members, key = { it.packageName }) { member ->
                         Column(Modifier.fillMaxWidth().clickable {
+                            WippixHaptics.tap(view)
                             openedFolderId = null
-                            onLaunch(member.packageName)
+                            onLaunch(member.packageName, appBounds["folder:${openedFolder.id}"])
                         }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             IOS27AppIconTile(
@@ -2983,40 +3201,10 @@ private fun HomeWidgetsSection(
     onReorderWidgets: (List<Int>) -> Unit
 ) {
     if (homeWidgetIds.isEmpty()) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Column(
-                Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                WeatherWidgetCard(Modifier.fillMaxWidth())
-                Text(
-                    "Weather",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 4f))
-                )
-            }
-            Column(
-                Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                InteractiveCalendarWidgetCard(Modifier.fillMaxWidth())
-                Text(
-                    "Calendar",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 4f))
-                )
-            }
-        }
+        WippixInteractiveWidgetDeck(
+            weatherSlot = { mod -> WeatherWidgetCard(mod) },
+            calendarSlot = { mod -> InteractiveCalendarWidgetCard(mod) }
+        )
         return
     }
 
@@ -3271,16 +3459,17 @@ private fun HomeAppContextMenu(
             HomeContextMenuPositionProvider(gapPx = 8.dp.roundToPx(), marginPx = 12.dp.roundToPx())
         }
     }
+    val menuVisibleState = remember { MutableTransitionState(false).apply { targetState = true } }
     androidx.compose.ui.window.Popup(
         popupPositionProvider = positionProvider,
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true)
     ) {
         AnimatedVisibility(
-            visible = true,
+            visibleState = menuVisibleState,
             enter = fadeIn(tween(110)) + scaleIn(
-                initialScale = 0.92f,
-                animationSpec = tween(150, easing = FastOutSlowInEasing)
+                initialScale = 0.86f,
+                animationSpec = WippixSprings.bouncyPop()
             )
         ) {
             AppActionMenuCard(
@@ -3317,16 +3506,17 @@ private fun DockAppContextMenu(
             HomeContextMenuPositionProvider(gapPx = 8.dp.roundToPx(), marginPx = 12.dp.roundToPx())
         }
     }
+    val dockMenuVisibleState = remember { MutableTransitionState(false).apply { targetState = true } }
     androidx.compose.ui.window.Popup(
         popupPositionProvider = positionProvider,
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true)
     ) {
         AnimatedVisibility(
-            visible = true,
+            visibleState = dockMenuVisibleState,
             enter = fadeIn(tween(110)) + scaleIn(
-                initialScale = 0.92f,
-                animationSpec = tween(150, easing = FastOutSlowInEasing)
+                initialScale = 0.86f,
+                animationSpec = WippixSprings.bouncyPop()
             )
         ) {
             AppActionMenuCard(
@@ -3790,15 +3980,14 @@ private fun IOSAppIcon(
     val iOSInspiredIcons = true
     val iconColorFilter = wippixIconColorFilter(iconAppearance)
     val context = LocalContext.current
+    val view = LocalView.current
     val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val pressInteraction = remember { MutableInteractionSource() }
     val pressed by pressInteraction.collectIsPressedAsState()
     val iconPressScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed) 0.91f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.72f, stiffness = 620f
-        ),
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = WippixSprings.iconPress(),
         label = "home-icon-press-scale"
     )
     val currentOnMove by rememberUpdatedState(onMove)
@@ -3807,11 +3996,8 @@ private fun IOSAppIcon(
     val currentEditing by rememberUpdatedState(editing)
     val wobbleAngle = rememberWippixWobble(editing, "home-icon-wobble")
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (dragDelta != Offset.Zero) 1.07f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
+        targetValue = if (dragDelta != Offset.Zero) 1.09f else 1f,
+        animationSpec = WippixSprings.bouncyPop(),
         label = "home-icon-drag-scale"
     )
     Column(
@@ -3820,8 +4006,14 @@ private fun IOSAppIcon(
                 enabled = !editing,
                 interactionSource = pressInteraction,
                 indication = null,
-                onClick = { currentOnClick() },
-                onLongClick = { currentOnContextMenu() }
+                onClick = {
+                    WippixHaptics.tap(view)
+                    currentOnClick()
+                },
+                onLongClick = {
+                    WippixHaptics.longPress(view)
+                    currentOnContextMenu()
+                }
             )
             .pointerInput(app.packageName, editing) {
                 if (editing) {
@@ -3911,6 +4103,7 @@ private fun IOSDockApp(
 ) {
     val iconAppearance = LocalWippixIconAppearance.current
     val context = LocalContext.current
+    val view = LocalView.current
     val customBitmap = remember(app.customIconUri) { runCatching { app.customIconUri?.let { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } }.getOrNull() }
     var dragDelta by remember(app.packageName) { mutableStateOf(Offset.Zero) }
     val currentLaunch by rememberUpdatedState(onLaunch)
@@ -3922,19 +4115,16 @@ private fun IOSDockApp(
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = when {
             dragDelta != Offset.Zero -> 1.15f
-            pressed -> 0.93f
+            pressed -> 0.90f
             else -> 1f
         },
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
+        animationSpec = WippixSprings.iconPress(),
         label = "dock-icon-press-and-drag-scale"
     )
     val dockGestureModifier = if (editing) {
         Modifier.pointerInput(app.packageName, editing) {
             detectDragGesturesAfterLongPress(
-                onDragStart = { },
+                onDragStart = { WippixHaptics.longPress(view) },
                 onDragEnd = {
                     if (dragDelta != Offset.Zero) currentMove(dragDelta)
                     dragDelta = Offset.Zero
@@ -3950,8 +4140,14 @@ private fun IOSDockApp(
         Modifier.combinedClickable(
             interactionSource = interactionSource,
             indication = null,
-            onClick = { currentLaunch(app.packageName) },
-            onLongClick = { currentContextMenu() }
+            onClick = {
+                WippixHaptics.tap(view)
+                currentLaunch(app.packageName)
+            },
+            onLongClick = {
+                WippixHaptics.longPress(view)
+                currentContextMenu()
+            }
         )
     }
     Box(
@@ -6415,8 +6611,34 @@ private fun IOS27GlassToggleButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val buttonScale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = WippixSprings.iconPress(),
+        label = "cc-toggle-scale"
+    )
     LiquidGlassPanel(
-        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = buttonScale
+                scaleY = buttonScale
+            }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    WippixHaptics.confirm(view)
+                    onClick()
+                },
+                onLongClick = onLongClick?.let { cb ->
+                    {
+                        WippixHaptics.longPress(view)
+                        cb()
+                    }
+                }
+            ),
         shape = CircleShape,
         dockStyle = true,
         cornerRadiusDp = 36f,
@@ -6443,13 +6665,20 @@ private fun IOS27VerticalGlassSlider(
     activeIconTint: Color = Color(0xFF1C1D24),
     onFractionChange: (Float) -> Unit
 ) {
+    val view = LocalView.current
     val currentOnChange by rememberUpdatedState(onFractionChange)
     val clamped = fraction.coerceIn(0f, 1f)
+    var lastHapticBucket by remember { mutableIntStateOf((clamped * 20f).toInt()) }
     LiquidGlassPanel(
         modifier = modifier.pointerInput(Unit) {
             detectVerticalDragGestures { change, _ ->
                 val h = size.height.toFloat().coerceAtLeast(1f)
                 val newFrac = (1f - (change.position.y / h)).coerceIn(0f, 1f)
+                val bucket = (newFrac * 20f).toInt()
+                if (bucket != lastHapticBucket) {
+                    lastHapticBucket = bucket
+                    WippixHaptics.tick(view)
+                }
                 currentOnChange(newFrac)
                 change.consume()
             }
@@ -6457,6 +6686,7 @@ private fun IOS27VerticalGlassSlider(
             detectTapGestures { offset ->
                 val h = size.height.toFloat().coerceAtLeast(1f)
                 val newFrac = (1f - (offset.y / h)).coerceIn(0f, 1f)
+                WippixHaptics.tick(view)
                 currentOnChange(newFrac)
             }
         },

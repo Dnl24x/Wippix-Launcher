@@ -1,12 +1,15 @@
 name: Build and Publish Wippix Update
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.5.1: iOS 27 Liquid Glass, iPhone 18 Pro Dynamic Island + camera auto-detect, Lock Screen stacked notifications, Control Center, and update fixes."
+        default: "Wippix Launcher 0.6.0: 1:1 finger-tracked gestures, icon-origin app launch zoom, full tactile haptics, tilt-reactive zero-recomposition Liquid Glass, 120Hz pager depth & parallax, and the new Living Glass Widget Deck (Pulse Keys synth, Lumina Orb, Hydra Glass, Focus Ring)."
         type: string
 
 permissions:
@@ -19,7 +22,7 @@ concurrency:
 jobs:
   build:
     name: Build and publish APK
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -86,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.5.1-build-${{ github.run_number }}
-          name: Wippix Launcher 0.5.1 (build ${{ github.run_number }})
+          tag_name: v0.6.0-build-${{ github.run_number }}
+          name: Wippix Launcher 0.6.0 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.6.0: 1:1 finger-tracked gestures, icon-origin app launch zoom, full tactile haptics, tilt-reactive zero-recomposition Liquid Glass, 120Hz pager depth & parallax, and the new Living Glass Widget Deck (Pulse Keys synth, Lumina Orb, Hydra Glass, Focus Ring).' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}
