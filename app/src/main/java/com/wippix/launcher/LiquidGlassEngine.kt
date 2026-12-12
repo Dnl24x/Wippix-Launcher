@@ -393,16 +393,29 @@ internal fun LiquidGlassPanel(
     ) {
         // Layer 1: True frosted + refractive backdrop (matches parent size, NEVER forces screen stretch)
         if (runtimeShader == null && fallbackFrostedShader == null) {
+            // High-craft luminous frosted Liquid Glass fallback when Android restricts reading system wallpaper
+            val isLightGlass = (tintColor.red * 0.299f + tintColor.green * 0.587f + tintColor.blue * 0.114f) > 0.55f
+            val baseAlpha = (effectiveTintAlpha + if (isLightGlass) 0.14f else 0.18f).coerceIn(0.24f, 0.94f) * glassOpacity
             Box(
                 Modifier
                     .matchParentSize()
                     .background(
-                        Brush.linearGradient(
-                            listOf(
-                                tintColor.copy(alpha = (effectiveTintAlpha + 0.20f).coerceAtMost(0.92f) * glassOpacity),
-                                tintColor.copy(alpha = (effectiveTintAlpha + 0.10f).coerceAtMost(0.86f) * glassOpacity),
-                                Color(0xFF1A202C).copy(alpha = 0.24f * glassOpacity)
+                        Brush.verticalGradient(
+                            0f to tintColor.copy(alpha = (baseAlpha + 0.10f).coerceAtMost(0.95f)),
+                            0.45f to tintColor.copy(alpha = baseAlpha),
+                            1f to (if (isLightGlass) Color(0xFFD8DEE8) else Color(0xFF0E121B)).copy(
+                                alpha = (baseAlpha + 0.08f).coerceAtMost(0.92f)
                             )
+                        )
+                    )
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (isLightGlass) 0.28f else 0.14f),
+                                Color.Transparent
+                            ),
+                            center = Offset(0f, 0f),
+                            radius = 480f
                         )
                     )
             )
