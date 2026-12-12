@@ -184,10 +184,10 @@ data class UpdateUiState(
     val updateFlowActive: Boolean = false
 )
 
-private val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
-private val LocalWippixIconAppearance = compositionLocalOf { "Keep Current Icons" }
-private val LocalWippixSettingsDark = compositionLocalOf { true }
-private val LocalWippixReduceMotion = compositionLocalOf { false }
+internal val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
+internal val LocalWippixIconAppearance = compositionLocalOf { "iOS 27 Glass" }
+internal val LocalWippixSettingsDark = compositionLocalOf { true }
+internal val LocalWippixReduceMotion = compositionLocalOf { false }
 
 private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graphics.ColorFilter? {
     val tint = when (appearance) {
@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
     private var setupRequired by mutableStateOf(false)
     private var showUpdateWelcome by mutableStateOf(false)
     private var updateWelcomeFromVersion by mutableStateOf("")
-    private var iconAppearance by mutableStateOf("Keep Current Icons")
+    private var iconAppearance by mutableStateOf("iOS 27 Glass")
     private var settingsTheme by mutableStateOf("Light")
     private var customIconUris by mutableStateOf(emptyMap<String, String>())
     private var islandWidthDp by mutableFloatStateOf(126f)
@@ -292,7 +292,7 @@ class MainActivity : ComponentActivity() {
         updateWelcomeFromVersion = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
         showUpdateWelcome = updateWelcomeFromVersion.isNotBlank()
         islandPrefs.edit().putString("last_launched_version", currentVersion).apply()
-        iconAppearance = islandPrefs.getString("icon_appearance_choice", "Wippix iOS-inspired appearance") ?: "Wippix iOS-inspired appearance"
+        iconAppearance = islandPrefs.getString("icon_appearance_choice", "iOS 27 Glass") ?: "iOS 27 Glass"
         settingsTheme = islandPrefs.getString("settings_theme", "Light") ?: "Light"
         customIconUris = runCatching { val saved = JSONObject(islandPrefs.getString("custom_icon_uris", "{}")); saved.keys().asSequence().mapNotNull { key -> saved.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }.toMap() }.getOrDefault(emptyMap())
         dynamicIslandEnabled = islandPrefs.getBoolean("dynamic_island_enabled", true)
@@ -1635,13 +1635,12 @@ private fun WippixLauncher(
                 )
             }
         }
-        }
         AnimatedVisibility(
             visible = showControlCentre,
-            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(280, easing = FastOutSlowInEasing)) +
-                fadeIn(tween(180)),
-            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                fadeOut(tween(160))
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                scaleIn(initialScale = 1.04f, animationSpec = tween(240, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                scaleOut(targetScale = 1.03f, animationSpec = tween(180, easing = FastOutSlowInEasing))
         ) {
             ControlCentreScreen(
                 mediaTitle = islandMediaTitle,
@@ -1666,6 +1665,7 @@ private fun WippixLauncher(
                     showNotificationCentre = false
                 }
             )
+        }
         }
         if (!showNotificationCentre && !showControlCentre && !setupRequired) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(24.dp)
@@ -1735,6 +1735,7 @@ private fun IOSHomeScreen(
     onHomePageAssignmentsChanged: (Map<String, Int>) -> Unit
 ) {
     var editing by remember { mutableStateOf(false) }
+    var showEditMenu by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
     var openedFolderId by remember { mutableStateOf<String?>(null) }
     var selectedHomeApp by remember { mutableStateOf<LauncherApp?>(null) }
@@ -1935,10 +1936,11 @@ private fun IOSHomeScreen(
         })
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().then(if (useIosStatusBar) Modifier else Modifier.statusBarsPadding())
             .navigationBarsPadding()
-            .padding(horizontal = 19.dp)
+            .padding(horizontal = 18.dp)
             .pointerInput(onOpenLibrary, onOpenControlCentre) {
                 var verticalDistance = 0f
                 var startedInControlCentreCorner = false
@@ -1963,28 +1965,12 @@ private fun IOSHomeScreen(
                     onDragCancel = { verticalDistance = 0f; startedInControlCentreCorner = false }
                 )
             },
-        verticalArrangement = Arrangement.spacedBy(11.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (useIosStatusBar) {
-            IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
-        }
-        // The accessibility overlay service owns the single Dynamic Island instance.
-        // Keep only the edit-mode action here; rendering another Compose pill caused
-        // two islands to appear on the Home Screen at the same time.
-        if (editing) {
-            Box(Modifier.fillMaxWidth().height(46.dp)) {
-                this@Column.AnimatedVisibility(visible = true, modifier = Modifier.align(Alignment.TopEnd),
-                    enter = fadeIn(tween(160)) + slideInHorizontally(tween(180)) { it / 2 },
-                    exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { it / 2 }) {
-                    Row(Modifier.clip(CircleShape).background(Color(0xFF0A84FF))
-                        .clickable(onClick = onOpenCustomizeIcons)
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Icon(Icons.Default.Palette, contentDescription = "Customize Icons", tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text("Customize", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
+            IOSStatusBar(Modifier.fillMaxWidth().padding(top = 6.dp).height(26.dp))
+        } else {
+            Spacer(Modifier.height(4.dp))
         }
 
 
@@ -2105,97 +2091,109 @@ private fun IOSHomeScreen(
             }
         }
 
-        Box(Modifier.wrapContentWidth().height(30.dp), contentAlignment = Alignment.Center) {
-            Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(pageCount) { index ->
-                    val active = page == index
-                    val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
-                        targetValue = if (active) 13.dp else 5.dp,
-                        animationSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = 0.82f, stiffness = 520f
-                        ),
-                        label = "home-page-indicator-width"
-                    )
-                    val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
-                        targetValue = if (active) 1f else 0.48f,
-                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                        label = "home-page-indicator-alpha"
-                    )
-                    Box(
-                        Modifier.width(20.dp).height(20.dp)
-                            .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            Modifier.width(indicatorWidth).height(5.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = indicatorAlpha))
+        // Compact iOS 27 page dots + floating Liquid Glass Search pill
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (pageCount > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(pageCount) { index ->
+                        val active = page == index
+                        val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
+                            targetValue = if (active) 7.dp else 6.dp,
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = 0.82f, stiffness = 520f
+                            ),
+                            label = "home-page-indicator-width"
                         )
+                        val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = if (active) 1f else 0.40f,
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                            label = "home-page-indicator-alpha"
+                        )
+                        Box(
+                            Modifier.size(16.dp)
+                                .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier.width(indicatorWidth).height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = indicatorAlpha))
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        Box(Modifier.fillMaxWidth().height(34.dp), contentAlignment = Alignment.Center) {
-            // Match the dock's optical material, scaled to this pill's own 30dp
-            // height and 15dp corner radius rather than reusing a dock-sized lens.
+            // Authentic compact centered iOS 27 Liquid Glass Search pill
             LiquidGlassPanel(
-                Modifier.wrapContentWidth().height(30.dp),
-                CircleShape,
+                modifier = Modifier.wrapContentWidth().height(30.dp),
+                shape = CircleShape,
                 dockStyle = true,
                 cornerRadiusDp = 15f,
+                frostStrength = 0.85f,
+                refractionStrength = 1.05f
             ) {
                 Row(
-                    Modifier.fillMaxSize().clickable(onClick = onOpenSpotlight)
+                    Modifier
+                        .fillMaxHeight()
+                        .clickable(onClick = onOpenSpotlight)
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Default.Search, contentDescription = null,
-                        tint = Color(0xEFFFFFFF), modifier = Modifier.size(13.dp))
-                    Text("Search", color = Color(0xEFFFFFFF), fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium)
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = Color(0xF0FFFFFF),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        "Search",
+                        color = Color(0xF0FFFFFF),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         }
 
-        AnimatedVisibility(
-            visible = editing,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
-            exit = fadeOut(tween(140)) + slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 }
+        // Authentic iOS 27 Floating Liquid Glass Dock (no duplicate SwipeHandle below it)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .height(84.dp)
+                .onGloballyPositioned { dockBounds = it.boundsInRoot() },
+            contentAlignment = Alignment.Center
         ) {
-            LiquidGlassPanel(Modifier.fillMaxWidth().height(56.dp), RoundedCornerShape(20.dp), dockStyle = true) {
-                Row(Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-                    EditTrayAction(Icons.Default.Add, "Widgets", onAddWidget, Modifier.weight(1.1f))
-                    EditTrayAction(Icons.Default.GridView, "Grid", { showGridSettings = true }, Modifier.weight(1f))
-                    EditTrayAction(Icons.Default.ViewCarousel, "Pages", { showPageManager = true }, Modifier.weight(1f))
-                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(15.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF4DA3FF), Color(0xFF0878F9))))
-                        .border(1.dp, Color(0x88FFFFFF), RoundedCornerShape(15.dp))
-                        .clickable { editing = false }, contentAlignment = Alignment.Center) {
-                        Text("Done", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        Box(Modifier.fillMaxWidth().height(88.dp)
-            .onGloballyPositioned { dockBounds = it.boundsInRoot() },
-            contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 1.dp).height(80.dp)
-                .graphicsLayer { alpha = dockOpacity }) {
-                // Keep the optical lens static during page gestures. The refraction,
-                // Keep the bevel's optical detail quiet while the home pager moves.
-                LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(dockCorner.dp), dockStyle = true,
-                    cornerRadiusDp = dockCorner) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(dockSpacing.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(82.dp)
+                    .graphicsLayer { alpha = dockOpacity }
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(dockCorner.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = dockCorner,
+                    frostStrength = 0.86f,
+                    refractionStrength = 1.15f
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         repeat(4) { index ->
                             val app = dockApps.getOrNull(index)
                             if (app != null) {
@@ -2240,10 +2238,16 @@ private fun IOSHomeScreen(
                                     }
                                 }
                             } else {
-                                Box(Modifier.size((dockIconSize + 13f).dp).clickable(onClick = onOpenSettings),
-                                    contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.Add, contentDescription = "Add dock app", tint = Color(0xDFFFFFFF),
-                                        modifier = Modifier.size(21.dp))
+                                Box(
+                                    Modifier.size((dockIconSize + 10f).dp).clickable(onClick = onOpenSettings),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = "Add dock app",
+                                        tint = Color(0xDFFFFFFF),
+                                        modifier = Modifier.size(21.dp)
+                                    )
                                 }
                             }
                         }
@@ -2251,7 +2255,112 @@ private fun IOSHomeScreen(
                 }
             }
         }
-        SwipeHandle(onSwipeUp = onOpenLibrary)
+    }
+
+    // Floating iOS 27 Edit Mode top overlay (Edit pill top-left, Done pill top-right)
+    // Overlaid so entering Edit Mode NEVER crushes or squashes the icon grid!
+    AnimatedVisibility(
+        visible = editing,
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .then(if (useIosStatusBar) Modifier.padding(top = 34.dp) else Modifier.statusBarsPadding().padding(top = 6.dp))
+            .padding(horizontal = 18.dp),
+        enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 2 },
+        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 2 }
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier.wrapContentWidth().height(34.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 17f
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxHeight()
+                            .clickable { showEditMenu = !showEditMenu }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Edit", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("Edit", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                LiquidGlassPanel(
+                    modifier = Modifier.wrapContentWidth().height(34.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 17f,
+                    tintOverride = Color(0xFF0A84FF),
+                    tintAlphaOverride = 0.58f
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .clickable {
+                                showEditMenu = false
+                                editing = false
+                            }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showEditMenu,
+                modifier = Modifier.padding(top = 8.dp),
+                enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.92f, animationSpec = tween(160)),
+                exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.94f, animationSpec = tween(120))
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier.width(216.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 20f,
+                    tintOverride = Color(0xFF141822),
+                    tintAlphaOverride = 0.42f
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        @Composable
+                        fun EditMenuRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showEditMenu = false
+                                        onClick()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Icon(icon, contentDescription = null, tint = Color(0xE8FFFFFF), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        EditMenuRow("Add Widget", Icons.Default.AddCircleOutline, onAddWidget)
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
+                        EditMenuRow("Customize", Icons.Default.Palette, onOpenCustomizeIcons)
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
+                        EditMenuRow("Grid & Liquid Glass", Icons.Default.GridView) { showGridSettings = true }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
+                        EditMenuRow("Edit Pages", Icons.Default.ViewCarousel) { showPageManager = true }
+                    }
+                }
+            }
+        }
+    }
     }
 
     if (showGridSettings) {
@@ -2482,7 +2591,13 @@ private fun IOSHomeScreen(
                             onLaunch(member.packageName)
                         }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Image(bitmap = member.icon, contentDescription = member.label, modifier = Modifier.size(48.dp))
+                            IOS27AppIconTile(
+                                bitmap = member.icon,
+                                packageName = member.packageName,
+                                label = member.label,
+                                size = 50.dp,
+                                appearance = LocalWippixIconAppearance.current
+                            )
                             Text(member.label, color = Color.White, fontSize = 10.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                             if (editing) {
@@ -2561,14 +2676,20 @@ private fun IOSStatusBar(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(statusTime, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            statusTime,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (cellularAvailable) {
-                androidx.compose.foundation.Canvas(Modifier.size(width = 15.dp, height = 12.dp)) {
-                    val gap = 1.5.dp.toPx()
+                androidx.compose.foundation.Canvas(Modifier.size(width = 16.dp, height = 11.dp)) {
+                    val gap = 1.6.dp.toPx()
                     val barWidth = (size.width - gap * 3f) / 4f
                     repeat(4) { index ->
-                        val height = size.height * (index + 1) / 4f
+                        val height = size.height * (0.35f + 0.65f * (index + 1) / 4f)
                         drawRoundRect(
                             Color.White,
                             topLeft = Offset(index * (barWidth + gap), size.height - height),
@@ -2582,18 +2703,52 @@ private fun IOSStatusBar(modifier: Modifier = Modifier) {
                 if (wifiConnected) Icons.Default.Wifi else Icons.Default.WifiOff,
                 contentDescription = if (wifiConnected) "Wi-Fi connected" else "Wi-Fi disconnected",
                 tint = Color.White,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Authentic iOS 27 rounded-pill battery icon with terminal nub
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (batteryPercent >= 0) {
-                    Text("$batteryPercent%", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "$batteryPercent%",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
-                Icon(
-                    if (charging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryFull,
-                    contentDescription = if (charging) "Battery charging" else "Battery",
-                    tint = if (batteryPercent in 0..20) Color(0xFFFF6961) else Color.White,
-                    modifier = Modifier.size(width = 19.dp, height = 14.dp)
-                )
+                androidx.compose.foundation.Canvas(Modifier.size(width = 25.dp, height = 12.dp)) {
+                    val bodyW = size.width - 2.6.dp.toPx()
+                    val bodyH = size.height
+                    val r = 3.5.dp.toPx()
+                    val strokeW = 1.1.dp.toPx()
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.45f),
+                        topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                        size = androidx.compose.ui.geometry.Size(bodyW - strokeW, bodyH - strokeW),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW)
+                    )
+                    val level = (batteryPercent.coerceIn(0, 100)) / 100f
+                    val fillColor = when {
+                        charging -> Color(0xFF34C759)
+                        batteryPercent in 0..20 -> Color(0xFFFF453A)
+                        else -> Color.White
+                    }
+                    val pad = 2.dp.toPx()
+                    val fillW = ((bodyW - pad * 2f) * level).coerceAtLeast(2.dp.toPx())
+                    drawRoundRect(
+                        color = fillColor,
+                        topLeft = Offset(pad, pad),
+                        size = androidx.compose.ui.geometry.Size(fillW, bodyH - pad * 2f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                    )
+                    // Right battery terminal nub
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.55f),
+                        topLeft = Offset(bodyW + 1.dp.toPx(), bodyH * 0.30f),
+                        size = androidx.compose.ui.geometry.Size(1.6.dp.toPx(), bodyH * 0.40f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    )
+                }
             }
         }
     }
@@ -2709,19 +2864,39 @@ private fun IOSFolderIcon(
         }
         .clip(RoundedCornerShape(17.dp)).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.size(53.dp).clip(RoundedCornerShape(15.dp)).background(Color(0x55FFFFFF))
-            .border(1.dp, Color(0x65FFFFFF), RoundedCornerShape(15.dp)).padding(5.dp)) {
-            val preview = apps.take(4)
-            preview.forEachIndexed { index, app ->
-                val x = if (index % 2 == 0) 0.dp else 22.dp
-                val y = if (index < 2) 0.dp else 22.dp
-                Image(bitmap = app.icon, contentDescription = null,
-                    modifier = Modifier.offset(x = x, y = y).size(20.dp).clip(RoundedCornerShape(5.dp)),
-                    colorFilter = wippixIconColorFilter(LocalWippixIconAppearance.current))
+        LiquidGlassPanel(
+            modifier = Modifier.size(56.dp),
+            shape = RoundedCornerShape(14.dp),
+            dockStyle = true,
+            cornerRadiusDp = 14f,
+            frostStrength = 0.85f
+        ) {
+            Box(Modifier.fillMaxSize().padding(6.dp)) {
+                val preview = apps.take(4)
+                preview.forEachIndexed { index, app ->
+                    val x = if (index % 2 == 0) 0.dp else 23.dp
+                    val y = if (index < 2) 0.dp else 23.dp
+                    IOS27AppIconTile(
+                        bitmap = app.icon,
+                        packageName = app.packageName,
+                        label = app.label,
+                        size = 20.dp,
+                        appearance = LocalWippixIconAppearance.current,
+                        modifier = Modifier.offset(x = x, y = y)
+                    )
+                }
             }
         }
-        Text(folder.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(
+            folder.name,
+            color = Color.White,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 3f))
+        )
     }
 }
 
@@ -2768,15 +2943,37 @@ private fun HomeWidgetsSection(
 ) {
     if (homeWidgetIds.isEmpty()) {
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.Top
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
                 WeatherWidgetCard(Modifier.fillMaxWidth())
+                Text(
+                    "Weather",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 4f))
+                )
             }
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
                 InteractiveCalendarWidgetCard(Modifier.fillMaxWidth())
+                Text(
+                    "Calendar",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 4f))
+                )
             }
         }
         return
@@ -2963,15 +3160,24 @@ private fun HomeWidgetsSection(
 @Composable
 private fun HomeAppAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+        Modifier
+            .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
-        Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-            overflow = TextOverflow.Ellipsis)
+        Text(
+            label,
+            color = tint,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(10.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -3114,48 +3320,65 @@ private fun AppActionMenuCard(
     onEdit: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(20.dp)
     LiquidGlassPanel(
-        Modifier.widthIn(min = 260.dp, max = 310.dp),
-        shape,
-        dockStyle = true
+        modifier = Modifier.width(248.dp),
+        shape = shape,
+        dockStyle = true,
+        cornerRadiusDp = 20f,
+        tintOverride = Color(0xFF181B24),
+        tintAlphaOverride = 0.62f,
+        frostStrength = 0.94f,
+        refractionStrength = 1.0f
     ) {
-        Box(
-            Modifier.fillMaxWidth().shadow(18.dp, shape, clip = false).clip(shape)
-                .background(Color(0xEAF1F2F5))
-                .border(1.dp, Color(0xF0FFFFFF), shape)
-                .padding(9.dp)
-        ) {
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        Column(Modifier.fillMaxWidth()) {
+            // Compact iOS 27 app header
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    WippixIconFinish(app.icon, app.label, 38.dp, 9.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(app.label, color = Color(0xFF17181C), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("$surfaceLabel actions", color = Color(0xFF737681), fontSize = 10.sp)
-                    }
-                    IOSCircleButton(Icons.Default.Close, "Close app actions", onDismiss)
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1F111318)))
-                HomeAppAction(Icons.Default.Remove, removeLabel, Color(0xFFD52F3A), onRemove)
-                HomeAppAction(
-                    Icons.Default.Fingerprint,
-                    if (protected) "Turn Off App Authentication" else "Require Biometrics",
-                    if (protected) Color(0xFFCE3846) else Color(0xFF17181C),
-                    onToggleProtection
+                IOS27AppIconTile(
+                    bitmap = app.icon,
+                    packageName = app.packageName,
+                    label = app.label,
+                    size = 32.dp,
+                    appearance = LocalWippixIconAppearance.current
                 )
-                HomeAppAction(Icons.Default.Edit, editLabel, Color(0xFF17181C), onEdit)
-                Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Color(0x1F111318)))
-                HomeAppAction(Icons.Default.PlayArrow, "Open", Color(0xFF17181C), onOpen)
-                HomeAppAction(Icons.Default.Info, "App info", Color(0xFF17181C), onAppInfo)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        app.label,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        surfaceLabel,
+                        color = Color(0x99FFFFFF),
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                }
             }
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0x2EFFFFFF)))
+            HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White, onOpen)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x1FFFFFFF)))
+            HomeAppAction(Icons.Default.Info, "App Info", Color.White, onAppInfo)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x1FFFFFFF)))
+            HomeAppAction(
+                Icons.Default.Fingerprint,
+                if (protected) "Don't Require Biometrics" else "Require Biometrics",
+                Color.White,
+                onToggleProtection
+            )
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x1FFFFFFF)))
+            HomeAppAction(Icons.Default.Edit, editLabel, Color.White, onEdit)
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0x2EFFFFFF)))
+            HomeAppAction(Icons.Default.DeleteOutline, removeLabel, Color(0xFFFF453A), onRemove)
         }
     }
 }
@@ -3202,40 +3425,90 @@ private fun WeatherWidgetCard(modifier: Modifier) {
     LaunchedEffect(locationAllowed, refresh) {
         if (locationAllowed) { loading = true; weather = loadWippixWeather(context); loading = false }
     }
-    val shape = RoundedCornerShape(23.dp)
+    val shape = RoundedCornerShape(24.dp)
     LiquidGlassPanel(
-        modifier.aspectRatio(1f).clickable {
+        modifier = modifier.aspectRatio(1f).clickable {
             if (!locationAllowed) askLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
             else refresh++
         },
-        shape,
-        dockStyle = true
+        shape = shape,
+        dockStyle = true,
+        cornerRadiusDp = 24f,
+        tintOverride = Color(0xFF1D62B8),
+        tintAlphaOverride = 0.56f,
+        frostStrength = 0.88f,
+        refractionStrength = 1.05f
     ) {
         Box(
-            Modifier.fillMaxSize()
-                .background(Brush.linearGradient(listOf(
-                    Color(0x5969B7F5), Color(0x4C2879C4), Color(0x48175A9D)
-                )))
-                .padding(13.dp)
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xA61957B8),
+                            Color(0x882E86DE),
+                            Color(0x7A57B1FA)
+                        )
+                    )
+                )
+                .padding(14.dp)
         ) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                Text(weather?.location?.takeIf { it.isNotBlank() } ?: "Weather", color = Color.White,
-                    fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(if (weather != null) "${weather!!.temperature}°" else if (loading) "…" else "—°",
-                        color = Color.White, fontSize = 39.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.6).sp)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFE36B), modifier = Modifier.size(15.dp))
-                        Text(weather?.condition ?: if (!locationAllowed) "Tap to enable" else "Weather",
-                            color = Color(0xFFF4F8FF), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            weather?.location?.takeIf { it.isNotBlank() } ?: "Weather",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            Icons.Default.NearMe,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(11.dp)
+                        )
                     }
-                    if (weather != null) {
-                        Text("Feels ${weather!!.feelsLike}°  ·  Humidity ${weather!!.humidity}%",
-                            color = Color(0xE8FFFFFF), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    } else {
-                        Text(if (!locationAllowed) "Local forecast" else "Tap to refresh",
-                            color = Color(0xE8FFFFFF), fontSize = 9.sp)
+                    Text(
+                        if (weather != null) "${weather!!.temperature}°" else if (loading) "…" else "—°",
+                        color = Color.White,
+                        fontSize = 44.sp,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = (-2).sp,
+                        lineHeight = 46.sp
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val weatherIcon = when {
+                        weather?.condition?.contains("Rain", true) == true ||
+                            weather?.condition?.contains("Shower", true) == true -> Icons.Default.WaterDrop
+                        weather?.condition?.contains("Cloud", true) == true -> Icons.Default.Cloud
+                        weather?.condition?.contains("Snow", true) == true -> Icons.Default.AcUnit
+                        else -> Icons.Default.WbSunny
                     }
+                    val iconTint = if (weatherIcon == Icons.Default.WbSunny) Color(0xFFFFE259) else Color.White
+                    Icon(weatherIcon, null, tint = iconTint, modifier = Modifier.size(16.dp))
+                    Text(
+                        weather?.condition ?: if (!locationAllowed) "Tap to enable" else "Local Forecast",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (weather != null) "Feels ${weather!!.feelsLike}° · ${weather!!.humidity}%"
+                        else if (!locationAllowed) "Location required" else "Tap to refresh",
+                        color = Color(0xD9FFFFFF),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -3248,29 +3521,68 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
     val today = remember { Calendar.getInstance() }
     val weekday = remember { SimpleDateFormat("EEEE", Locale.getDefault()).format(Date()) }
     val dayNumber = today.get(Calendar.DAY_OF_MONTH)
-    val shape = RoundedCornerShape(23.dp)
+    val shape = RoundedCornerShape(24.dp)
+    val monthName = remember { SimpleDateFormat("MMMM", Locale.getDefault()).format(Date()) }
     LiquidGlassPanel(
-        modifier.aspectRatio(1f).clickable {
+        modifier = modifier.aspectRatio(1f).clickable {
             runCatching {
                 context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
             }
         },
-        shape,
-        dockStyle = true
+        shape = shape,
+        dockStyle = true,
+        cornerRadiusDp = 24f,
+        tintOverride = Color(0xFFFAFAFD),
+        tintAlphaOverride = 0.84f,
+        frostStrength = 0.94f,
+        refractionStrength = 1.0f
     ) {
         Box(
-            Modifier.fillMaxSize().background(Color(0x70FFFFFF), shape).padding(15.dp)
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xD9FFFFFF), Color(0xCCF2F4F8))
+                    ),
+                    shape
+                )
+                .padding(14.dp)
         ) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(weekday.uppercase(Locale.getDefault()), color = Color(0xFFE45B65),
-                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.45.sp)
-                    Text(dayNumber.toString(), color = Color(0xFF17181D), fontSize = 39.sp,
-                        fontWeight = FontWeight.Light, letterSpacing = (-1.5).sp,
-                        style = TextStyle(shadow = Shadow(Color(0x66000000), Offset(0f, 1f), 2f)))
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(
+                        weekday.uppercase(Locale.getDefault()),
+                        color = Color(0xFFFF3B30),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp
+                    )
+                    Text(
+                        dayNumber.toString(),
+                        color = Color(0xFF111216),
+                        fontSize = 44.sp,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = (-1.8).sp,
+                        lineHeight = 46.sp
+                    )
                 }
-                Text("No Events Today", color = Color(0xFF55565E), fontSize = 10.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        monthName,
+                        color = Color(0xFF3A3C44),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "No events today",
+                        color = Color(0xFF787B86),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -3507,42 +3819,49 @@ private fun IOSAppIcon(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
-            val homeIconSize = if (hideLabel) 61.dp else 56.dp
-            val iconShape = RoundedCornerShape(if (iOSInspiredIcons) homeIconSize * 0.22f else 7.dp)
-            if (iconAppearance == "Clear Glass") {
-                Box(Modifier.size(homeIconSize).shadow(9.dp, iconShape).clip(iconShape)
-                    .background(Brush.linearGradient(listOf(Color(0x70FFFFFF), Color(0x20FFFFFF), Color(0x426BA8D8))))
-                    .border(1.dp, Brush.linearGradient(listOf(Color(0xDFFFFFFF), Color(0x28FFFFFF))), iconShape),
-                    contentAlignment = Alignment.Center) {
-                    Image(bitmap = customBitmap ?: app.icon, contentDescription = app.label,
-                        modifier = Modifier.fillMaxSize(0.76f),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xEFFFFFFF)))
-                }
-            } else {
-                WippixIconFinish(
-                    bitmap = customBitmap ?: app.icon,
-                    contentDescription = app.label,
-                    size = homeIconSize,
-                    cornerRadius = homeIconSize * 0.22f,
-                    imageScale = if (customBitmap == null && iOSInspiredIcons) 1.08f else 1f,
-                    colorFilter = if (customBitmap == null) iconColorFilter else null
-                )
-            }
+            val homeIconSize = if (hideLabel) 62.dp else 58.dp
+            IOS27AppIconTile(
+                bitmap = customBitmap ?: app.icon,
+                packageName = app.packageName,
+                label = app.label,
+                size = homeIconSize,
+                appearance = iconAppearance,
+                hasCustomBitmap = customBitmap != null
+            )
             if (editing) {
-                Box(Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)
-                    .size(21.dp).shadow(2.dp, CircleShape).clip(CircleShape)
-                    .background(Color(0xFFFF453A)).border(1.2.dp, Color.White, CircleShape)
-                    .clickable { onRemoveFromHome(app.packageName) },
-                    contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Remove, contentDescription = "Remove ${app.label} from Home Screen",
-                        tint = Color.White, modifier = Modifier.size(14.dp))
+                // Authentic iOS 27 frosted glass minus badge
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = (-6).dp, y = (-6).dp)
+                        .size(22.dp)
+                        .shadow(4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color(0xD6E4E7F0))
+                        .border(0.8.dp, Color(0xE8FFFFFF), CircleShape)
+                        .clickable { onRemoveFromHome(app.packageName) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Remove,
+                        contentDescription = "Remove ${app.label} from Home Screen",
+                        tint = Color(0xFF1C1D22),
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }
-        if (!hideLabel) Text(app.label, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            style = TextStyle(shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 3f)))
+        if (!hideLabel) Text(
+            app.label,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 4f))
+        )
     }
 }
 
@@ -3617,12 +3936,13 @@ private fun IOSDockApp(
             },
         contentAlignment = Alignment.Center
     ) {
-        WippixIconFinish(
+        IOS27AppIconTile(
             bitmap = customBitmap ?: app.icon,
-            contentDescription = app.label,
+            packageName = app.packageName,
+            label = app.label,
             size = iconSize.dp,
-            cornerRadius = if (iOSInspiredIcons) (iconSize * 0.22f).dp else 10.dp,
-            colorFilter = if (customBitmap == null) iconColorFilter else null
+            appearance = iconAppearance,
+            hasCustomBitmap = customBitmap != null
         )
     }
 }
@@ -3662,8 +3982,9 @@ private fun CustomizeIconsScreen(
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("ICON STYLE", color = secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                listOf("Keep Current Icons", "Wippix iOS-inspired appearance", "Light Icons", "Dark Icons",
-                    "Clear Glass", "Tinted · Blue", "Tinted · Violet", "Tinted · Mint", "Tinted · Rose").forEach { option ->
+                listOf("iOS 27 Glass", "Clear Glass", "Dark Icons", "Light Icons",
+                    "Tinted · Blue", "Tinted · Violet", "Tinted · Mint", "Tinted · Rose", "Tinted · Gold",
+                    "Keep Current Icons").forEach { option ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onIconAppearanceChanged(option) }
                         .padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(option, color = primary, modifier = Modifier.weight(1f), fontSize = 13.sp)
@@ -5073,6 +5394,7 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ControlCentreScreen(
     mediaTitle: String,
@@ -5263,225 +5585,412 @@ private fun ControlCentreScreen(
     }
 
     Box(
-        Modifier.fillMaxSize().background(Color(0x79030812)).clickable(
-            interactionSource = remember { MutableInteractionSource() }, indication = null
-        ) { onBack() },
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        LiquidGlassPanel(
-            Modifier.fillMaxWidth().fillMaxHeight(0.91f)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-            RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-            dockStyle = true
-        ) {
-            Column(
-                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(15.dp)
-            ) {
-                Box(
-                    Modifier.width(42.dp).height(5.dp).clip(CircleShape)
-                        .background(if (settingsDark) Color(0x77FFFFFF) else Color(0x99777777))
-                        .align(Alignment.CenterHorizontally)
-                        .pointerInput(onBack) {
-                            var distance = 0f
-                            detectVerticalDragGestures(
-                                onVerticalDrag = { change, amount -> distance += amount; change.consume() },
-                                onDragEnd = { if (distance > 65.dp.toPx()) onBack(); distance = 0f },
-                                onDragCancel = { distance = 0f }
-                            )
-                        }
+        Modifier
+            .fillMaxSize()
+            .background(Color(0x66060912))
+            .pointerInput(onBack) {
+                var distance = 0f
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, amount -> distance += amount; change.consume() },
+                    onDragEnd = { if (distance < -56.dp.toPx()) onBack(); distance = 0f },
+                    onDragCancel = { distance = 0f }
                 )
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("WIPPIX", color = controlMuted, fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Text("Control Centre", color = controlPrimary, fontSize = 27.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onBack() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Top bar: + (Customize) on left, Close on right (authentic iOS 27 Control Center)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier.size(38.dp).clickable { editMode = !editMode },
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 19f,
+                    tintOverride = if (editMode) Color(0xFF0A84FF) else Color(0xFF181C26),
+                    tintAlphaOverride = if (editMode) 0.65f else 0.34f
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (editMode) Icons.Default.Check else Icons.Default.Add,
+                            contentDescription = if (editMode) "Done" else "Customize Control Center",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    Text(
-                        if (editMode) "Done" else "Customize",
-                        color = if (editMode) Color.White else controlPrimary,
-                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(RoundedCornerShape(18.dp))
-                            .background(if (editMode) Color(0xFF1677F8) else controlTile)
-                            .clickable { editMode = !editMode }
-                            .padding(horizontal = 15.dp, vertical = 9.dp)
-                    )
                 }
                 LiquidGlassPanel(
-                    Modifier.fillMaxWidth(),
-                    RoundedCornerShape(23.dp),
-                    dockStyle = true
+                    modifier = Modifier.size(38.dp).clickable(onClick = onBack),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 19f,
+                    tintOverride = Color(0xFF181C26),
+                    tintAlphaOverride = 0.34f
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close Control Center",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+
+            // Row 1: 2x2 Connectivity Cluster (left) + 2x2 Now Playing Card (right)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // 2x2 Connectivity Liquid Glass Tile
+                LiquidGlassPanel(
+                    modifier = Modifier.weight(1f).aspectRatio(1f),
+                    shape = RoundedCornerShape(28.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 28f,
+                    tintOverride = Color(0xFF141822),
+                    tintAlphaOverride = 0.42f,
+                    frostStrength = 0.90f
+                ) {
+                    Column(
+                        Modifier.fillMaxSize().padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
-                                .background(controlTile),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.MusicNote, null, tint = controlPrimary, modifier = Modifier.size(22.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            IOS27ControlCircle(
+                                icon = Icons.Default.Wifi,
+                                active = true,
+                                activeBg = Color(0xFF0A84FF),
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                                    else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
+                                }
+                            )
+                            IOS27ControlCircle(
+                                icon = Icons.Default.Bluetooth,
+                                active = true,
+                                activeBg = Color(0xFF0A84FF),
+                                onClick = { openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS) }
+                            )
                         }
-                        Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                .clickable(enabled = hasMedia) { onOpenMediaApp(mediaPackage) },
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            IOS27ControlCircle(
+                                icon = Icons.Default.SignalCellularAlt,
+                                active = true,
+                                activeBg = Color(0xFF34C759),
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                                    else openSystemPanel(Settings.ACTION_WIRELESS_SETTINGS)
+                                }
+                            )
+                            IOS27ControlCircle(
+                                icon = Icons.Default.AirplanemodeActive,
+                                active = false,
+                                activeBg = Color(0xFFFF9F0A),
+                                onClick = { openSystemPanel(Settings.ACTION_AIRPLANE_MODE_SETTINGS) }
+                            )
+                        }
+                    }
+                }
+
+                // 2x2 Now Playing Liquid Glass Tile
+                LiquidGlassPanel(
+                    modifier = Modifier
+                        .weight(1f)
+                        .aspectRatio(1f)
+                        .clickable(enabled = hasMedia) { onOpenMediaApp(mediaPackage) },
+                    shape = RoundedCornerShape(28.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 28f,
+                    tintOverride = Color(0xFF141822),
+                    tintAlphaOverride = 0.42f,
+                    frostStrength = 0.90f
+                ) {
+                    Column(
+                        Modifier.fillMaxSize().padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
                         ) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Color(0x28FFFFFF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(21.dp))
+                            }
+                            Icon(
+                                Icons.Default.GraphicEq,
+                                null,
+                                tint = if (mediaPlaying) Color(0xFF34C759) else Color(0x80FFFFFF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
                                 if (hasMedia) mediaTitle else "Not Playing",
-                                color = controlPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                if (hasMedia) mediaArtist.ifBlank { "Now playing" } else "Media controls appear here",
-                                color = controlSecondary, fontSize = 10.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                                if (hasMedia) mediaArtist.ifBlank { "Now Playing" } else "Audio",
+                                color = Color(0x99FFFFFF),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (hasMedia) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.SkipPrevious, "Previous track",
-                                    tint = controlPrimary,
-                                    modifier = Modifier.size(28.dp).clip(CircleShape)
-                                        .clickable { sendMediaControl("previous") }.padding(4.dp)
-                                )
-                                Icon(
-                                    if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    if (mediaPlaying) "Pause" else "Play",
-                                    tint = controlPrimary,
-                                    modifier = Modifier.size(34.dp).clip(CircleShape)
-                                        .clickable { sendMediaControl("play_pause") }.padding(4.dp)
-                                )
-                                Icon(
-                                    Icons.Default.SkipNext, "Next track",
-                                    tint = controlPrimary,
-                                    modifier = Modifier.size(28.dp).clip(CircleShape)
-                                        .clickable { sendMediaControl("next") }.padding(4.dp)
-                                )
-                            }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.SkipPrevious,
+                                "Previous",
+                                tint = if (hasMedia) Color.White else Color(0x66FFFFFF),
+                                modifier = Modifier.size(24.dp).clip(CircleShape)
+                                    .clickable(enabled = hasMedia) { sendMediaControl("previous") }
+                            )
+                            Icon(
+                                if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                if (mediaPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp).clip(CircleShape)
+                                    .clickable(enabled = hasMedia) { sendMediaControl("play_pause") }
+                            )
+                            Icon(
+                                Icons.Default.SkipNext,
+                                "Next",
+                                tint = if (hasMedia) Color.White else Color(0x66FFFFFF),
+                                modifier = Modifier.size(24.dp).clip(CircleShape)
+                                    .clickable(enabled = hasMedia) { sendMediaControl("next") }
+                            )
                         }
                     }
                 }
-                if (editMode) {
-                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), dockStyle = true) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("INCLUDE CONTROLS", color = controlSecondary, fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                            controls.forEach { control ->
-                                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(control.icon, contentDescription = null, tint = controlPrimary, modifier = Modifier.size(19.dp))
-                                    Spacer(Modifier.width(11.dp))
-                                    Text(control.label, color = controlPrimary, fontSize = 12.sp,
-                                        modifier = Modifier.weight(1f))
-                                    Switch(
-                                        checked = control.key in visibleControls,
-                                        onCheckedChange = { checked ->
-                                            val updated = if (checked) visibleControls + control.key else visibleControls - control.key
-                                            visibleControls = updated
-                                            prefs.edit().putStringSet("control_centre_visible_tiles", updated.toSet()).apply()
-                                        }
+            }
+
+            // Row 2: Quick toggles (left) + Iconic iOS 27 Vertical Brightness & Volume Glass Pill Sliders (right)
+            Row(
+                Modifier.fillMaxWidth().height(152.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Left column: 2 circular glass buttons + Focus glass pill
+                Column(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        IOS27GlassToggleButton(
+                            modifier = Modifier.weight(1f).height(69.dp),
+                            icon = Icons.Default.ScreenRotation,
+                            active = autoRotateEnabled,
+                            activeIconTint = Color(0xFFFF453A),
+                            onClick = { toggleAutoRotate() },
+                            onLongClick = { openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS) }
+                        )
+                        IOS27GlassToggleButton(
+                            modifier = Modifier.weight(1f).height(69.dp),
+                            icon = if (torchEnabled) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
+                            active = torchEnabled,
+                            activeIconTint = Color(0xFF0A84FF),
+                            onClick = { toggleTorch() },
+                            onLongClick = {
+                                if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                    showTorchOptions = true
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
+                        )
+                    }
+
+                    // Focus Pill
+                    LiquidGlassPanel(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(69.dp)
+                            .combinedClickable(
+                                onClick = { toggleFocus() },
+                                onLongClick = { openSystemPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) }
+                            ),
+                        shape = CircleShape,
+                        dockStyle = true,
+                        cornerRadiusDp = 34f,
+                        tintOverride = if (focusEnabled) Color.White else Color(0xFF141822),
+                        tintAlphaOverride = if (focusEnabled) 0.88f else 0.42f,
+                        frostStrength = 0.90f
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(11.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(if (focusEnabled) Color(0xFF5E5CE6) else Color(0x28FFFFFF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.DoNotDisturbOn,
+                                    contentDescription = "Focus",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Text(
+                                if (focusEnabled) "Do Not Disturb" else "Focus",
+                                color = if (focusEnabled) Color(0xFF111216) else Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Right column: Vertical Brightness & Volume Liquid Glass Pill Sliders
+                Row(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    IOS27VerticalGlassSlider(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fraction = (brightness / 255f).coerceIn(0f, 1f),
+                        icon = Icons.Default.Brightness6,
+                        onFractionChange = { frac ->
+                            val value = (frac * 255f).coerceIn(0f, 255f)
+                            brightness = value
+                            if (canWriteBrightness) {
+                                runCatching {
+                                    Settings.System.putInt(
+                                        context.contentResolver,
+                                        Settings.System.SCREEN_BRIGHTNESS,
+                                        value.toInt()
                                     )
                                 }
+                            } else {
+                                openWriteSettings()
                             }
                         }
-                    }
-                }
-                if (connectivityControls.isNotEmpty()) {
-                    Text("CONNECTIVITY", color = controlSecondary, fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(21.dp), dockStyle = true) {
-                        Row(Modifier.fillMaxWidth().padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            connectivityControls.forEach { control ->
-                                Row(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
-                                        .background(controlTile)
-                                        .clickable(onClick = control.action)
-                                        .padding(horizontal = 11.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                ) {
-                                    Icon(control.icon, contentDescription = null, tint = controlPrimary,
-                                        modifier = Modifier.size(21.dp))
-                                    Text(control.label, color = controlPrimary, fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold, maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis)
-                                }
+                    )
+                    IOS27VerticalGlassSlider(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fraction = (musicVolume / maxMusicVolume.toFloat()).coerceIn(0f, 1f),
+                        icon = if (musicVolume <= 0.1f) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                        onFractionChange = { frac ->
+                            val value = (frac * maxMusicVolume).coerceIn(0f, maxMusicVolume.toFloat())
+                            musicVolume = value
+                            runCatching {
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0)
                             }
                         }
-                    }
+                    )
                 }
-                if (otherControls.isNotEmpty()) {
-                    Text("QUICK CONTROLS", color = controlSecondary, fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                    otherControls.chunked(2).forEach { rowControls ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            rowControls.forEach { control ->
-                                ControlCentreTile(
-                                    Modifier.weight(1f), control.icon, control.label,
-                                    onClick = control.action, onLongClick = control.longAction,
-                                    active = control.active
-                                )
-                            }
-                            repeat(2 - rowControls.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                }
-                LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(23.dp), dockStyle = true) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Brightness6, null, tint = controlPrimary, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(9.dp))
-                            Text("Display brightness", color = controlPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.weight(1f))
-                            Text("${(brightness / 255f * 100).toInt()}%", color = controlSecondary, fontSize = 11.sp)
-                        }
-                        Slider(
-                            value = brightness,
-                            onValueChange = { value ->
-                                brightness = value
-                                if (canWriteBrightness) runCatching {
-                                    Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value.toInt())
-                                }
-                            },
-                            valueRange = 0f..255f,
-                            enabled = canWriteBrightness
+            }
+
+            // Row 3: Circular Liquid Glass Quick Utility Controls
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                IOS27GlassToggleButton(
+                    modifier = Modifier.weight(1f).aspectRatio(1f),
+                    icon = Icons.Default.BatteryChargingFull,
+                    active = false,
+                    activeIconTint = Color(0xFF34C759),
+                    onClick = { openSystemPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS) }
+                )
+                IOS27GlassToggleButton(
+                    modifier = Modifier.weight(1f).aspectRatio(1f),
+                    icon = Icons.Default.DisplaySettings,
+                    active = false,
+                    activeIconTint = Color(0xFF0A84FF),
+                    onClick = { openSystemPanel(Settings.ACTION_DISPLAY_SETTINGS) }
+                )
+                IOS27GlassToggleButton(
+                    modifier = Modifier.weight(1f).aspectRatio(1f),
+                    icon = Icons.Default.CameraAlt,
+                    active = false,
+                    activeIconTint = Color.White,
+                    onClick = { openSystemPanel(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) }
+                )
+                IOS27GlassToggleButton(
+                    modifier = Modifier.weight(1f).aspectRatio(1f),
+                    icon = Icons.Default.Settings,
+                    active = false,
+                    activeIconTint = Color.White,
+                    onClick = { openSystemPanel(Settings.ACTION_SETTINGS) }
+                )
+            }
+
+            if (editMode) {
+                LiquidGlassPanel(
+                    Modifier.fillMaxWidth(),
+                    RoundedCornerShape(24.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 24f,
+                    tintOverride = Color(0xFF141822),
+                    tintAlphaOverride = 0.54f
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "CONTROL CENTER",
+                            color = Color(0x99FFFFFF),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp
                         )
                         if (!canWriteBrightness) {
-                            Text("Brightness access is off.", color = controlSecondary, fontSize = 10.sp)
-                            Text("Grant access", color = Color(0xFF1677F8), fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                                            Uri.parse("package:${context.packageName}")))
-                                    }
-                                }.padding(vertical = 4.dp))
+                            Row(
+                                Modifier.fillMaxWidth().clickable { openWriteSettings() }.padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Allow Brightness Control", color = Color.White, fontSize = 13.sp)
+                                Text("Grant", color = Color(0xFF0A84FF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(controlDivider))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.VolumeUp, null, tint = controlPrimary, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(9.dp))
-                            Text("Media volume", color = controlPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.weight(1f))
-                            Text("${musicVolume.toInt()}/$maxMusicVolume", color = controlSecondary, fontSize = 11.sp)
-                        }
-                        Slider(value = musicVolume, onValueChange = { value ->
-                            musicVolume = value
-                            runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0) }
-                        }, valueRange = 0f..maxMusicVolume.toFloat())
+                        Text(
+                            "Long-press Flashlight to adjust torch intensity. Swipe up or tap outside to close.",
+                            color = Color(0xAAFFFFFF),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
                     }
                 }
-                Text("Wi-Fi and Bluetooth open Android's controls where direct toggling is restricted. Auto-rotate and Focus may need special access; long-press the flashlight to adjust supported torch intensity.",
-                    color = controlMuted, fontSize = 10.sp, lineHeight = 15.sp)
-                Spacer(Modifier.height(8.dp))
             }
+            Spacer(Modifier.height(12.dp))
         }
     }
     if (showTorchOptions) {
@@ -5511,6 +6020,107 @@ private fun ControlCentreScreen(
                         modifier = Modifier.align(Alignment.End).clickable { showTorchOptions = false }.padding(8.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun IOS27ControlCircle(
+    icon: ImageVector,
+    active: Boolean,
+    activeBg: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(if (active) activeBg else Color(0x2BFFFFFF))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun IOS27GlassToggleButton(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    active: Boolean,
+    activeIconTint: Color,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    LiquidGlassPanel(
+        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = CircleShape,
+        dockStyle = true,
+        cornerRadiusDp = 36f,
+        tintOverride = if (active) Color.White else Color(0xFF141822),
+        tintAlphaOverride = if (active) 0.90f else 0.42f,
+        frostStrength = 0.90f
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (active) activeIconTint else Color.White,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun IOS27VerticalGlassSlider(
+    modifier: Modifier = Modifier,
+    fraction: Float,
+    icon: ImageVector,
+    onFractionChange: (Float) -> Unit
+) {
+    val currentOnChange by rememberUpdatedState(onFractionChange)
+    val clamped = fraction.coerceIn(0f, 1f)
+    LiquidGlassPanel(
+        modifier = modifier.pointerInput(Unit) {
+            detectVerticalDragGestures { change, _ ->
+                val h = size.height.toFloat().coerceAtLeast(1f)
+                val newFrac = (1f - (change.position.y / h)).coerceIn(0f, 1f)
+                currentOnChange(newFrac)
+                change.consume()
+            }
+        }.pointerInput(Unit) {
+            detectTapGestures { offset ->
+                val h = size.height.toFloat().coerceAtLeast(1f)
+                val newFrac = (1f - (offset.y / h)).coerceIn(0f, 1f)
+                currentOnChange(newFrac)
+            }
+        },
+        shape = RoundedCornerShape(28.dp),
+        dockStyle = true,
+        cornerRadiusDp = 28f,
+        tintOverride = Color(0xFF141822),
+        tintAlphaOverride = 0.44f,
+        frostStrength = 0.90f
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(clamped)
+                    .background(Color(0xE8FFFFFF))
+            )
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (clamped > 0.24f) Color(0xFF1C1D24) else Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+                    .size(22.dp)
+            )
         }
     }
 }
@@ -5942,272 +6552,17 @@ private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-private val DesktopGlassShaderSource = """
-    uniform shader backdrop;
-    uniform float2 resolution;
-    uniform float2 origin;
-    uniform float cornerRadius;
-    uniform float density;
-    uniform float glassPower;
-    uniform float glassOpacity;
-    uniform float3 tintColor;
-
-    float roundedBox(float2 p, float2 halfSize, float radius) {
-        float2 q = abs(p) - halfSize + radius;
-        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
-    }
-
-    half4 main(float2 p) {
-        float2 aspectP = (p - resolution * 0.5) / resolution.y;
-        float2 halfSize = float2(resolution.x * 0.5 / resolution.y, 0.5);
-        float d = roundedBox(aspectP, halfSize, cornerRadius / resolution.y);
-        float aa = max(fwidth(d) * 1.25, 0.0007);
-        float inside = 1.0 - smoothstep(-aa, aa, d);
-        float2 q = abs(aspectP) - halfSize + cornerRadius / resolution.y;
-        float2 outsideCorner = max(q, float2(0.0));
-        float2 sdfGradient;
-        if (length(outsideCorner) > 0.00001) {
-            sdfGradient = normalize(outsideCorner) * sign(aspectP);
-        } else if (q.x > q.y) {
-            sdfGradient = float2(sign(aspectP.x), 0.0);
-        } else {
-            sdfGradient = float2(0.0, sign(aspectP.y));
-        }
-        float2 surfaceNormal = normalize(sdfGradient + float2(0.000001));
-
-        // Keep refraction and dispersion inside the curved meniscus.
-        float bevelDepthPx = max(-d * resolution.y, 0.0);
-        float meniscusWidthPx = max(cornerRadius * 0.16, 2.0 * density);
-        float bevelProfile = smoothstep(0.0, meniscusWidthPx * 0.42, bevelDepthPx)
-            * (1.0 - smoothstep(meniscusWidthPx * 0.65, meniscusWidthPx, bevelDepthPx));
-        float2 screenPixel = origin + p;
-        float refractionDistancePx = min(cornerRadius * 0.075, resolution.y * 0.009);
-        float2 edgeOffset = -surfaceNormal * refractionDistancePx * glassPower * bevelProfile;
-        half3 background = backdrop.eval(screenPixel).rgb;
-        half3 edgeRefracted = backdrop.eval(screenPixel + edgeOffset).rgb;
-        float2 dispersionOffset = surfaceNormal * 0.65;
-        half3 refractedRed = backdrop.eval(screenPixel + edgeOffset + dispersionOffset).rgb;
-        half3 refractedBlue = backdrop.eval(screenPixel + edgeOffset - dispersionOffset).rgb;
-        float edgeMask = inside * bevelProfile;
-        half3 color = mix(background, edgeRefracted, edgeMask);
-        color.r = mix(color.r, refractedRed.r, edgeMask);
-        color.g = mix(color.g, edgeRefracted.g, edgeMask);
-        color.b = mix(color.b, refractedBlue.b, edgeMask);
-
-        float bodyAmount = inside * mix(0.025, 0.085, glassOpacity);
-        half3 glassTint = half3(tintColor.x, tintColor.y, tintColor.z);
-        color = mix(color, color * glassTint + half3(0.036, 0.027, 0.018) * glassOpacity, bodyAmount);
-        half3 contrastColor = (color - half3(0.5)) * 1.015 + half3(0.5);
-        color = mix(color, contrastColor, inside);
-
-        // A restrained environmental catchlight; the center stays optically clear.
-        float2 reflectionP = (q - float2(-0.34, 0.48)) * float2(1.05, 1.15);
-        float reflection = exp(-dot(reflectionP, reflectionP) * 4.2);
-        color += half3(0.96, 0.94, 0.90) * reflection * inside * 0.045;
-
-        float rimWidth = max(density / resolution.y, aa);
-        float rim = (1.0 - smoothstep(rimWidth * 0.45, rimWidth * 1.45, abs(d))) * inside;
-        float facingLight = max(0.0, dot(normalize(float2(-0.58, 0.82)), surfaceNormal));
-        float rimIntensity = 0.25 + 0.40 * pow(facingLight, 3.0);
-        float lowerShade = pow(max(0.0, dot(normalize(float2(0.48, -0.88)), surfaceNormal)), 5.0) * rim;
-        color += half3(1.0, 0.97, 0.92) * rim * rimIntensity;
-        color -= half3(0.13, 0.12, 0.10) * lowerShade * 0.13;
-        float causticDepthPx = min(4.0 * density, meniscusWidthPx * 0.7);
-        float innerCaustic = exp(-pow((bevelDepthPx - causticDepthPx) / (1.5 * density), 2.0)) * inside;
-        color += half3(0.78, 0.69, 0.57) * innerCaustic * 0.12;
-        float innerBevel = exp(-pow((d + 0.006) / 0.006, 2.0)) * inside;
-        color += half3(0.54, 0.48, 0.41) * innerBevel * 0.08;
-        return half4(clamp(color, half3(0.0), half3(1.0)), 1.0);
-    }
-"""
-
-@Composable
-internal fun LiquidGlassPanel(
-    modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
-    dockStyle: Boolean = false,
-    cornerRadiusDp: Float = 22f,
-    content: @Composable () -> Unit
-) {
-    val context = LocalContext.current
-    val wallpaper = LocalWippixWallpaper.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    val glassPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
-    val glassOpacity = glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)
-    val glassTint = glassPrefs.getString("glass_tint", "warm").orEmpty()
-    val tintColor = when (glassTint) {
-        "clear" -> Color(0xFFFFFFFF)
-        "frosted" -> Color(0xFFDCEBFF)
-        "violet" -> Color(0xFFE8DFFF)
-        "warm" -> Color(0xFFFFE8D2)
-        else -> Color(0xFFD8E8FF)
-    }
-    val shader = remember(wallpaper) {
-        if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
-        else runCatching {
-            val bitmap = wallpaper.asAndroidBitmap()
-            val metrics = context.resources.displayMetrics
-            val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            val matrix = Matrix().apply {
-                val screenWidth = metrics.widthPixels.toFloat().coerceAtLeast(1f)
-                val screenHeight = metrics.heightPixels.toFloat().coerceAtLeast(1f)
-                val cropScale = maxOf(screenWidth / bitmap.width, screenHeight / bitmap.height)
-                val cropX = (bitmap.width * cropScale - screenWidth) / 2f
-                val cropY = (bitmap.height * cropScale - screenHeight) / 2f
-                val inverseScale = 1f / cropScale
-                setValues(floatArrayOf(
-                    inverseScale, 0f, cropX * inverseScale,
-                    0f, inverseScale, cropY * inverseScale,
-                    0f, 0f, 1f
-                ))
-            }
-            bitmapShader.setLocalMatrix(matrix)
-            RuntimeShader(DesktopGlassShaderSource).apply {
-                setInputShader("backdrop", bitmapShader)
-                setFloatUniform("glassPower", 1f)
-                setFloatUniform("density", metrics.density)
-            }
-        }.getOrNull()
-    }
-    Box(
-        modifier.clip(shape).graphicsLayer {
-            this.shape = shape
-            shadowElevation = if (dockStyle) 15.dp.toPx() else 11.dp.toPx()
-            clip = true
-        }
-    ) {
-        if (shader == null) {
-            // Clear, edge-lit fallback when a live wallpaper shader is unavailable.
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.16f * glassOpacity),
-                    tintColor.copy(alpha = 0.09f * glassOpacity),
-                    Color(0xFF30271F).copy(alpha = 0.11f * glassOpacity)
-                )
-            )))
-        }
-        androidx.compose.foundation.Canvas(
-            Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
-        ) {
-            val current = shader
-            if (current != null && Build.VERSION.SDK_INT >= 33) {
-                val radius = cornerRadiusDp.dp.toPx().coerceIn(0f, minOf(size.width, size.height) / 2f)
-                current.setFloatUniform("resolution", size.width, size.height)
-                current.setFloatUniform("origin", origin.x, origin.y)
-                current.setFloatUniform("cornerRadius", radius)
-                current.setFloatUniform("density", context.resources.displayMetrics.density)
-                current.setFloatUniform("glassOpacity", glassOpacity)
-                current.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawRoundRect(
-                        RectF(0f, 0f, size.width, size.height), radius, radius, paint
-                    )
-                }
-            }
-        }
-        Box(
-            Modifier.matchParentSize().border(
-                if (dockStyle) 1.25.dp else 0.9.dp,
-                Brush.linearGradient(listOf(
-                    Color.White.copy(alpha = if (dockStyle) 0.52f else 0.38f),
-                    Color.White.copy(alpha = if (dockStyle) 0.12f else 0.08f),
-                    Color(0xFFFFDDB8).copy(alpha = if (dockStyle) 0.27f else 0.16f)
-                )),
-                shape
-            )
-        )
-        Box(
-            Modifier.align(Alignment.TopCenter).padding(top = 1.dp)
-                .fillMaxWidth(if (dockStyle) 0.72f else 0.56f)
-                .height(if (dockStyle) 2.dp else 1.dp)
-                .background(
-                    Brush.horizontalGradient(listOf(Color.Transparent, Color(0x78FFFFFF), Color.Transparent)),
-                    CircleShape
-                )
-        )
-        Box(Modifier.fillMaxSize()) { content() }
-    }
-}
-
 @Composable
 private fun DesktopLiquidGlassSample(wallpaper: ImageBitmap?) {
-    val context = LocalContext.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    val shader = remember(wallpaper) {
-        if (Build.VERSION.SDK_INT < 33 || wallpaper == null) null
-        else runCatching {
-            val bitmap = wallpaper.asAndroidBitmap()
-            val metrics = context.resources.displayMetrics
-            val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            val matrix = Matrix().apply {
-                val screenWidth = metrics.widthPixels.toFloat().coerceAtLeast(1f)
-                val screenHeight = metrics.heightPixels.toFloat().coerceAtLeast(1f)
-                val cropScale = maxOf(screenWidth / bitmap.width, screenHeight / bitmap.height)
-                val cropX = (bitmap.width * cropScale - screenWidth) / 2f
-                val cropY = (bitmap.height * cropScale - screenHeight) / 2f
-                val inverseScale = 1f / cropScale
-                setValues(floatArrayOf(
-                    inverseScale, 0f, cropX * inverseScale,
-                    0f, inverseScale, cropY * inverseScale,
-                    0f, 0f, 1f
-                ))
-            }
-            bitmapShader.setLocalMatrix(matrix)
-            RuntimeShader(DesktopGlassShaderSource).apply {
-                setInputShader("backdrop", bitmapShader)
-                setFloatUniform("glassPower", 0.64f)
-                setFloatUniform("density", metrics.density)
-                setFloatUniform("glassOpacity", 0.88f)
-                setFloatUniform("tintColor", 1f, 0.92f, 0.81f)
-            }
-        }.getOrNull()
-    }
-
-    Box(
-        Modifier.size(88.dp)
-            .graphicsLayer {
-                shape = RoundedCornerShape(23.dp)
-                shadowElevation = 20.dp.toPx()
-                clip = true
-            }
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0x52FFFFFF), Color(0x12FFFFFF), Color.Transparent),
-                    radius = 150f
-                )
-            )
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0x30FFFFFF), Color(0x0CFFFFFF), Color(0x18A58D70))
-                )
-            )
-            .border(
-                1.dp,
-                Brush.linearGradient(listOf(Color(0x7AFFFFFF), Color(0x20FFFFFF), Color(0x55FFFFFF))),
-                RoundedCornerShape(23.dp)
-            )
-    ) {
-        androidx.compose.foundation.Canvas(
-            Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
+    CompositionLocalProvider(LocalWippixWallpaper provides wallpaper) {
+        LiquidGlassPanel(
+            modifier = Modifier.size(88.dp),
+            shape = RoundedCornerShape(23.dp),
+            dockStyle = true,
+            cornerRadiusDp = 23f
         ) {
-            val current = shader
-            if (current != null && Build.VERSION.SDK_INT >= 33) {
-                val radius = 23.dp.toPx()
-                current.setFloatUniform("resolution", size.width, size.height)
-                current.setFloatUniform("origin", origin.x, origin.y)
-                current.setFloatUniform("cornerRadius", radius)
-                current.setFloatUniform("density", context.resources.displayMetrics.density)
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = current }
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawRoundRect(
-                        RectF(0f, 0f, size.width, size.height), radius, radius, paint
-                    )
-                }
-            }
+            Box(Modifier.fillMaxSize())
         }
-        Box(Modifier.fillMaxWidth().height(2.dp)
-            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xA6FFFFFF), Color.Transparent))))
     }
 }
 
@@ -6682,8 +7037,14 @@ private fun SpotlightSearchScreen(
             val suggestedApps = remember(apps, usage) { apps.sortedByDescending { usage[it.packageName] ?: 0L }.take(4) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 suggestedApps.forEach { app ->
-                    Column(Modifier.weight(1f).clickable { onLaunch(app.packageName) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(app.icon, app.label, Modifier.size(43.dp))
+                    Column(Modifier.weight(1f).clickable { onLaunch(app.packageName) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        IOS27AppIconTile(
+                            bitmap = app.icon,
+                            packageName = app.packageName,
+                            label = app.label,
+                            size = 50.dp,
+                            appearance = LocalWippixIconAppearance.current
+                        )
                         Text(app.label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -6712,7 +7073,13 @@ private fun SpotlightSearchScreen(
                             appResults.forEach { app ->
                                 Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onLaunch(app.packageName) }, onLongClick = { onAppInfo(app.packageName) }).padding(11.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                    Image(app.icon, app.label, Modifier.size(38.dp))
+                                    IOS27AppIconTile(
+                                        bitmap = app.icon,
+                                        packageName = app.packageName,
+                                        label = app.label,
+                                        size = 40.dp,
+                                        appearance = LocalWippixIconAppearance.current
+                                    )
                                     Text(app.label, color = Color.White, modifier = Modifier.weight(1f))
                                     Icon(Icons.Default.ChevronRight, null, tint = Color.White)
                                 }
