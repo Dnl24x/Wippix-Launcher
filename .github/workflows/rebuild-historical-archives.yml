@@ -31,7 +31,7 @@ jobs:
             source_ref: "22d12c04b80fe2b73f829b3ac332c1a84a21262b"
             version_code: 1004
           - version: "0.4.0"
-            source_ref: "ad9d8b54c50127f648f7920daacecfabef2362e3"
+            source_ref: "fd6d3894b93b91d43afa576518ba47c2724dba2f"
             version_code: 1005
           - version: "0.4.1"
             source_ref: "94196e62f2a64c17616806ea428cf007812b8824"
@@ -43,7 +43,7 @@ jobs:
             source_ref: "3683dec052d843289202f52454e51c20b92f42c8"
             version_code: 1008
           - version: "0.4.4"
-            source_ref: "4da73b2a60137bd4b2d0bb549d15ce72b016e4ec"
+            source_ref: "0ed32c4beb267819e65d122694171d2e6be8c7c5"
             version_code: 1009
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
