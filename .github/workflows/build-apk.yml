@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.8.0: Exact AK iOS 27 Liquid Glass Material (94% crystal clear center, luminous top/bottom lips, subtle side thickness & 0.5dp dark contour) + Interactive iOS 27 Dynamic Island (Live Music Player, Live Countdown Timer, Split Live Activity & Wippix AI morphs)."
+        default: "Wippix Launcher 0.8.1: Official iOS 27 Lock Screen (translucent glass clock, inline Weather, circular Battery Gauge ring & glass Notifications orb) + glowing rainbow Siri caret in Wippix AI."
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.8.0-build-${{ github.run_number }}
-          name: Wippix Launcher 0.8.0 (build ${{ github.run_number }})
+          tag_name: v0.8.1-build-${{ github.run_number }}
+          name: Wippix Launcher 0.8.1 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.8.0: Exact AK iOS 27 Liquid Glass Material (94% crystal clear center, luminous top/bottom lips, subtle side thickness & 0.5dp dark contour) + Interactive iOS 27 Dynamic Island (Live Music Player, Live Countdown Timer, Split Live Activity & Wippix AI morphs).' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.8.1: Official iOS 27 Lock Screen (translucent glass clock, inline Weather, circular Battery Gauge ring & glass Notifications orb) + glowing rainbow Siri caret in Wippix AI.' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

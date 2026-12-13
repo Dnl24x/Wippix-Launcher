@@ -5619,61 +5619,107 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Lock Screen Clock & Date Header (Image 2 & Image 4 right)
+            // Authentic iOS 27 Lock Screen Glass Clock + 3-Widget Row (matched to Figma 12740:35191)
+            val lockPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+            val lockCity = remember(now) { lockPrefs.getString("weather_location", "").orEmpty() }
+            val lockTemp = remember(now) { lockPrefs.getInt("weather_temp", 0) }
+            val lockCond = remember(now) { lockPrefs.getString("weather_condition", "Clear sky").orEmpty().ifBlank { "Clear sky" } }
+            val shortDateLine = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
+
             Spacer(Modifier.height(14.dp))
-            Text(
-                dateLine,
-                color = Color(0xEBFFFFFF),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                style = TextStyle(shadow = Shadow(Color(0x66000000), Offset(0f, 1f), 6f))
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    if (lockCity.isNotBlank()) "$shortDateLine · $lockCity" else dateLine,
+                    color = Color(0xF2FFFFFF),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(shadow = Shadow(Color(0x66000000), Offset(0f, 1f), 6f))
+                )
+            }
+            // Translucent iOS 27 Liquid Glass Clock numerals
             Text(
                 timeLine,
-                color = Color(0xF5FFFFFF),
-                fontSize = 84.sp,
+                color = Color(0xC8FFFFFF),
+                fontSize = 90.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-3).sp,
-                lineHeight = 86.sp,
-                style = TextStyle(shadow = Shadow(Color(0x55000000), Offset(0f, 2f), 10f))
+                letterSpacing = (-3.5).sp,
+                lineHeight = 92.sp,
+                style = TextStyle(shadow = Shadow(Color(0x66FFFFFF), Offset(0f, 0f), 14f))
             )
-            // Compact iOS 27 Lock Screen inline widgets row (Battery & Date pill)
+
+            // 3-Widget iOS 27 Lock Screen Row: Weather · Circular Battery Gauge · Liquid Glass Sunset/Notif Orb
             Row(
-                Modifier.padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassPanel(
-                    modifier = Modifier.size(48.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 24f,
-                    tintOverride = Color(0xFF1A1E2A),
-                    tintAlphaOverride = 0.34f
-                ) {
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text("$batteryPct%", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                LiquidGlassPanel(
-                    modifier = Modifier.height(48.dp).wrapContentWidth(),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 24f,
-                    tintOverride = Color(0xFF1A1E2A),
-                    tintAlphaOverride = 0.34f
-                ) {
+                // 1. Inline Weather summary
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Row(
-                        Modifier.fillMaxHeight().padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.WbSunny, null, tint = Color(0xF5FFFFFF), modifier = Modifier.size(16.dp))
+                        Text("${lockTemp}°", color = Color(0xF5FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(lockCond, color = Color(0xE0FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("H:${lockTemp + 4}° L:${lockTemp - 3}°", color = Color(0xCCFFFFFF), fontSize = 11.sp)
+                }
+
+                // 2. Circular Battery Gauge Ring (matches Figma 12740:35191 center gauge)
+                Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                        val stroke = 4.2.dp.toPx()
+                        val inset = stroke / 2f
+                        val sz = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
+                        drawArc(
+                            color = Color(0x40FFFFFF),
+                            startAngle = 135f,
+                            sweepAngle = 270f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = sz,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = Color(0xF0FFFFFF),
+                            startAngle = 135f,
+                            sweepAngle = 270f * (batteryPct / 100f),
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = sz,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        )
+                    }
+                    Text("$batteryPct", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                // 3. Circular Liquid Glass Orb (Notifications count / All Caught Up)
+                LiquidGlassPanel(
+                    modifier = Modifier.size(56.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 28f,
+                    tintOverride = Color(0xFFF8F8F8),
+                    tintAlphaOverride = 0.14f,
+                    frostStrength = 0.24f
+                ) {
+                    Column(
+                        Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(16.dp))
                         Text(
-                            if (groups.isEmpty()) "All Caught Up" else "${groups.sumOf { it.second.size }} Notifications",
+                            if (groups.isEmpty()) "0" else "${groups.sumOf { it.second.size }}",
                             color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

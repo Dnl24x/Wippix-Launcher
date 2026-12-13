@@ -310,14 +310,32 @@ internal fun WippixAIOverlay(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Text(
-                                    text = activeResult.headline,
-                                    color = Color.White,
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    lineHeight = 25.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    Text(
+                                        text = activeResult.headline,
+                                        color = Color.White,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        lineHeight = 25.sp,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    // Iconic iOS 27 Siri glowing iridescent rainbow caret (matches Figma 1:1898)
+                                    Box(
+                                        Modifier
+                                            .padding(start = 3.dp, bottom = 3.dp)
+                                            .width(2.5.dp)
+                                            .height(20.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFF472B6), Color(0xFFFACC15))
+                                                )
+                                            )
+                                    )
+                                }
                                 Spacer(Modifier.width(10.dp))
                                 Box(
                                     Modifier
