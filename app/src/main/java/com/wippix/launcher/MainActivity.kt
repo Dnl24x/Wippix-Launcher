@@ -226,6 +226,12 @@ private data class LatestRelease(
     val changeSummary: String? = null
 )
 
+private data class ArchivedBuild(
+    val versionName: String,
+    val apkUrl: String,
+    val publishedAt: String
+)
+
 class MainActivity : ComponentActivity() {
     private var wallpaperImage by mutableStateOf<ImageBitmap?>(null)
     private var wallpaperRefreshGeneration = 0L
@@ -4935,7 +4941,45 @@ private fun SettingsScreen(
     val settingsTile = if (settingsDark) Color(0x24FFFFFF) else Color(0xFFE9EAF0)
     val settingsDivider = if (settingsDark) Color(0x35FFFFFF) else Color(0xFFD9DAE0)
     var showUpdatesPage by remember { mutableStateOf(false) }
+    var archivedBuilds by remember { mutableStateOf<List<ArchivedBuild>>(emptyList()) }
+    var archiveLoading by remember { mutableStateOf(false) }
     var settingsSearch by remember { mutableStateOf("") }
+
+    LaunchedEffect(showUpdatesPage) {
+        if (showUpdatesPage && archivedBuilds.isEmpty() && !archiveLoading) {
+            archiveLoading = true
+            archivedBuilds = withContext(Dispatchers.IO) {
+                runCatching {
+                    val connection = (URL("https://api.github.com/repos/Dnl24x/Wippix-Launcher/releases?per_page=100")
+                        .openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 12000
+                        readTimeout = 12000
+                        setRequestProperty("User-Agent", "Wippix-Launcher-Android")
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                    }
+                    try {
+                        if (connection.responseCode !in 200..299) throw IllegalStateException("Release archive unavailable")
+                        val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+                        (0 until releases.length()).mapNotNull { index ->
+                            val release = releases.optJSONObject(index) ?: return@mapNotNull null
+                            val tag = release.optString("tag_name")
+                            if (!tag.endsWith("-archive")) return@mapNotNull null
+                            val version = tag.removePrefix("v").removeSuffix("-archive")
+                            val assets = release.optJSONArray("assets") ?: JSONArray()
+                            val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+                                .firstOrNull { it.optString("name") == "Wippix-Launcher.apk" }
+                                ?: return@mapNotNull null
+                            ArchivedBuild(version, apk.optString("browser_download_url"), release.optString("published_at"))
+                        }.sortedByDescending { it.versionName }
+                    } finally {
+                        connection.disconnect()
+                    }
+                }.getOrDefault(emptyList())
+            }
+            archiveLoading = false
+        }
+    }
     fun matchesSettingsSection(section: String, keywords: String): Boolean =
         settingsSearch.isBlank() || (section + " " + keywords).contains(settingsSearch.trim(), ignoreCase = true)
     val searchableSettingsSections = listOf(
@@ -5131,6 +5175,54 @@ private fun SettingsScreen(
                             }
                         }
                     }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("PREVIOUS BUILDS", color = settingsSecondary, fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    IOSSettingsGroup {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 8.dp)) {
+                            when {
+                                archiveLoading -> Text("Loading archived releases…", color = settingsSecondary,
+                                    fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                                archivedBuilds.isEmpty() -> Text(
+                                    "No archived pre-0.5.0 APKs have been published yet. Historical builds will appear here once their source commits have been rebuilt.",
+                                    color = settingsSecondary, fontSize = 12.sp, lineHeight = 17.sp,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                                else -> archivedBuilds.forEachIndexed { index, build ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(build.apkUrl)))
+                                                }
+                                            }.padding(vertical = 12.dp, horizontal = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                    ) {
+                                        Box(Modifier.size(34.dp).clip(CircleShape)
+                                            .background(Color(0x241677F8)), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.History, contentDescription = null,
+                                                tint = Color(0xFF438DF2), modifier = Modifier.size(18.dp))
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("Wippix " + build.versionName,
+                                                color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("Archived APK · original source build", color = settingsSecondary, fontSize = 10.sp)
+                                        }
+                                        Icon(Icons.Default.Download, contentDescription = "Download archived APK",
+                                            tint = Color(0xFF438DF2), modifier = Modifier.size(19.dp))
+                                    }
+                                    if (index != archivedBuilds.lastIndex) {
+                                        Box(Modifier.fillMaxWidth().padding(start = 46.dp).height(1.dp)
+                                            .background(settingsDivider))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("Archived builds are older releases. Installing one over a newer version may require uninstalling the current app first.",
+                        color = settingsSecondary, fontSize = 10.sp, lineHeight = 14.sp)
                 }
             }
         } else {
