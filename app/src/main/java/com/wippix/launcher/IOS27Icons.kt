@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -77,7 +78,11 @@ internal enum class IOS27CoreIcon {
     WALLET,
     HEALTH,
     GAMES,
-    FACETIME
+    FACETIME,
+    PODCASTS,
+    TV,
+    NEWS,
+    REMINDERS
 }
 
 internal fun matchIOS27CoreIcon(packageName: String, label: String): IOS27CoreIcon? {
@@ -99,11 +104,15 @@ internal fun matchIOS27CoreIcon(packageName: String, label: String): IOS27CoreIc
         pkg.contains("music") || lbl == "music" -> IOS27CoreIcon.MUSIC
         pkg.contains("gmail") || pkg.contains("mail") || lbl == "mail" -> IOS27CoreIcon.MAIL
         pkg.contains("maps") || lbl == "maps" -> IOS27CoreIcon.MAPS
-        pkg == "com.android.vending" || lbl == "app store" || lbl == "play store" -> IOS27CoreIcon.APP_STORE
+        pkg == "com.android.vending" || lbl == "app store" || lbl == "play store" || lbl == "app market" -> IOS27CoreIcon.APP_STORE
         pkg.contains("wallet") || lbl == "wallet" -> IOS27CoreIcon.WALLET
         pkg.contains("health") || pkg.contains("fitness") || lbl == "health" -> IOS27CoreIcon.HEALTH
         pkg.contains("play.games") || lbl == "games" -> IOS27CoreIcon.GAMES
         pkg.contains("meet") || lbl == "facetime" -> IOS27CoreIcon.FACETIME
+        pkg.contains("podcast") || lbl == "podcasts" -> IOS27CoreIcon.PODCASTS
+        pkg.contains("appletv") || pkg.contains("videos") || lbl == "tv" -> IOS27CoreIcon.TV
+        pkg.contains("magazines") || pkg.contains("news") || lbl == "news" -> IOS27CoreIcon.NEWS
+        pkg.contains("tasks") || pkg.contains("reminder") || lbl == "reminders" -> IOS27CoreIcon.REMINDERS
         else -> null
     }
 }
@@ -114,6 +123,30 @@ internal fun tintColorForAppearance(appearance: String): Color? = when (appearan
     "Tinted · Mint" -> Color(0xFF4BE0B8)
     "Tinted · Rose" -> Color(0xFFFF7FA3)
     "Tinted · Gold" -> Color(0xFFFFC45E)
+    else -> null
+}
+
+internal fun figmaIOS26DrawableRes(coreIcon: IOS27CoreIcon): Int? = when (coreIcon) {
+    IOS27CoreIcon.APP_STORE -> R.drawable.ios26_app_store
+    IOS27CoreIcon.CALENDAR -> R.drawable.ios26_calendar
+    IOS27CoreIcon.CAMERA -> R.drawable.ios26_camera
+    IOS27CoreIcon.CLOCK -> R.drawable.ios26_clock
+    IOS27CoreIcon.FACETIME -> R.drawable.ios26_facetime
+    IOS27CoreIcon.HEALTH -> R.drawable.ios26_health
+    IOS27CoreIcon.MAIL -> R.drawable.ios26_mail
+    IOS27CoreIcon.MAPS -> R.drawable.ios26_maps
+    IOS27CoreIcon.MESSAGES -> R.drawable.ios26_messages
+    IOS27CoreIcon.MUSIC -> R.drawable.ios26_music
+    IOS27CoreIcon.NEWS -> R.drawable.ios26_news
+    IOS27CoreIcon.NOTES -> R.drawable.ios26_notes
+    IOS27CoreIcon.PHONE -> R.drawable.ios26_phone
+    IOS27CoreIcon.PHOTOS -> R.drawable.ios26_photos
+    IOS27CoreIcon.PODCASTS -> R.drawable.ios26_podcasts
+    IOS27CoreIcon.REMINDERS -> R.drawable.ios26_reminders
+    IOS27CoreIcon.BROWSER -> R.drawable.ios26_safari
+    IOS27CoreIcon.SETTINGS -> R.drawable.ios26_settings
+    IOS27CoreIcon.TV -> R.drawable.ios26_tv
+    IOS27CoreIcon.WALLET -> R.drawable.ios26_wallet
     else -> null
 }
 
@@ -222,6 +255,7 @@ internal fun IOS27AppIconTile(
         }
 
         coreIcon != null -> {
+            val bundledRes = figmaIOS26DrawableRes(coreIcon)
             Box(
                 modifier = modifier
                     .size(size)
@@ -229,7 +263,16 @@ internal fun IOS27AppIconTile(
                     .clip(shape)
                     .ios27GlassBezel(cornerRadius)
             ) {
-                IOS27CoreIconArtwork(coreIcon = coreIcon, dark = isDarkGlass, size = size)
+                if (bundledRes != null) {
+                    Image(
+                        painter = painterResource(bundledRes),
+                        contentDescription = label,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    IOS27CoreIconArtwork(coreIcon = coreIcon, dark = isDarkGlass, size = size)
+                }
             }
         }
 
@@ -415,6 +458,7 @@ private fun IOS27CoreIconArtwork(coreIcon: IOS27CoreIcon, dark: Boolean, size: D
                 )
             }
         }
+        else -> Unit
     }
 }
 
