@@ -281,6 +281,8 @@ class MainActivity : ComponentActivity() {
     private val appWidgetHostId = 1024
     private val requestPickWidget = 41
     private val requestPickWallpaper = 42
+    private val requestPickLockWallpaper = 43
+    private var lockWallpaperImage by mutableStateOf<ImageBitmap?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -296,6 +298,7 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
         refreshWallpaper()
+        refreshLockWallpaper()
         if (!unlockReceiverRegistered) {
             val unlockFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
             if (Build.VERSION.SDK_INT >= 33) {
@@ -359,6 +362,7 @@ class MainActivity : ComponentActivity() {
             WippixLauncher(
                 apps = installedApps,
                 wallpaper = wallpaperImage,
+                lockWallpaper = lockWallpaperImage,
                 lockScreenTriggerCount = lockScreenTriggerCount,
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
@@ -511,6 +515,8 @@ class MainActivity : ComponentActivity() {
                 onInstallUpdate = ::installUpdate,
                 onPickWallpaper = ::pickWallpaper,
                 onResetWallpaper = ::resetWallpaper,
+                onPickLockWallpaper = ::pickLockWallpaper,
+                onResetLockWallpaper = ::resetLockWallpaper,
                 onApplyLockScreenWallpaper = ::applyLockScreenWallpaper,
                 onLaunch = { packageName, sourceBounds ->
                     launchAppFromBounds(this, packageName, sourceBounds)
@@ -694,6 +700,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun pickLockWallpaper() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        runCatching { startActivityForResult(intent, requestPickLockWallpaper) }
+    }
+
+    private fun resetLockWallpaper() {
+        getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+            .remove("custom_lock_wallpaper_uri")
+            .apply()
+        refreshLockWallpaper()
+        android.widget.Toast.makeText(this, "Lock Screen now uses your Home Screen wallpaper.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun refreshLockWallpaper() {
+        lifecycleScope.launch {
+            lockWallpaperImage = withContext(Dispatchers.IO) { loadLockScreenWallpaper() }
+        }
+    }
+
+    private fun loadLockScreenWallpaper(): ImageBitmap? = runCatching {
+        val uriStr = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+            .getString("custom_lock_wallpaper_uri", null) ?: return null
+        val uri = Uri.parse(uriStr)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sampleSize = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 2048) sampleSize *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, options)
+        }?.asImageBitmap()
+    }.getOrNull()
+
     private fun pickWallpaper() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -734,6 +780,24 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Deprecated by Android, retained for widget and wallpaper picker results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestPickLockWallpaper) {
+            if (resultCode == RESULT_OK) {
+                val uri = data?.data
+                if (uri != null) {
+                    runCatching {
+                        val flags = (data?.flags ?: 0) and (Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        contentResolver.takePersistableUriPermission(uri, flags)
+                    }
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("custom_lock_wallpaper_uri", uri.toString())
+                        .apply()
+                    refreshLockWallpaper()
+                    android.widget.Toast.makeText(this, "Lock Screen wallpaper updated!", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         if (requestCode == requestPickWallpaper) {
             if (resultCode == RESULT_OK) {
                 val uri = data?.data
@@ -1273,6 +1337,7 @@ private val GlassStroke = Brush.linearGradient(
 private fun WippixLauncher(
     apps: List<LauncherApp>,
     wallpaper: ImageBitmap?,
+    lockWallpaper: ImageBitmap? = null,
     lockScreenTriggerCount: Int = 0,
     updateState: UpdateUiState,
     appVersion: String,
@@ -1328,6 +1393,8 @@ private fun WippixLauncher(
     onInstallUpdate: () -> Unit,
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
+    onPickLockWallpaper: () -> Unit = {},
+    onResetLockWallpaper: () -> Unit = {},
     onApplyLockScreenWallpaper: () -> Unit,
     onLaunch: (String, androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
@@ -1575,7 +1642,6 @@ private fun WippixLauncher(
                 val blurRadius = when {
                     showControlCentre -> 92
                     showLibrary || showSpotlight -> 76
-                    showNotificationCentre -> 42
                     else -> 0
                 }
                 runCatching {
@@ -1805,6 +1871,8 @@ private fun WippixLauncher(
                         onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
                         onPickWallpaper = onPickWallpaper,
                         onResetWallpaper = onResetWallpaper,
+                        onPickLockWallpaper = onPickLockWallpaper,
+                        onResetLockWallpaper = onResetLockWallpaper,
                         onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
                     )
                     else -> Unit
@@ -1859,6 +1927,7 @@ private fun WippixLauncher(
             ) {
                 NotificationCentreScreen(
                     notificationJson = notificationSnapshot,
+                    lockWallpaper = lockWallpaper ?: wallpaper,
                     onBack = { showNotificationCentre = false; liveNotificationDrag = 0f },
                     onOpenApp = { appPackage ->
                         launchFromLauncher(appPackage, null)
@@ -4840,6 +4909,8 @@ private fun SettingsScreen(
     onChooseBuiltinWallpaper: () -> Unit,
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
+    onPickLockWallpaper: () -> Unit = {},
+    onResetLockWallpaper: () -> Unit = {},
     onApplyLockScreenWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
@@ -5440,6 +5511,14 @@ private fun SettingsScreen(
                     "Customise Lock Screen", "Clock styles, stretch, glass and companion widgets",
                     onClick = if (lockScreenFeatureEnabled) onOpenLockScreenSettings else null)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                IOSSettingsRow(Icons.Default.Wallpaper, Color(0xFF0A84FF),
+                    "Choose Lock Screen Wallpaper", "Pick a dedicated background for the Wippix Lock Screen",
+                    onClick = onPickLockWallpaper)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                IOSSettingsRow(Icons.Default.Refresh, Color(0xFF8E8E93),
+                    "Use Home Wallpaper on Lock Screen", "Reset Lock Screen background to match your Home Screen",
+                    onClick = onResetLockWallpaper)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onApplyLockScreenWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -5663,7 +5742,12 @@ private fun SettingsScreen(
 }
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Unit, onOpenApp: (String) -> Unit) {
+private fun NotificationCentreScreen(
+    notificationJson: String,
+    lockWallpaper: ImageBitmap? = null,
+    onBack: () -> Unit,
+    onOpenApp: (String) -> Unit
+) {
     val context = LocalContext.current
     val cameraManager = remember(context) { context.getSystemService(Context.CAMERA_SERVICE) as CameraManager }
     val batteryManager = remember(context) { context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager }
@@ -5699,11 +5783,10 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
         }
     }
 
-    // Authentic iOS 27 Lock Screen + Stacked Liquid Glass Notifications (Images 2 & 4 right)
+    // Authentic iOS 27 Lock Screen + Stacked Liquid Glass Notifications with crisp full-bleed background
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0x52050810))
             .pointerInput(onBack) {
                 var drag = 0f
                 detectVerticalDragGestures(
@@ -5713,6 +5796,25 @@ private fun NotificationCentreScreen(notificationJson: String, onBack: () -> Uni
                 )
             }
     ) {
+        if (lockWallpaper != null) {
+            Image(
+                bitmap = lockWallpaper,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0x28000000),
+                        0.45f to Color(0x0A000000),
+                        1f to Color(0x42000000)
+                    )
+                )
+        )
         Column(
             Modifier
                 .fillMaxSize()
