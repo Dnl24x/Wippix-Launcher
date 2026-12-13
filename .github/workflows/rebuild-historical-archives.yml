@@ -82,9 +82,26 @@ jobs:
           fi
           echo "$WIPPIX_KEYSTORE_BASE64" | base64 --decode > app/wippix-ci.jks
 
+      - name: Install Wippix app icon & logo for historical commits
+        run: |
+          mkdir -p app/src/main/res/drawable-nodpi
+          if [ -f "Icon (1).png" ]; then
+            cp "Icon (1).png" app/src/main/res/drawable-nodpi/ic_launcher.png
+          else
+            curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/Icon%20(1).png" -o app/src/main/res/drawable-nodpi/ic_launcher.png
+          fi
+          if [ -f "Icon (1)-Photoroom.png" ]; then
+            cp "Icon (1)-Photoroom.png" app/src/main/res/drawable-nodpi/wippix_logo.png
+          else
+            curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/Icon%20(1)-Photoroom.png" -o app/src/main/res/drawable-nodpi/wippix_logo.png
+          fi
+
       - name: Build the historical APK
         env:
           WIPPIX_VERSION_CODE: ${{ matrix.version_code }}
+          WIPPIX_KEYSTORE_PASSWORD: ${{ secrets.WIPPIX_KEYSTORE_PASSWORD }}
+          WIPPIX_KEY_ALIAS: ${{ secrets.WIPPIX_KEY_ALIAS }}
+          WIPPIX_KEY_PASSWORD: ${{ secrets.WIPPIX_KEY_PASSWORD }}
         run: |
           gradle --build-cache --parallel assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk unsigned-debug.apk
