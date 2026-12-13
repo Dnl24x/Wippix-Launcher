@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.9.121: Time Machine version switcher (jump to any historical or latest build), Performance Boost (Lite Mode) for low-end devices, buttery 120fps Settings Liquid Glass that works with every wallpaper, and Control Centre long-press sheets (Connectivity, Media Player, Focus Modes)."
+        default: "Wippix Launcher 0.9.122: Fixed Time Machine semantic version sorting (0.1.0 to Latest with sort toggle) + added guided 2-step Downgrade sheet (Download APK -> 1-tap Uninstall Current -> install older build cleanly)."
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.121-build-${{ github.run_number }}
-          name: Wippix Launcher 0.9.121 (build ${{ github.run_number }})
+          tag_name: v0.9.122-build-${{ github.run_number }}
+          name: Wippix Launcher 0.9.122 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.9.121: Time Machine version switcher (jump to any historical or latest build), Performance Boost (Lite Mode) for low-end devices, buttery 120fps Settings Liquid Glass that works with every wallpaper, and Control Centre long-press sheets (Connectivity, Media Player, Focus Modes).' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.9.122: Fixed Time Machine semantic version sorting (0.1.0 to Latest with sort toggle) + added guided 2-step Downgrade sheet (Download APK -> 1-tap Uninstall Current -> install older build cleanly).' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

@@ -232,6 +232,24 @@ private data class ArchivedBuild(
     val publishedAt: String
 )
 
+private fun parseVersionParts(version: String): List<Int> =
+    version.trim().removePrefix("v")
+        .substringBefore("-")
+        .split(".")
+        .mapNotNull { it.toIntOrNull() }
+
+private fun compareWippixVersions(a: String, b: String): Int {
+    val pa = parseVersionParts(a)
+    val pb = parseVersionParts(b)
+    val maxLen = maxOf(pa.size, pb.size)
+    for (i in 0 until maxLen) {
+        val va = pa.getOrElse(i) { 0 }
+        val vb = pb.getOrElse(i) { 0 }
+        if (va != vb) return va.compareTo(vb)
+    }
+    return a.compareTo(b)
+}
+
 class MainActivity : ComponentActivity() {
     private var wallpaperImage by mutableStateOf<ImageBitmap?>(null)
     private var wallpaperRefreshGeneration = 0L
@@ -4952,6 +4970,9 @@ private fun SettingsScreen(
     var showUpdatesPage by remember { mutableStateOf(false) }
     var archivedBuilds by remember { mutableStateOf<List<ArchivedBuild>>(emptyList()) }
     var archiveLoading by remember { mutableStateOf(false) }
+    var timeMachineOldestFirst by remember { mutableStateOf(false) }
+    var pendingDowngradeBuild by remember { mutableStateOf<ArchivedBuild?>(null) }
+    var downgradeDownloaded by remember { mutableStateOf(false) }
     var settingsSearch by remember { mutableStateOf("") }
 
     LaunchedEffect(showUpdatesPage) {
@@ -4984,7 +5005,7 @@ private fun SettingsScreen(
                                 .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
                                 ?: return@mapNotNull null
                             ArchivedBuild(cleanVer, apk.optString("browser_download_url"), release.optString("published_at"))
-                        }
+                        }.sortedWith { a, b -> compareWippixVersions(b.versionName, a.versionName) }
                     } finally {
                         connection.disconnect()
                     }
@@ -5195,6 +5216,10 @@ private fun SettingsScreen(
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val orderedBuilds = remember(archivedBuilds, timeMachineOldestFirst) {
+                        if (timeMachineOldestFirst) archivedBuilds.reversed() else archivedBuilds
+                    }
+                    val latestBuild = archivedBuilds.firstOrNull()
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -5202,24 +5227,34 @@ private fun SettingsScreen(
                     ) {
                         Text("TIME MACHINE · VERSION HISTORY", color = settingsSecondary, fontSize = 10.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                        if (archivedBuilds.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "Return to Latest",
-                                color = Color(0xFF0A84FF),
-                                fontSize = 11.sp,
+                                if (timeMachineOldestFirst) "0.1.0 → Latest" else "Latest → 0.1.0",
+                                color = settingsSecondary,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .clickable {
-                                        val latest = archivedBuilds.firstOrNull()
-                                        if (latest != null) {
+                                    .background(if (settingsDark) Color(0x24FFFFFF) else Color(0x14000000))
+                                    .clickable { timeMachineOldestFirst = !timeMachineOldestFirst }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                            if (latestBuild != null && compareWippixVersions(latestBuild.versionName, appVersion) > 0) {
+                                Text(
+                                    "Return to Latest",
+                                    color = Color(0xFF0A84FF),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
                                             runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latest.apkUrl)))
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestBuild.apkUrl)))
                                             }
                                         }
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     IOSSettingsGroup {
@@ -5227,30 +5262,54 @@ private fun SettingsScreen(
                             when {
                                 archiveLoading -> Text("Scanning Wippix Time Machine releases…", color = settingsSecondary,
                                     fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
-                                archivedBuilds.isEmpty() -> Text(
+                                orderedBuilds.isEmpty() -> Text(
                                     "No published Wippix builds found yet. Run the release or historical archive workflow on GitHub to populate Time Machine.",
                                     color = settingsSecondary, fontSize = 12.sp, lineHeight = 17.sp,
                                     modifier = Modifier.padding(vertical = 12.dp)
                                 )
-                                else -> archivedBuilds.forEachIndexed { index, build ->
-                                    val isCurrent = build.versionName == appVersion
-                                    val isLatest = index == 0
+                                else -> orderedBuilds.forEachIndexed { index, build ->
+                                    val cmp = compareWippixVersions(build.versionName, appVersion)
+                                    val isCurrent = cmp == 0
+                                    val isOlder = cmp < 0
+                                    val isLatest = latestBuild?.versionName == build.versionName
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                             .clickable {
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(build.apkUrl)))
+                                                if (isOlder) {
+                                                    downgradeDownloaded = false
+                                                    pendingDowngradeBuild = build
+                                                } else {
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(build.apkUrl)))
+                                                    }
                                                 }
-                                            }.padding(vertical = 12.dp, horizontal = 2.dp),
+                                            }.padding(vertical = 11.dp, horizontal = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(11.dp)
                                     ) {
-                                        Box(Modifier.size(34.dp).clip(CircleShape)
-                                            .background(if (isCurrent) Color(0x3334C759) else Color(0x241677F8)), contentAlignment = Alignment.Center) {
+                                        Box(
+                                            Modifier.size(34.dp).clip(CircleShape)
+                                                .background(
+                                                    when {
+                                                        isCurrent -> Color(0x3334C759)
+                                                        isOlder -> Color(0x28FF9F0A)
+                                                        else -> Color(0x241677F8)
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                if (isCurrent) Icons.Default.CheckCircle else Icons.Default.History,
+                                                when {
+                                                    isCurrent -> Icons.Default.CheckCircle
+                                                    isOlder -> Icons.Default.History
+                                                    else -> Icons.Default.SystemUpdate
+                                                },
                                                 contentDescription = null,
-                                                tint = if (isCurrent) Color(0xFF34C759) else Color(0xFF438DF2),
+                                                tint = when {
+                                                    isCurrent -> Color(0xFF34C759)
+                                                    isOlder -> Color(0xFFFF9F0A)
+                                                    else -> Color(0xFF438DF2)
+                                                },
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -5265,14 +5324,31 @@ private fun SettingsScreen(
                                                 }
                                             }
                                             Text(
-                                                if (isLatest) "Jump back to the newest Wippix release anytime" else "Tap to download & jump back to v${build.versionName}",
+                                                when {
+                                                    isCurrent -> "Currently installed on this device"
+                                                    isOlder -> "Older build · tap Downgrade to install cleanly"
+                                                    else -> "Newer build · installs directly over current version"
+                                                },
                                                 color = settingsSecondary, fontSize = 10.sp
                                             )
                                         }
-                                        Icon(Icons.Default.Download, contentDescription = "Download build",
-                                            tint = Color(0xFF438DF2), modifier = Modifier.size(19.dp))
+                                        if (!isCurrent) {
+                                            Box(
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(if (isOlder) Color(0x28FF9F0A) else Color(0x240A84FF))
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(
+                                                    if (isOlder) "Downgrade" else "Update",
+                                                    color = if (isOlder) Color(0xFFFF9F0A) else Color(0xFF0A84FF),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
                                     }
-                                    if (index != archivedBuilds.lastIndex) {
+                                    if (index != orderedBuilds.lastIndex) {
                                         Box(Modifier.fillMaxWidth().padding(start = 46.dp).height(1.dp)
                                             .background(settingsDivider))
                                     }
@@ -5280,8 +5356,99 @@ private fun SettingsScreen(
                             }
                         }
                     }
-                    Text("Time Machine lets you jump to any previous or latest Wippix build. Note: Android requires uninstalling a newer version before downgrading to an older APK; returning to Latest always installs directly.",
+                    Text("Time Machine sorts every release from 0.1.0 to latest. Older builds use a guided 2-step Downgrade (download APK → uninstall current → open APK in Downloads); returning to Latest always installs directly.",
                         color = settingsSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+                }
+
+                // Guided 2-Step Downgrade Dialog (solves Android's package downgrade block cleanly!)
+                val downgradeTarget = pendingDowngradeBuild
+                if (downgradeTarget != null) {
+                    Dialog(onDismissRequest = { pendingDowngradeBuild = null }) {
+                        LiquidGlassPanel(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(28.dp),
+                            dockStyle = true,
+                            cornerRadiusDp = 28f,
+                            tintOverride = Color(0xFF121622),
+                            tintAlphaOverride = 0.72f
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("TIME MACHINE DOWNGRADE", color = Color(0xFFFF9F0A), fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                                        Text("Switch to Wippix ${downgradeTarget.versionName}", color = Color.White,
+                                            fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    IOSCircleButton(Icons.Default.Close, "Close") { pendingDowngradeBuild = null }
+                                }
+                                Text(
+                                    "Android blocks installing an older version directly over a newer one. Follow these 2 quick steps:",
+                                    color = Color(0xD8EEF2F8),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                                // Step 1: Download APK to Downloads
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (downgradeDownloaded) Color(0xFF34C759) else Color(0xFF0A84FF))
+                                        .clickable {
+                                            downgradeDownloaded = true
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downgradeTarget.apkUrl)))
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        if (downgradeDownloaded) "1. APK Downloaded ✓ (Tap to re-download)" else "1. Download Wippix ${downgradeTarget.versionName} APK",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                // Step 2: Uninstall current Wippix so the older APK installs cleanly
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFFFF9F0A))
+                                        .clickable {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}"))
+                                                )
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "2. Uninstall Current ($appVersion) to Downgrade",
+                                        color = Color(0xFF14151A),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    "After uninstalling, open your Downloads folder and tap Wippix-Launcher.apk to install v${downgradeTarget.versionName}.",
+                                    color = Color(0xB8EEF2F8),
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else {
