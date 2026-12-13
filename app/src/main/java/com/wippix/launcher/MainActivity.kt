@@ -1430,6 +1430,7 @@ private fun WippixLauncher(
         mutableStateOf(animationPrefs.getBoolean("ios_status_bar_enabled", true))
     }
     var reduceMotionSetting by remember { mutableStateOf(animationPrefs.getBoolean("reduce_motion", false)) }
+    var liteModeSetting by remember { mutableStateOf(animationPrefs.getBoolean("lite_performance_mode", false)) }
     var animationSpeedSetting by remember { mutableFloatStateOf(animationPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
     var protectedAppPackages by remember {
         mutableStateOf(animationPrefs.getStringSet("biometric_protected_apps", emptySet()).orEmpty().toSet())
@@ -1559,7 +1560,7 @@ private fun WippixLauncher(
     }
 
     val view = LocalView.current
-    val tiltState = rememberDeviceTiltState(enabled = !reduceMotionSetting)
+    val tiltState = rememberDeviceTiltState(enabled = !reduceMotionSetting && !liteModeSetting)
     var wallpaperParallaxPages by remember { mutableFloatStateOf(0f) }
     var liveSpotlightDrag by remember { mutableFloatStateOf(0f) }
     var liveControlCentreDrag by remember { mutableFloatStateOf(0f) }
@@ -1595,8 +1596,8 @@ private fun WippixLauncher(
         maxOf(liveSpotlightDrag, liveControlCentreDrag, liveLibraryDrag, liveNotificationDrag)
     ).coerceIn(0f, 1f)
     val smoothBlurDp by animateDpAsState(
-        targetValue = if (reduceMotionSetting) 0.dp else (effectiveDepth * 18f).dp,
-        animationSpec = if (reduceMotionSetting) tween(1) else WippixSprings.sheet(),
+        targetValue = if (reduceMotionSetting || liteModeSetting) 0.dp else (effectiveDepth * 18f).dp,
+        animationSpec = if (reduceMotionSetting || liteModeSetting) tween(1) else WippixSprings.sheet(),
         label = "wippix-blur-dp"
     )
 
@@ -1641,13 +1642,13 @@ private fun WippixLauncher(
             onDispose { controller?.show(WindowInsetsCompat.Type.statusBars()) }
         }
         // Native Android 12+ hardware blur of the real system wallpaper behind Control Center,
-        // Lock Screen / Notifications, App Library, and Spotlight!
-        DisposableEffect(showControlCentre, showNotificationCentre, showLibrary, showSpotlight, context) {
+        // Settings, App Library, and Spotlight! (Disabled in Lite Mode for max FPS)
+        DisposableEffect(showControlCentre, showNotificationCentre, showLibrary, showSpotlight, showSettings, liteModeSetting, context) {
             val window = (context as? ComponentActivity)?.window
             if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val blurRadius = when {
+                val blurRadius = if (liteModeSetting) 0 else when {
                     showControlCentre -> 92
-                    showLibrary || showSpotlight -> 76
+                    showLibrary || showSpotlight || showSettings -> 72
                     else -> 0
                 }
                 runCatching {
@@ -1665,7 +1666,8 @@ private fun WippixLauncher(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
             LocalWippixSettingsDark provides settingsDark,
-            LocalWippixReduceMotion provides reduceMotionSetting,
+            LocalWippixReduceMotion provides (reduceMotionSetting || liteModeSetting),
+            LocalWippixLiteMode provides liteModeSetting,
             LocalWippixTilt provides tiltState.value
         ) {
         // Persistent Home Screen base layer: NEVER torn down when opening overlays,
@@ -1860,6 +1862,11 @@ private fun WippixLauncher(
                         onMotionSettingsChanged = { reduce, speed ->
                             reduceMotionSetting = reduce
                             animationSpeedSetting = speed
+                        },
+                        liteMode = liteModeSetting,
+                        onLiteModeChanged = { enabled ->
+                            liteModeSetting = enabled
+                            animationPrefs.edit().putBoolean("lite_performance_mode", enabled).apply()
                         },
                         appVersion = appVersion,
                         updateState = updateState,
@@ -4902,6 +4909,8 @@ private fun SettingsScreen(
     settingsTheme: String,
     onSettingsThemeChanged: (String) -> Unit,
     onMotionSettingsChanged: (Boolean, Float) -> Unit,
+    liteMode: Boolean = false,
+    onLiteModeChanged: (Boolean) -> Unit = {},
     appVersion: String,
     updateState: UpdateUiState,
     dynamicIslandEnabled: Boolean,
@@ -4961,17 +4970,21 @@ private fun SettingsScreen(
                     try {
                         if (connection.responseCode !in 200..299) throw IllegalStateException("Release archive unavailable")
                         val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+                        val seenVersions = HashSet<String>()
                         (0 until releases.length()).mapNotNull { index ->
                             val release = releases.optJSONObject(index) ?: return@mapNotNull null
                             val tag = release.optString("tag_name")
-                            if (!tag.endsWith("-archive")) return@mapNotNull null
-                            val version = tag.removePrefix("v").removeSuffix("-archive")
+                            val cleanVer = tag.removePrefix("v")
+                                .substringBefore("-archive")
+                                .substringBefore("-build-")
+                                .trim()
+                            if (cleanVer.isBlank() || !seenVersions.add(cleanVer)) return@mapNotNull null
                             val assets = release.optJSONArray("assets") ?: JSONArray()
                             val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                                .firstOrNull { it.optString("name") == "Wippix-Launcher.apk" }
+                                .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
                                 ?: return@mapNotNull null
-                            ArchivedBuild(version, apk.optString("browser_download_url"), release.optString("published_at"))
-                        }.sortedByDescending { it.versionName }
+                            ArchivedBuild(cleanVer, apk.optString("browser_download_url"), release.optString("published_at"))
+                        }
                     } finally {
                         connection.disconnect()
                     }
@@ -5052,7 +5065,12 @@ private fun SettingsScreen(
             context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 
-    Box(Modifier.fillMaxSize().background(if (settingsDark) Color(0xFF101216) else Color(0xFFF2F2F7))) {
+    // Translucent frosted Settings backdrop so Liquid Glass works smoothly with EVERY wallpaper (system, photo, or Pearl!)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (settingsDark) Color(0xB30B0F18) else Color(0xCCEAF0F8))
+    ) {
         if (showUpdatesPage) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -5177,19 +5195,46 @@ private fun SettingsScreen(
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("PREVIOUS BUILDS", color = settingsSecondary, fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("TIME MACHINE · VERSION HISTORY", color = settingsSecondary, fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                        if (archivedBuilds.isNotEmpty()) {
+                            Text(
+                                "Return to Latest",
+                                color = Color(0xFF0A84FF),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val latest = archivedBuilds.firstOrNull()
+                                        if (latest != null) {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latest.apkUrl)))
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     IOSSettingsGroup {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 8.dp)) {
                             when {
-                                archiveLoading -> Text("Loading archived releases…", color = settingsSecondary,
+                                archiveLoading -> Text("Scanning Wippix Time Machine releases…", color = settingsSecondary,
                                     fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
                                 archivedBuilds.isEmpty() -> Text(
-                                    "No archived pre-0.5.0 APKs have been published yet. Historical builds will appear here once their source commits have been rebuilt.",
+                                    "No published Wippix builds found yet. Run the release or historical archive workflow on GitHub to populate Time Machine.",
                                     color = settingsSecondary, fontSize = 12.sp, lineHeight = 17.sp,
                                     modifier = Modifier.padding(vertical = 12.dp)
                                 )
                                 else -> archivedBuilds.forEachIndexed { index, build ->
+                                    val isCurrent = build.versionName == appVersion
+                                    val isLatest = index == 0
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                             .clickable {
@@ -5201,16 +5246,30 @@ private fun SettingsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(11.dp)
                                     ) {
                                         Box(Modifier.size(34.dp).clip(CircleShape)
-                                            .background(Color(0x241677F8)), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.History, contentDescription = null,
-                                                tint = Color(0xFF438DF2), modifier = Modifier.size(18.dp))
+                                            .background(if (isCurrent) Color(0x3334C759) else Color(0x241677F8)), contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                if (isCurrent) Icons.Default.CheckCircle else Icons.Default.History,
+                                                contentDescription = null,
+                                                tint = if (isCurrent) Color(0xFF34C759) else Color(0xFF438DF2),
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text("Wippix " + build.versionName,
-                                                color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                            Text("Archived APK · original source build", color = settingsSecondary, fontSize = 10.sp)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("Wippix " + build.versionName,
+                                                    color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                                if (isCurrent) {
+                                                    Text("CURRENT", color = Color(0xFF34C759), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                } else if (isLatest) {
+                                                    Text("LATEST", color = Color(0xFF0A84FF), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                            Text(
+                                                if (isLatest) "Jump back to the newest Wippix release anytime" else "Tap to download & jump back to v${build.versionName}",
+                                                color = settingsSecondary, fontSize = 10.sp
+                                            )
                                         }
-                                        Icon(Icons.Default.Download, contentDescription = "Download archived APK",
+                                        Icon(Icons.Default.Download, contentDescription = "Download build",
                                             tint = Color(0xFF438DF2), modifier = Modifier.size(19.dp))
                                     }
                                     if (index != archivedBuilds.lastIndex) {
@@ -5221,7 +5280,7 @@ private fun SettingsScreen(
                             }
                         }
                     }
-                    Text("Archived builds are older releases. Installing one over a newer version may require uninstalling the current app first.",
+                    Text("Time Machine lets you jump to any previous or latest Wippix build. Note: Android requires uninstalling a newer version before downgrading to an older APK; returning to Latest always installs directly.",
                         color = settingsSecondary, fontSize = 10.sp, lineHeight = 14.sp)
                 }
             }
@@ -5689,6 +5748,15 @@ private fun SettingsScreen(
             Text("ANIMATIONS & MOTION", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Performance Boost (Lite Mode)", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Fast lightweight glass & zero heavy shaders for low-end devices or locked 120fps", color = settingsSecondary, fontSize = 11.sp)
+                    }
+                    IOSSettingsSwitch(checked = liteMode, onCheckedChange = onLiteModeChanged)
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -6467,6 +6535,9 @@ private fun ControlCentreScreen(
 
     val ccView = LocalView.current
     var showExpandedConnectivity by remember { mutableStateOf(false) }
+    var showExpandedMedia by remember { mutableStateOf(false) }
+    var showExpandedFocus by remember { mutableStateOf(false) }
+    var selectedFocusMode by remember { mutableStateOf("Do Not Disturb") }
 
     // Exact iOS 27 Control Center layout matching official reference (Image 3 left)
     Box(
@@ -6634,12 +6705,23 @@ private fun ControlCentreScreen(
                     }
                 }
 
-                // 2x2 Now Playing Liquid Glass Tile
+                // 2x2 Now Playing Liquid Glass Tile (long-press expands full iOS 27 Now Playing sheet!)
                 LiquidGlassPanel(
                     modifier = Modifier
                         .weight(1f)
                         .aspectRatio(1f)
-                        .clickable(enabled = hasMedia) { onOpenMediaApp(mediaPackage) },
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                WippixHaptics.tap(ccView)
+                                if (hasMedia) onOpenMediaApp(mediaPackage) else showExpandedMedia = true
+                            },
+                            onLongClick = {
+                                WippixHaptics.longPress(ccView)
+                                showExpandedMedia = true
+                            }
+                        ),
                     shape = RoundedCornerShape(28.dp),
                     dockStyle = true,
                     cornerRadiusDp = 28f,
@@ -6755,14 +6837,20 @@ private fun ControlCentreScreen(
                         )
                     }
 
-                    // Focus Moon Capsule (Image 3 left)
+                    // Focus Moon Capsule (tap toggles Focus, long-press expands iOS 27 Focus Modes sheet!)
                     LiquidGlassPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(69.dp)
                             .combinedClickable(
-                                onClick = { toggleFocus() },
-                                onLongClick = { openSystemPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) }
+                                onClick = {
+                                    WippixHaptics.confirm(ccView)
+                                    toggleFocus()
+                                },
+                                onLongClick = {
+                                    WippixHaptics.longPress(ccView)
+                                    showExpandedFocus = true
+                                }
                             ),
                         shape = CircleShape,
                         dockStyle = true,
@@ -6792,7 +6880,7 @@ private fun ControlCentreScreen(
                             }
                             Column {
                                 Text(
-                                    if (focusEnabled) "Do Not Disturb" else "Focus",
+                                    if (focusEnabled) selectedFocusMode else "Focus",
                                     color = if (focusEnabled) Color(0xFF111216) else Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -7154,6 +7242,197 @@ private fun ControlCentreScreen(
                             color = Color(0x88FFFFFF),
                             fontSize = 11.sp
                         )
+                    }
+                }
+            }
+        }
+
+        // iOS 27 Long-Press Expanded Now Playing Liquid Glass Sheet
+        AnimatedVisibility(
+            visible = showExpandedMedia,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.86f, animationSpec = WippixSprings.bouncyPop()),
+            exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.90f, animationSpec = WippixSprings.sheet())
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0x88050810))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showExpandedMedia = false },
+                contentAlignment = Alignment.Center
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    shape = RoundedCornerShape(36.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 36f,
+                    tintOverride = Color(0xFF121622),
+                    tintAlphaOverride = 0.50f,
+                    frostStrength = 0.30f
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF6366F1), Color(0xFFEC4899), Color(0xFFF59E0B)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    if (hasMedia) mediaTitle else "Not Playing",
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    if (hasMedia) mediaArtist.ifBlank { "Now Playing" } else "Play music in any app",
+                                    color = Color(0xAAFFFFFF),
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(34.dp).clickable { WippixHaptics.tap(ccView); sendMediaControl("previous") })
+                            Box(
+                                Modifier
+                                    .size(58.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x2EFFFFFF))
+                                    .clickable { WippixHaptics.confirm(ccView); sendMediaControl("toggle") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", tint = Color.White, modifier = Modifier.size(34.dp))
+                            }
+                            Icon(Icons.Default.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(34.dp).clickable { WippixHaptics.tap(ccView); sendMediaControl("next") })
+                        }
+                        if (hasMedia) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x28FFFFFF))
+                                    .clickable {
+                                        showExpandedMedia = false
+                                        onOpenMediaApp(mediaPackage)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Open Music App", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // iOS 27 Long-Press Expanded Focus Modes Liquid Glass Sheet
+        AnimatedVisibility(
+            visible = showExpandedFocus,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.86f, animationSpec = WippixSprings.bouncyPop()),
+            exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.90f, animationSpec = WippixSprings.sheet())
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0x88050810))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showExpandedFocus = false },
+                contentAlignment = Alignment.Center
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    shape = RoundedCornerShape(34.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 34f,
+                    tintOverride = Color(0xFF121622),
+                    tintAlphaOverride = 0.50f,
+                    frostStrength = 0.30f
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Focus Modes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 4.dp))
+                        listOf(
+                            Triple("Do Not Disturb", Icons.Default.Bedtime, Color(0xFF5E5CE6)),
+                            Triple("Personal", Icons.Default.Person, Color(0xFFAF52DE)),
+                            Triple("Work", Icons.Default.Work, Color(0xFF32ADE6)),
+                            Triple("Sleep", Icons.Default.NightlightRound, Color(0xFF30D158))
+                        ).forEach { (modeName, modeIcon, modeColor) ->
+                            val isSelected = focusEnabled && selectedFocusMode == modeName
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(if (isSelected) Color(0xE8FFFFFF) else Color(0x1EFFFFFF))
+                                    .clickable {
+                                        WippixHaptics.confirm(ccView)
+                                        selectedFocusMode = modeName
+                                        if (!focusEnabled) toggleFocus()
+                                        showExpandedFocus = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    Modifier.size(38.dp).clip(CircleShape).background(modeColor),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(modeIcon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
+                                Text(
+                                    modeName,
+                                    color = if (isSelected) Color(0xFF111216) else Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isSelected) {
+                                    Text("On", color = modeColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -7875,9 +8154,23 @@ private fun IOSSettingsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Un
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    LiquidGlassPanel(
-        Modifier.fillMaxWidth().animateContentSize(),
-        RoundedCornerShape(22.dp)
+    // GPU-fast translucent Liquid Glass card for silky 120fps Settings scrolling on EVERY wallpaper
+    val dark = LocalWippixSettingsDark.current
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (dark) Color(0x66161C28) else Color(0xBDFFFFFF))
+            .border(
+                width = 0.7.dp,
+                brush = Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = if (dark) 0.34f else 0.90f),
+                    0.5f to if (dark) Color(0x28FFFFFF) else Color(0x22000000),
+                    1f to Color.White.copy(alpha = if (dark) 0.24f else 0.70f)
+                ),
+                shape = shape
+            )
     ) {
         Column(Modifier.fillMaxWidth(), content = content)
     }

@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.9.12: Bundled all 20 exact high-resolution Figma iOS 26 icon PNGs (Settings, Camera, Photos, Calendar, Clock, Safari, Messages, Phone, Music, Maps, Mail, Notes, Reminders, Wallet, Health, App Store, FaceTime, Podcasts, TV, News) directly into the launcher."
+        default: "Wippix Launcher 0.9.121: Time Machine version switcher (jump to any historical or latest build), Performance Boost (Lite Mode) for low-end devices, buttery 120fps Settings Liquid Glass that works with every wallpaper, and Control Centre long-press sheets (Connectivity, Media Player, Focus Modes)."
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.12-build-${{ github.run_number }}
-          name: Wippix Launcher 0.9.12 (build ${{ github.run_number }})
+          tag_name: v0.9.121-build-${{ github.run_number }}
+          name: Wippix Launcher 0.9.121 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.9.12: Bundled all 20 exact high-resolution Figma iOS 26 icon PNGs (Settings, Camera, Photos, Calendar, Clock, Safari, Messages, Phone, Music, Maps, Mail, Notes, Reminders, Wallet, Health, App Store, FaceTime, Podcasts, TV, News) directly into the launcher.' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.9.121: Time Machine version switcher (jump to any historical or latest build), Performance Boost (Lite Mode) for low-end devices, buttery 120fps Settings Liquid Glass that works with every wallpaper, and Control Centre long-press sheets (Connectivity, Media Player, Focus Modes).' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

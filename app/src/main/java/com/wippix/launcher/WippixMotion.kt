@@ -108,6 +108,13 @@ internal object WippixSprings {
 internal val LocalWippixTilt = compositionLocalOf { Offset.Zero }
 
 /**
+ * Performance Boost / Lite Mode flag for low-end devices or ultra-smooth scrolling.
+ * Disables heavy per-pixel AGSL shaders, continuous blur, and tilt sensor overhead
+ * while keeping crisp iOS 27 glass styling.
+ */
+internal val LocalWippixLiteMode = compositionLocalOf { false }
+
+/**
  * Lifecycle-aware low-power gravity sensor stream that automatically unregisters
  * whenever the launcher goes into the background (zero battery drain).
  */

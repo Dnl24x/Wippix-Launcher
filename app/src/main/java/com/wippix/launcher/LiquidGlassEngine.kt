@@ -427,13 +427,14 @@ internal fun LiquidGlassPanel(
 ) {
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
-    val tilt = LocalWippixTilt.current
+    val liteMode = LocalWippixLiteMode.current
+    val tilt = if (liteMode) Offset.Zero else LocalWippixTilt.current
     val originHolder = remember { GlassOriginHolder() }
     val glassPrefs = remember(context) {
         context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
     }
-    val glassOpacity = glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f)
-    val glassTintPref = glassPrefs.getString("glass_tint", "clear").orEmpty()
+    val glassOpacity = remember(glassPrefs) { glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f) }
+    val glassTintPref = remember(glassPrefs) { glassPrefs.getString("glass_tint", "clear").orEmpty() }
     val tintColor = tintOverride ?: when (glassTintPref) {
         "clear" -> Color(0xFFF6F9FF)
         "frosted" -> Color(0xFFEAF3FF)
@@ -456,8 +457,8 @@ internal fun LiquidGlassPanel(
         LiquidGlassBackdropStore.getOrCreate(wallpaper)
     }
 
-    val runtimeShader = remember(backdropCache) {
-        if (Build.VERSION.SDK_INT < 33 || backdropCache == null) null
+    val runtimeShader = remember(backdropCache, liteMode) {
+        if (liteMode || Build.VERSION.SDK_INT < 33 || backdropCache == null) null
         else runCatching {
             val metrics = context.resources.displayMetrics
             val sw = metrics.widthPixels.toFloat()
@@ -487,8 +488,8 @@ internal fun LiquidGlassPanel(
     }
 
     // True 3D transparent crystal AGSL shader for Android 13+ when system wallpaper is restricted
-    val transparentShader = remember(backdropCache) {
-        if (Build.VERSION.SDK_INT < 33 || backdropCache != null) null
+    val transparentShader = remember(backdropCache, liteMode) {
+        if (liteMode || Build.VERSION.SDK_INT < 33 || backdropCache != null) null
         else runCatching {
             RuntimeShader(IOS27TransparentLiquidGlassShaderSource)
         }.getOrNull()
@@ -522,43 +523,33 @@ internal fun LiquidGlassPanel(
         modifier = modifier
             .graphicsLayer {
                 this.shape = shape
-                shadowElevation = if (dockStyle) 18.dp.toPx() else 12.dp.toPx()
-                ambientShadowColor = Color(0x66000000)
-                spotShadowColor = Color(0x88000000)
+                shadowElevation = if (liteMode) 0f else if (dockStyle) 10.dp.toPx() else 0f
+                ambientShadowColor = Color(0x44000000)
+                spotShadowColor = Color(0x55000000)
                 clip = true
             }
             .clip(shape)
     ) {
-        // Layer 1: True frosted + refractive backdrop (matches parent size, NEVER forces screen stretch)
-        if (runtimeShader == null && transparentShader == null && fallbackFrostedShader == null) {
-            // High-craft luminous frosted Liquid Glass fallback when Android restricts reading system wallpaper
+        // Layer 1: True frosted + refractive backdrop (or ultra-fast Lite Mode crystal glass)
+        if (liteMode || (runtimeShader == null && transparentShader == null && fallbackFrostedShader == null)) {
             val isLightGlass = (tintColor.red * 0.299f + tintColor.green * 0.587f + tintColor.blue * 0.114f) > 0.55f
-            val baseAlpha = (effectiveTintAlpha + if (isLightGlass) 0.14f else 0.18f).coerceIn(0.24f, 0.94f) * glassOpacity
+            val baseAlpha = (effectiveTintAlpha + if (isLightGlass) 0.08f else 0.14f).coerceIn(0.14f, 0.92f) * glassOpacity
             Box(
                 Modifier
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to tintColor.copy(alpha = (baseAlpha + 0.10f).coerceAtMost(0.95f)),
-                            0.45f to tintColor.copy(alpha = baseAlpha),
-                            1f to (if (isLightGlass) Color(0xFFD8DEE8) else Color(0xFF0E121B)).copy(
-                                alpha = (baseAlpha + 0.08f).coerceAtMost(0.92f)
+                            0f to tintColor.copy(alpha = (baseAlpha + 0.08f).coerceAtMost(0.95f)),
+                            0.5f to tintColor.copy(alpha = baseAlpha),
+                            1f to (if (isLightGlass) Color(0xFFE4EAF4) else Color(0xFF0C1018)).copy(
+                                alpha = (baseAlpha + 0.06f).coerceAtMost(0.92f)
                             )
-                        )
-                    )
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isLightGlass) 0.28f else 0.14f),
-                                Color.Transparent
-                            ),
-                            center = Offset(0f, 0f),
-                            radius = 480f
                         )
                     )
             )
         }
 
+        if (!liteMode) {
         Canvas(
             Modifier
                 .matchParentSize()
@@ -641,6 +632,7 @@ internal fun LiquidGlassPanel(
                     )
                 )
             }
+        }
         }
 
         // Layer 2: Exact AK iOS 27 Liquid Glass 0.5dp dark hairline contour + top/bottom inner gleam
