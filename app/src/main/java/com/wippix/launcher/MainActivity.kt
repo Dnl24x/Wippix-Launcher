@@ -246,6 +246,17 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var dynamicIslandEnabled by mutableStateOf(false)
+    private var lockScreenTriggerCount by mutableIntStateOf(0)
+    private var unlockReceiverRegistered = false
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                val enabled = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+                    .getBoolean("lock_screen_on_unlock", true)
+                if (enabled) lockScreenTriggerCount++
+            }
+        }
+    }
     private var setupRequired by mutableStateOf(false)
     private var showUpdateWelcome by mutableStateOf(false)
     private var updateWelcomeFromVersion by mutableStateOf("")
@@ -285,6 +296,16 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
         refreshWallpaper()
+        if (!unlockReceiverRegistered) {
+            val unlockFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(unlockReceiver, unlockFilter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(unlockReceiver, unlockFilter)
+            }
+            unlockReceiverRegistered = true
+        }
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         val setupCompletedVersion = islandPrefs.getString("setup_completed_version", "").orEmpty()
         setupRequired = setupCompletedVersion.isBlank()
@@ -338,6 +359,7 @@ class MainActivity : ComponentActivity() {
             WippixLauncher(
                 apps = installedApps,
                 wallpaper = wallpaperImage,
+                lockScreenTriggerCount = lockScreenTriggerCount,
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
                 setupRequired = setupRequired,
@@ -559,6 +581,14 @@ class MainActivity : ComponentActivity() {
         islandMediaPlaying = prefs.getBoolean("island_media_playing", false)
     }
 
+
+    override fun onDestroy() {
+        if (unlockReceiverRegistered) {
+            runCatching { unregisterReceiver(unlockReceiver) }
+            unlockReceiverRegistered = false
+        }
+        super.onDestroy()
+    }
 
     override fun onPause() {
         super.onPause()
@@ -1243,6 +1273,7 @@ private val GlassStroke = Brush.linearGradient(
 private fun WippixLauncher(
     apps: List<LauncherApp>,
     wallpaper: ImageBitmap?,
+    lockScreenTriggerCount: Int = 0,
     updateState: UpdateUiState,
     appVersion: String,
     setupRequired: Boolean,
@@ -1310,6 +1341,15 @@ private fun WippixLauncher(
     var showControlCentre by remember { mutableStateOf(false) }
     var showNotificationCentre by remember { mutableStateOf(false) }
     var showWippixAI by remember { mutableStateOf(false) }
+    LaunchedEffect(lockScreenTriggerCount) {
+        if (lockScreenTriggerCount > 0 && !setupRequired) {
+            showControlCentre = false
+            showWippixAI = false
+            showSpotlight = false
+            showLibrary = false
+            showNotificationCentre = true
+        }
+    }
     var notificationSnapshot by remember { mutableStateOf("[]") }
     val context = LocalContext.current
     val animationPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
@@ -1565,7 +1605,7 @@ private fun WippixLauncher(
                     val homeScale = 1f - effectiveDepth * 0.065f
                     scaleX = homeScale
                     scaleY = homeScale
-                    alpha = (1f - effectiveDepth * 0.35f).coerceIn(0.35f, 1f)
+                    alpha = if (showNotificationCentre) 0f else (1f - effectiveDepth * 0.35f).coerceIn(0.35f, 1f)
                 }
                 .blur(if (reduceMotionSetting) 0.dp else (effectiveDepth * 14f).dp)
         ) {
@@ -2573,13 +2613,23 @@ private fun IOSHomeScreen(
         }
     }
 
-    // Floating iOS 27 Interactive Dynamic Island (Music Player, Live Timer, Split Live Activity & Wippix AI)
+    // Floating iOS 27 Interactive Dynamic Island (automatically avoids double pill when system overlay is active!)
+    val systemIslandActive = remember(context, dynamicIslandEnabled) {
+        runCatching {
+            val enabledServices = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            enabledServices.contains("WippixIslandOverlayService", ignoreCase = true)
+        }.getOrDefault(false)
+    }
     if (dynamicIslandEnabled && !editing) {
         IOS27InteractiveDynamicIsland(
             mediaTitle = islandMediaTitle,
             mediaArtist = islandMediaArtist,
             mediaPackage = islandMediaPackage,
             mediaPlaying = islandMediaPlaying,
+            hasSystemOverlay = systemIslandActive,
             onOpenWippixAI = onOpenWippixAI,
             onOpenMediaApp = { pkg -> onLaunch(pkg, null) },
             modifier = Modifier
@@ -4296,9 +4346,11 @@ private fun CustomizeIconsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val dark = LocalWippixSettingsDark.current
     val primary = if (dark) Color.White else Color(0xFF17181C)
     val secondary = if (dark) Color(0xDDEEF2F8) else Color(0xFF666872)
+    var draftAppearance by remember(iconAppearance) { mutableStateOf(iconAppearance) }
     var selectedPackage by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -4327,11 +4379,39 @@ private fun CustomizeIconsScreen(
                 listOf("iOS 27 Glass", "Clear Glass", "Dark Icons", "Light Icons",
                     "Tinted · Blue", "Tinted · Violet", "Tinted · Mint", "Tinted · Rose", "Tinted · Gold",
                     "Keep Current Icons").forEach { option ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onIconAppearanceChanged(option) }
-                        .padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                        WippixHaptics.tick(view)
+                        draftAppearance = option
+                    }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(option, color = primary, modifier = Modifier.weight(1f), fontSize = 13.sp)
-                        if (iconAppearance == option) Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF1677F8))
+                        if (draftAppearance == option) Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF1677F8))
                     }
+                }
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0A84FF))
+                        .clickable {
+                            WippixHaptics.confirm(view)
+                            onIconAppearanceChanged(draftAppearance)
+                            android.widget.Toast.makeText(
+                                context,
+                                "Applied \"$draftAppearance\" icons to Home Screen & Dock",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                            onBack()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Apply \"$draftAppearance\" Icons",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -5334,6 +5414,28 @@ private fun SettingsScreen(
                     color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                var lockOnUnlock by remember {
+                    mutableStateOf(settingsPrefs.getBoolean("lock_screen_on_unlock", true))
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF5856D6)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.LockOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Show Lock Screen on Unlock", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Show the iOS 27 Lock Screen underneath when you unlock your phone", color = settingsSecondary, fontSize = 11.sp)
+                    }
+                    IOSSettingsSwitch(checked = lockOnUnlock, onCheckedChange = { enabled ->
+                        lockOnUnlock = enabled
+                        settingsPrefs.edit().putBoolean("lock_screen_on_unlock", enabled).apply()
+                    })
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
                 IOSSettingsRow(Icons.Default.Lock, Color(0xFF3478F6),
                     "Customise Lock Screen", "Clock styles, stretch, glass and companion widgets",
                     onClick = if (lockScreenFeatureEnabled) onOpenLockScreenSettings else null)
@@ -6169,6 +6271,9 @@ private fun ControlCentreScreen(
         }
     }
 
+    val ccView = LocalView.current
+    var showExpandedConnectivity by remember { mutableStateOf(false) }
+
     // Exact iOS 27 Control Center layout matching official reference (Image 3 left)
     Box(
         Modifier
@@ -6246,7 +6351,21 @@ private fun ControlCentreScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 LiquidGlassPanel(
-                    modifier = Modifier.weight(1f).aspectRatio(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .aspectRatio(1f)
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                WippixHaptics.tap(ccView)
+                                showExpandedConnectivity = true
+                            },
+                            onLongClick = {
+                                WippixHaptics.longPress(ccView)
+                                showExpandedConnectivity = true
+                            }
+                        ),
                     shape = RoundedCornerShape(28.dp),
                     dockStyle = true,
                     cornerRadiusDp = 28f,
@@ -6285,32 +6404,34 @@ private fun ControlCentreScreen(
                                     else openSystemPanel(Settings.ACTION_WIFI_SETTINGS)
                                 }
                             )
-                            // Iconic iOS 27 4-mini-icon connectivity sub-cluster (Cellular, Bluetooth, Hotspot, Settings)
+                            // Iconic iOS 27 4-mini-icon connectivity sub-cluster (tap expands full Connectivity Liquid Glass sheet!)
                             Column(
-                                Modifier.size(52.dp),
+                                Modifier
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        WippixHaptics.confirm(ccView)
+                                        showExpandedConnectivity = true
+                                    },
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Box(
-                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0xFF34C759))
-                                            .clickable { openSystemPanel(Settings.ACTION_WIRELESS_SETTINGS) },
+                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0xFF34C759)),
                                         contentAlignment = Alignment.Center
                                     ) { Icon(Icons.Default.SignalCellularAlt, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
                                     Box(
-                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0xFF007AFF))
-                                            .clickable { openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS) },
+                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0xFF007AFF)),
                                         contentAlignment = Alignment.Center
                                     ) { Icon(Icons.Default.Bluetooth, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Box(
-                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0xFF30D158))
-                                            .clickable { openSystemPanel(Settings.ACTION_WIRELESS_SETTINGS) },
+                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0xFF30D158)),
                                         contentAlignment = Alignment.Center
                                     ) { Icon(Icons.Default.Link, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
                                     Box(
-                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0x38FFFFFF))
-                                            .clickable { openSystemPanel(Settings.ACTION_SETTINGS) },
+                                        Modifier.size(23.dp).clip(CircleShape).background(Color(0x38FFFFFF)),
                                         contentAlignment = Alignment.Center
                                     ) { Icon(Icons.Default.VpnKey, null, tint = Color.White, modifier = Modifier.size(12.dp)) }
                                 }
@@ -6689,6 +6810,159 @@ private fun ControlCentreScreen(
             Icon(Icons.Default.MusicNote, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(11.dp))
             Icon(Icons.Default.Home, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(11.dp))
             Icon(Icons.Default.Wifi, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(11.dp))
+        }
+
+        // iOS 27 Long-Press / Tap Expanded Connectivity Liquid Glass Sheet (stays inside Control Centre!)
+        AnimatedVisibility(
+            visible = showExpandedConnectivity,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.86f, animationSpec = WippixSprings.bouncyPop()),
+            exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.90f, animationSpec = WippixSprings.sheet())
+        ) {
+            var airplaneActive by remember {
+                mutableStateOf(
+                    runCatching {
+                        Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+                    }.getOrDefault(false)
+                )
+            }
+            var wifiActive by remember { mutableStateOf(true) }
+            var cellularActive by remember { mutableStateOf(true) }
+            var bluetoothActive by remember { mutableStateOf(true) }
+            var airdropActive by remember { mutableStateOf(false) }
+            var hotspotActive by remember { mutableStateOf(false) }
+
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0x88050810))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showExpandedConnectivity = false },
+                contentAlignment = Alignment.Center
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    shape = RoundedCornerShape(36.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 36f,
+                    tintOverride = Color(0xFF121622),
+                    tintAlphaOverride = 0.48f,
+                    frostStrength = 0.30f
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        @Composable
+                        fun ExpandedConnItem(
+                            icon: ImageVector,
+                            title: String,
+                            subtitle: String,
+                            active: Boolean,
+                            activeColor: Color,
+                            onClick: () -> Unit,
+                            onLongClick: () -> Unit
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.width(120.dp)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(62.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) activeColor else Color(0x2EFFFFFF))
+                                        .combinedClickable(
+                                            onClick = {
+                                                WippixHaptics.confirm(ccView)
+                                                onClick()
+                                            },
+                                            onLongClick = {
+                                                WippixHaptics.longPress(ccView)
+                                                onLongClick()
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(28.dp))
+                                }
+                                Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(subtitle, color = Color(0xAAFFFFFF), fontSize = 11.sp)
+                            }
+                        }
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            ExpandedConnItem(
+                                Icons.Default.AirplanemodeActive, "Airplane Mode",
+                                if (airplaneActive) "On" else "Off",
+                                airplaneActive, Color(0xFFFF9F0A),
+                                onClick = { airplaneActive = !airplaneActive; openSystemPanel(Settings.ACTION_AIRPLANE_MODE_SETTINGS) },
+                                onLongClick = { openSystemPanel(Settings.ACTION_AIRPLANE_MODE_SETTINGS) }
+                            )
+                            ExpandedConnItem(
+                                Icons.Default.SignalCellularAlt, "Cellular Data",
+                                if (cellularActive) "On" else "Off",
+                                cellularActive, Color(0xFF34C759),
+                                onClick = {
+                                    cellularActive = !cellularActive
+                                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                                },
+                                onLongClick = { openSystemPanel(Settings.ACTION_WIRELESS_SETTINGS) }
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            ExpandedConnItem(
+                                Icons.Default.Wifi, "Wi-Fi",
+                                if (wifiActive) "Connected" else "Off",
+                                wifiActive, Color(0xFF007AFF),
+                                onClick = {
+                                    wifiActive = !wifiActive
+                                    if (Build.VERSION.SDK_INT >= 29) openSystemPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                                },
+                                onLongClick = { openSystemPanel(Settings.ACTION_WIFI_SETTINGS) }
+                            )
+                            ExpandedConnItem(
+                                Icons.Default.Bluetooth, "Bluetooth",
+                                if (bluetoothActive) "On" else "Off",
+                                bluetoothActive, Color(0xFF007AFF),
+                                onClick = { bluetoothActive = !bluetoothActive },
+                                onLongClick = { openSystemPanel(Settings.ACTION_BLUETOOTH_SETTINGS) }
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            ExpandedConnItem(
+                                Icons.Default.WifiTethering, "AirDrop",
+                                if (airdropActive) "Everyone" else "Receiving Off",
+                                airdropActive, Color(0xFF007AFF),
+                                onClick = { airdropActive = !airdropActive },
+                                onLongClick = { openSystemPanel(Settings.ACTION_WIRELESS_SETTINGS) }
+                            )
+                            ExpandedConnItem(
+                                Icons.Default.Link, "Hotspot",
+                                if (hotspotActive) "Discoverable" else "Off",
+                                hotspotActive, Color(0xFF30D158),
+                                onClick = { hotspotActive = !hotspotActive },
+                                onLongClick = { openSystemPanel(Settings.ACTION_WIRELESS_SETTINGS) }
+                            )
+                        }
+                        Text(
+                            "Tap to toggle · Hold for system panel",
+                            color = Color(0x88FFFFFF),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
         }
     }
     if (showTorchOptions) {

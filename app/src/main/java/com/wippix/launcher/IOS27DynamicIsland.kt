@@ -85,6 +85,7 @@ internal fun IOS27InteractiveDynamicIsland(
     mediaArtist: String,
     mediaPackage: String,
     mediaPlaying: Boolean,
+    hasSystemOverlay: Boolean = false,
     onOpenWippixAI: () -> Unit,
     onOpenMediaApp: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -147,6 +148,24 @@ internal fun IOS27InteractiveDynamicIsland(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.TopCenter
     ) {
+        if (hasSystemOverlay && !isExpanded && !timerRunning) {
+            // System Dynamic Island overlay is already drawing the single compact pill —
+            // keep only an invisible tap zone over it so tapping expands Music / Timer / Wippix AI with ZERO double-pill!
+            Box(
+                Modifier
+                    .width(134.dp)
+                    .height(36.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        WippixHaptics.tap(view)
+                        mode = IslandMode.MUSIC_EXPANDED
+                    }
+            )
+            return@Box
+        }
+
         Box(
             Modifier
                 .then(

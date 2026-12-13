@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.8.1: Official iOS 27 Lock Screen (translucent glass clock, inline Weather, circular Battery Gauge ring & glass Notifications orb) + glowing rainbow Siri caret in Wippix AI."
+        default: "Wippix Launcher 0.9.0: Fix double Dynamic Island pill on Home Screen, add iOS 27 Long-Press Expanded Connectivity Liquid Glass sheet in Control Centre, add CometOS-style Lock Screen on Unlock (clean wallpaper behind clock), and add explicit Apply Icon Style button."
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.8.1-build-${{ github.run_number }}
-          name: Wippix Launcher 0.8.1 (build ${{ github.run_number }})
+          tag_name: v0.9.0-build-${{ github.run_number }}
+          name: Wippix Launcher 0.9.0 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.8.1: Official iOS 27 Lock Screen (translucent glass clock, inline Weather, circular Battery Gauge ring & glass Notifications orb) + glowing rainbow Siri caret in Wippix AI.' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.9.0: Fix double Dynamic Island pill on Home Screen, add iOS 27 Long-Press Expanded Connectivity Liquid Glass sheet in Control Centre, add CometOS-style Lock Screen on Unlock (clean wallpaper behind clock), and add explicit Apply Icon Style button.' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}
