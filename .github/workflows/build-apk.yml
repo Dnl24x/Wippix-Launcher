@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.9.122: Fixed Time Machine semantic version sorting (0.1.0 to Latest with sort toggle) + added guided 2-step Downgrade sheet (Download APK -> 1-tap Uninstall Current -> install older build cleanly)."
+        default: "Wippix Launcher 0.9.123: Added a hidden cursed easter egg (Wippix 0.0.0 with pre-installed playable Minecraft 0.0.0)!"
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.122-build-${{ github.run_number }}
-          name: Wippix Launcher 0.9.122 (build ${{ github.run_number }})
+          tag_name: v0.9.123-build-${{ github.run_number }}
+          name: Wippix Launcher 0.9.123 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.9.122: Fixed Time Machine semantic version sorting (0.1.0 to Latest with sort toggle) + added guided 2-step Downgrade sheet (Download APK -> 1-tap Uninstall Current -> install older build cleanly).' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.9.123: Added a hidden cursed easter egg (Wippix 0.0.0 with pre-installed playable Minecraft 0.0.0)!' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

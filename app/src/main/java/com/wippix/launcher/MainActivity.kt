@@ -1432,6 +1432,7 @@ private fun WippixLauncher(
     var showControlCentre by remember { mutableStateOf(false) }
     var showNotificationCentre by remember { mutableStateOf(false) }
     var showWippixAI by remember { mutableStateOf(false) }
+    var showCursed000 by remember { mutableStateOf(false) }
     LaunchedEffect(lockScreenTriggerCount) {
         if (lockScreenTriggerCount > 0 && !setupRequired) {
             showControlCentre = false
@@ -1904,7 +1905,8 @@ private fun WippixLauncher(
                         onResetWallpaper = onResetWallpaper,
                         onPickLockWallpaper = onPickLockWallpaper,
                         onResetLockWallpaper = onResetLockWallpaper,
-                        onApplyLockScreenWallpaper = onApplyLockScreenWallpaper
+                        onApplyLockScreenWallpaper = onApplyLockScreenWallpaper,
+                        onOpenCursed000 = { showSettings = false; showCursed000 = true }
                     )
                     else -> Unit
                 }
@@ -1978,7 +1980,19 @@ private fun WippixLauncher(
                 apps = apps,
                 onLaunchApp = { pkg -> launchFromLauncher(pkg, null) },
                 onOpenSettings = { showWippixAI = false; showSettings = true },
+                onOpenCursed000 = { showWippixAI = false; showCursed000 = true },
                 onDismiss = { showWippixAI = false }
+            )
+        }
+        // Hidden Easter Egg: Wippix 0.0.0 (Cursed Edition) + Playable Minecraft 0.0.0
+        AnimatedVisibility(
+            visible = showCursed000,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(150))
+        ) {
+            WippixCursedZeroZeroZeroOverlay(
+                currentVersion = appVersion,
+                onExit = { showCursed000 = false }
             )
         }
         }
@@ -4944,7 +4958,8 @@ private fun SettingsScreen(
     onResetWallpaper: () -> Unit,
     onPickLockWallpaper: () -> Unit = {},
     onResetLockWallpaper: () -> Unit = {},
-    onApplyLockScreenWallpaper: () -> Unit
+    onApplyLockScreenWallpaper: () -> Unit,
+    onOpenCursed000: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = context as? androidx.lifecycle.LifecycleOwner
@@ -5122,7 +5137,27 @@ private fun SettingsScreen(
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit
                             )
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        var secretTaps by remember { mutableIntStateOf(0) }
+                        Column(
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                secretTaps++
+                                if (secretTaps in 4..6) {
+                                    val left = 7 - secretTaps
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "$left taps away from a forbidden 0.0.0 build…",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                } else if (secretTaps >= 7) {
+                                    secretTaps = 0
+                                    onOpenCursed000()
+                                }
+                            },
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text("Wippix for Android", color = settingsPrimary, fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold)
                             Text("Installed version $appVersion", color = settingsSecondary, fontSize = 11.sp)

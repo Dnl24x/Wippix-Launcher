@@ -115,6 +115,7 @@ internal fun WippixAIOverlay(
     apps: List<LauncherApp>,
     onLaunchApp: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCursed000: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -128,6 +129,14 @@ internal fun WippixAIOverlay(
         if (text.isEmpty()) return
         val lower = text.lowercase(Locale.US)
         WippixHaptics.confirm(view)
+
+        // Secret Easter Egg trigger: Wippix 0.0.0 Cursed Edition
+        if (lower == "0.0.0" || lower.contains("cursed") || lower.contains("herobrine") || lower.contains("minecraft 0.0.0")) {
+            WippixHaptics.longPress(view)
+            onDismiss()
+            onOpenCursed000()
+            return
+        }
 
         // 1. Weather intent (reads cached live weather from Wippix prefs)
         if (lower.contains("weather") || lower.contains("temp") || lower.contains("rain") || lower.contains("forecast")) {
