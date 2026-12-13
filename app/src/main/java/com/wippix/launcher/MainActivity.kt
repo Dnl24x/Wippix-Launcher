@@ -2493,10 +2493,10 @@ private fun IOSHomeScreen(
                     shape = RoundedCornerShape(36.dp),
                     dockStyle = true,
                     cornerRadiusDp = 36f,
-                    tintOverride = Color(0xFFF4F8FF),
-                    tintAlphaOverride = 0.09f,
-                    frostStrength = 0.22f,
-                    refractionStrength = 1.38f
+                    tintOverride = Color(0xFFF8F8F8),
+                    tintAlphaOverride = 0.06f,
+                    frostStrength = 0.16f,
+                    refractionStrength = 1.42f
                 ) {
                     Row(
                         Modifier
@@ -2571,6 +2571,22 @@ private fun IOSHomeScreen(
                 }
             }
         }
+    }
+
+    // Floating iOS 27 Interactive Dynamic Island (Music Player, Live Timer, Split Live Activity & Wippix AI)
+    if (dynamicIslandEnabled && !editing) {
+        IOS27InteractiveDynamicIsland(
+            mediaTitle = islandMediaTitle,
+            mediaArtist = islandMediaArtist,
+            mediaPackage = islandMediaPackage,
+            mediaPlaying = islandMediaPlaying,
+            onOpenWippixAI = onOpenWippixAI,
+            onOpenMediaApp = { pkg -> onLaunch(pkg, null) },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(if (useIosStatusBar) Modifier.padding(top = 4.dp) else Modifier.statusBarsPadding().padding(top = 4.dp))
+                .padding(horizontal = 10.dp)
+        )
     }
 
     // Floating iOS 27 Edit Mode top overlay (Edit pill top-left, Done pill top-right)

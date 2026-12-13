@@ -219,37 +219,39 @@ internal val IOS27LiquidGlassShaderSource = """
         }
         float2 normal2D = normalize(grad2D + float2(0.00001));
 
-        // Sleek iOS 27 optical meniscus bevel (razor-sharp crystal rim, zero puffy halo)
+        // Exact iOS 27 Liquid Glass Material (matched to Figma node 1:22):
+        // - 94% crystal clear center + strong curved-lip 3D Snell refraction
+        // - Luminous top & bottom 2dp + 4.5dp inner white specular lips
+        // - Subtle left & right dark glass-thickness depth (#00000014)
+        // - Crisp 0.5dp dark hairline outer contour so glass pops on both light & dark wallpapers
         float edgeDepth = max(-d, 0.0);
-        float meniscusWidth = clamp(minDim * 0.14, 5.5 * density, 12.5 * density);
+        float meniscusWidth = clamp(minDim * 0.22, 7.0 * density, 18.0 * density);
         float t = clamp(edgeDepth / meniscusWidth, 0.0, 1.0);
         float oneMinusT = 1.0 - t;
         float domeSlope = oneMinusT * oneMinusT * (3.0 - 2.0 * oneMinusT);
-        float tiltAngle = domeSlope * 0.92;
+        float tiltAngle = domeSlope * 1.08;
         float3 N = normalize(float3(normal2D * sin(tiltAngle), cos(tiltAngle)));
         float3 V = float3(0.0, 0.0, 1.0);
 
-        // True 3D Snell's Law refraction with crisp R/G/B prism dispersion along the sleek rim
+        // True 3D Snell's Law refraction with crisp R/G/B prism dispersion along the curved lip
         float refStr = clamp(refractionStrength, 0.35, 2.0);
-        float iorBase = 1.46;
-        float disp = 0.042 * refStr;
+        float iorBase = 1.48;
+        float disp = 0.048 * refStr;
         float3 refrR = snellRefract(-V, N, 1.0 / (iorBase - disp));
         float3 refrG = snellRefract(-V, N, 1.0 / iorBase);
         float3 refrB = snellRefract(-V, N, 1.0 / (iorBase + disp));
 
-        float thicknessPx = (16.0 * density) * refStr;
-        float2 offR = (refrR.xy / max(abs(refrR.z), 0.32)) * thicknessPx;
-        float2 offG = (refrG.xy / max(abs(refrG.z), 0.32)) * thicknessPx;
-        float2 offB = (refrB.xy / max(abs(refrB.z), 0.32)) * thicknessPx;
+        float thicknessPx = (20.0 * density) * refStr;
+        float2 offR = (refrR.xy / max(abs(refrR.z), 0.30)) * thicknessPx;
+        float2 offG = (refrG.xy / max(abs(refrG.z), 0.30)) * thicknessPx;
+        float2 offB = (refrB.xy / max(abs(refrB.z), 0.30)) * thicknessPx;
 
-        // Subtle center barrel magnification
-        float2 centerMag = -(centered / minDim) * (3.2 * density) * refStr;
+        float2 centerMag = -(centered / minDim) * (3.5 * density) * refStr;
         float2 screenCoord = origin + p;
         float2 posR = screenCoord + offR + centerMag;
         float2 posG = screenCoord + offG + centerMag;
         float2 posB = screenCoord + offB + centerMag;
 
-        // Sample both sharp refracted optics and frosted backdrop
         half3 sharpSpec = half3(
             sharpBackdrop.eval(posR).r,
             sharpBackdrop.eval(posG).g,
@@ -261,14 +263,10 @@ internal val IOS27LiquidGlassShaderSource = """
             frostedBackdrop.eval(posB).b
         );
 
-        // Keep curved meniscus crystal-sharp while center obeys frostAmount
-        float effectiveFrost = clamp(frostAmount * (1.0 - domeSlope * 0.65), 0.0, 0.90);
+        float effectiveFrost = clamp(frostAmount * (1.0 - domeSlope * 0.72), 0.0, 0.88);
         half3 baseGlass = mix(sharpSpec, frostedSpec, effectiveFrost);
+        baseGlass = boostVibrancy(baseGlass, mix(1.20, 1.32, effectiveFrost));
 
-        // Apple Vibrancy lift
-        baseGlass = boostVibrancy(baseGlass, mix(1.22, 1.32, effectiveFrost));
-
-        // Restrained crystal tint
         half3 tint = half3(tintColor.x, tintColor.y, tintColor.z);
         float tintLuma = dot(float3(tint), float3(0.2126, 0.7152, 0.0722));
         float isDarkTint = 1.0 - smoothstep(0.25, 0.55, tintLuma);
@@ -276,37 +274,26 @@ internal val IOS27LiquidGlassShaderSource = """
         float bodyMix = clamp(tintAlpha * glassOpacity, 0.0, 0.94);
         half3 color = mix(baseGlass, tint, bodyMix);
 
-        // Subtle Schlick Fresnel edge polish (suppressed on opaque Settings cards)
-        float ndotv = max(dot(N, V), 0.0);
-        float fresnel = (0.03 + 0.97 * pow(1.0 - ndotv, 4.2)) * (1.0 - isOpaqueCard * 0.85);
-        color += half3(0.94, 0.98, 1.0) * fresnel * mix(0.18, 0.13, isDarkTint) * glassOpacity;
+        // Top & bottom crisp luminous specular lips (inset 0 +-2px & 0 +-4px white)
+        float vertEdgeWeight = pow(abs(normal2D.y), 1.4);
+        float horizEdgeWeight = pow(abs(normal2D.x), 1.4);
+        float sharpLip = (1.0 - smoothstep(0.0, 2.0 * density, edgeDepth)) * vertEdgeWeight * (1.0 - isOpaqueCard * 0.7);
+        float softLip = (1.0 - smoothstep(0.0, 5.0 * density, edgeDepth)) * vertEdgeWeight * (1.0 - isOpaqueCard * 0.8);
+        float sideDepth = (1.0 - smoothstep(0.0, 12.0 * density, edgeDepth)) * horizEdgeWeight * (1.0 - isOpaqueCard * 0.85);
 
-        // Dual 3D Blinn-Phong studio specular catchlights (sleek & tight)
+        color += half3(1.0, 1.0, 1.0) * (sharpLip * 0.42 + softLip * 0.28);
+        color -= half3(0.09, 0.09, 0.11) * sideDepth * mix(0.85, 0.40, isDarkTint);
+
+        // Tilt-reactive 3D Blinn-Phong studio glint along curved rim
         float2 primary2D = normalize(lightDir + float2(0.0001, -0.0001));
         float3 L1 = normalize(float3(primary2D.x, primary2D.y, 0.68));
-        float3 L2 = normalize(float3(-primary2D.x * 0.85, -primary2D.y * 0.85, 0.60));
         float3 H1 = normalize(L1 + V);
-        float3 H2 = normalize(L2 + V);
-        float spec1 = pow(max(dot(N, H1), 0.0), 64.0) * (1.0 - isOpaqueCard * 0.8);
-        float spec2 = pow(max(dot(N, H2), 0.0), 52.0) * (1.0 - isOpaqueCard * 0.8);
-        color += half3(1.0, 0.99, 0.98) * (spec1 * 0.52 + spec2 * 0.22);
+        float spec1 = pow(max(dot(N, H1), 0.0), 68.0) * (1.0 - isOpaqueCard * 0.85);
+        color += half3(1.0, 0.99, 0.98) * spec1 * 0.48;
 
-        // Razor-crisp 1.3dp optical rim hairline (matches iOS 27 Figma Dock & Search Pill)
-        float rimBand = (1.0 - smoothstep(0.0, 1.35 * density, edgeDepth)) * inside;
-        float topLeftLight = max(0.0, dot(normal2D, primary2D));
-        float bottomRightLight = max(0.0, dot(normal2D, -primary2D));
-        float rimSpec = pow(topLeftLight, 2.2) * 0.72 + pow(bottomRightLight, 2.8) * 0.34 + 0.12;
-        color += half3(1.0, 0.99, 1.0) * rimBand * rimSpec * (1.0 - isOpaqueCard * 0.6);
-
-        // Whisper-thin inner caustic line
-        float causticCenter = 2.0 * density;
-        float caustic = exp(-pow((edgeDepth - causticCenter) / (1.4 * density), 2.0)) * inside * (1.0 - isOpaqueCard);
-        color += mix(half3(0.80, 0.93, 1.0), tint, 0.3) * caustic * (0.07 + 0.11 * topLeftLight);
-
-        // Gentle top sheen
-        float ny = p.y / max(resolution.y, 1.0);
-        float topSheen = (1.0 - smoothstep(0.0, 0.38, ny)) * (1.0 - domeSlope) * mix(0.055, 0.025, isDarkTint) * (1.0 - isOpaqueCard * 0.7) * glassOpacity;
-        color += half3(1.0, 1.0, 1.0) * topSheen;
+        // Hairline 0.7dp dark outer contour so glass silhouette stays razor-crisp on ANY wallpaper
+        float outerHairline = (1.0 - smoothstep(0.0, 0.85 * density, edgeDepth)) * (1.0 - isOpaqueCard * 0.8);
+        color = mix(color, half3(0.0, 0.0, 0.0), outerHairline * 0.26);
 
         return half4(clamp(color, half3(0.0), half3(1.0)), inside);
     }
@@ -357,64 +344,50 @@ internal val IOS27TransparentLiquidGlassShaderSource = """
         }
         float2 normal2D = normalize(grad2D + float2(0.00001));
 
-        // Sleek iOS 27 optical meniscus bevel (crisp, ultra-clean rim — zero thick cloudy halo!)
+        // Exact iOS 27 Liquid Glass Material (transparent system-wallpaper mode, matched to Figma node 1:22):
+        // - Ultra-clear 6% crystal center (#f8f8f80f)
+        // - Top & bottom luminous 2dp + 4.5dp inner white specular lips (#ffffff73 / #ffffff59)
+        // - Left & right dark glass-thickness depth (#00000014)
+        // - Crisp 0.5dp dark hairline outer contour (#00000066)
         float edgeDepth = max(-d, 0.0);
-        float meniscusWidth = clamp(minDim * 0.13, 5.0 * density, 11.5 * density);
+        float meniscusWidth = clamp(minDim * 0.18, 6.0 * density, 14.0 * density);
         float t = clamp(edgeDepth / meniscusWidth, 0.0, 1.0);
         float oneMinusT = 1.0 - t;
         float domeSlope = oneMinusT * oneMinusT * (3.0 - 2.0 * oneMinusT);
-        float tiltAngle = domeSlope * 0.88;
+        float tiltAngle = domeSlope * 0.96;
         float3 N = normalize(float3(normal2D * sin(tiltAngle), cos(tiltAngle)));
         float3 V = float3(0.0, 0.0, 1.0);
 
-        // Crystal body tint (suppress heavy glass halo on opaque Settings cards)
         half3 tint = half3(tintColor.x, tintColor.y, tintColor.z);
         float tintLuma = dot(float3(tint), float3(0.2126, 0.7152, 0.0722));
         float isDarkTint = 1.0 - smoothstep(0.25, 0.55, tintLuma);
         float isOpaqueCard = smoothstep(0.65, 0.90, tintAlpha);
-        float centerAlpha = clamp((tintAlpha + mix(0.04, 0.08, isDarkTint)) * glassOpacity, 0.07, 0.94);
+        float centerAlpha = clamp((tintAlpha + mix(0.01, 0.05, isDarkTint)) * glassOpacity, 0.06, 0.94);
 
-        // Subtle Schlick Fresnel grazing-angle sheen
-        float ndotv = max(dot(N, V), 0.0);
-        float fresnel = (0.02 + 0.98 * pow(1.0 - ndotv, 4.4)) * (1.0 - isOpaqueCard * 0.88);
+        // Top & bottom crisp white specular lips + left & right dark glass thickness
+        float vertEdgeWeight = pow(abs(normal2D.y), 1.35);
+        float horizEdgeWeight = pow(abs(normal2D.x), 1.35);
+        float sharpLip = (1.0 - smoothstep(0.0, 2.0 * density, edgeDepth)) * vertEdgeWeight * (1.0 - isOpaqueCard * 0.75);
+        float softLip = (1.0 - smoothstep(0.0, 4.8 * density, edgeDepth)) * vertEdgeWeight * (1.0 - isOpaqueCard * 0.85);
+        float sideDepth = (1.0 - smoothstep(0.0, 11.0 * density, edgeDepth)) * horizEdgeWeight * (1.0 - isOpaqueCard * 0.85);
 
-        // Tight 3D Blinn-Phong studio specular catchlights (tilt-reactive)
+        // Tilt-reactive 3D Blinn-Phong studio catchlight
         float2 primary2D = normalize(lightDir + float2(0.0001, -0.0001));
         float3 L1 = normalize(float3(primary2D.x, primary2D.y, 0.68));
-        float3 L2 = normalize(float3(-primary2D.x * 0.85, -primary2D.y * 0.85, 0.60));
         float3 H1 = normalize(L1 + V);
-        float3 H2 = normalize(L2 + V);
         float spec1 = pow(max(dot(N, H1), 0.0), 68.0) * (1.0 - isOpaqueCard * 0.85);
-        float spec2 = pow(max(dot(N, H2), 0.0), 54.0) * (1.0 - isOpaqueCard * 0.85);
 
-        // Razor-crisp 1.3dp optical rim hairline + whisper-thin prism edge
-        float rimBand = (1.0 - smoothstep(0.0, 1.35 * density, edgeDepth));
-        float topLeftLight = max(0.0, dot(normal2D, primary2D));
-        float bottomRightLight = max(0.0, dot(normal2D, -primary2D));
-        float rimSpec = (pow(topLeftLight, 2.2) * 0.74 + pow(bottomRightLight, 2.8) * 0.34 + 0.12) * (1.0 - isOpaqueCard * 0.65);
+        // Hairline 0.7dp dark outer contour (#00000066)
+        float outerHairline = (1.0 - smoothstep(0.0, 0.85 * density, edgeDepth)) * (1.0 - isOpaqueCard * 0.8);
 
-        half3 prismTint = mix(
-            half3(0.76, 0.93, 1.0),
-            half3(0.95, 0.82, 1.0),
-            clamp(bottomRightLight * 0.85 + 0.15, 0.0, 1.0)
-        );
-        float prismBand = exp(-pow((edgeDepth - 1.8 * density) / (1.5 * density), 2.0)) * clamp(refractionStrength, 0.6, 1.5) * (1.0 - isOpaqueCard);
-
-        // Gentle overhead sheen across center
-        float ny = p.y / max(resolution.y, 1.0);
-        float topSheen = (1.0 - smoothstep(0.0, 0.40, ny)) * (1.0 - domeSlope) * mix(0.06, 0.03, isDarkTint) * (1.0 - isOpaqueCard * 0.8);
-
-        float specEnergy = spec1 * 0.56 + spec2 * 0.24;
-        float edgeAlpha = fresnel * mix(0.18, 0.14, isDarkTint) + rimBand * rimSpec * 0.58 + prismBand * 0.07;
-        float outAlpha = clamp(centerAlpha + edgeAlpha + specEnergy * 0.42 + topSheen, 0.0, 0.96) * inside;
+        float whiteLipAlpha = sharpLip * 0.44 + softLip * 0.30 + spec1 * 0.40;
+        float darkEdgeAlpha = sideDepth * 0.14 + outerHairline * 0.34;
+        float outAlpha = clamp(centerAlpha + whiteLipAlpha + darkEdgeAlpha, 0.0, 0.96) * inside;
 
         half3 rgb = tint * centerAlpha;
-        rgb += half3(0.94, 0.98, 1.0) * fresnel * mix(0.20, 0.15, isDarkTint);
-        rgb += prismTint * prismBand * (0.09 + 0.11 * topLeftLight);
-        rgb += half3(1.0, 0.99, 0.98) * (specEnergy * 0.65 + rimBand * rimSpec * 0.72);
-        rgb += half3(1.0, 1.0, 1.0) * topSheen;
+        rgb += half3(1.0, 1.0, 1.0) * whiteLipAlpha;
+        rgb += half3(0.02, 0.03, 0.05) * darkEdgeAlpha;
 
-        // Normalize & return premultiplied alpha for Skia/AGSL Canvas compositing
         half3 finalRgb = clamp(rgb / max(outAlpha, 0.001), half3(0.0), half3(1.0));
         return half4(finalRgb * outAlpha, outAlpha);
     }
@@ -670,17 +643,17 @@ internal fun LiquidGlassPanel(
             }
         }
 
-        // Layer 2: Crisp diagonal iOS 27 specular rim border (top-left bright, bottom-right soft catchlight)
+        // Layer 2: Exact AK iOS 27 Liquid Glass 0.5dp dark hairline contour + top/bottom inner gleam
         Box(
             Modifier
                 .matchParentSize()
                 .border(
-                    width = if (dockStyle) 1.dp else 0.85.dp,
-                    brush = Brush.linearGradient(
-                        0f to Color.White.copy(alpha = if (dockStyle) 0.62f else 0.48f),
-                        0.38f to Color.White.copy(alpha = 0.10f),
-                        0.72f to Color.White.copy(alpha = 0.08f),
-                        1f to Color.White.copy(alpha = if (dockStyle) 0.34f else 0.24f)
+                    width = 0.6.dp,
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (dockStyle) 0.52f else 0.42f),
+                        0.18f to Color(0x40000000),
+                        0.82f to Color(0x40000000),
+                        1f to Color.White.copy(alpha = if (dockStyle) 0.44f else 0.34f)
                     ),
                     shape = shape
                 )
