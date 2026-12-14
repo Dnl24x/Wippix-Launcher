@@ -6,9 +6,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
@@ -128,9 +131,8 @@ internal fun tintColorForAppearance(appearance: String): Color? = when (appearan
 
 internal fun figmaIOS26DrawableRes(coreIcon: IOS27CoreIcon): Int? = when (coreIcon) {
     IOS27CoreIcon.APP_STORE -> R.drawable.ios26_app_store
-    IOS27CoreIcon.CALENDAR -> R.drawable.ios26_calendar
+    // CALENDAR & CLOCK intentionally use live dynamic IOS27CoreIconArtwork so the date & hands stay real-time!
     IOS27CoreIcon.CAMERA -> R.drawable.ios26_camera
-    IOS27CoreIcon.CLOCK -> R.drawable.ios26_clock
     IOS27CoreIcon.FACETIME -> R.drawable.ios26_facetime
     IOS27CoreIcon.HEALTH -> R.drawable.ios26_health
     IOS27CoreIcon.MAIL -> R.drawable.ios26_mail
@@ -213,7 +215,9 @@ internal fun IOS27AppIconTile(
     val useIOS27CoreArtwork = !hasCustomBitmap && appearance != "Keep Current Icons"
     val coreIcon = if (useIOS27CoreArtwork) matchIOS27CoreIcon(packageName, label) else null
     val bundledRes = coreIcon?.let { figmaIOS26DrawableRes(it) }
+    val badgeCount = LocalWippixNotificationBadges.current[packageName] ?: 0
 
+    Box(modifier = modifier.size(size)) {
     when {
         isClearGlass -> {
             // True iOS 26 ClearLight Liquid Glass: etched translucent crystal artwork (NEVER solid white!)
@@ -230,7 +234,7 @@ internal fun IOS27AppIconTile(
                 )
             }
             LiquidGlassPanel(
-                modifier = modifier.size(size),
+                modifier = Modifier.fillMaxSize(),
                 shape = shape,
                 dockStyle = true,
                 cornerRadiusDp = cornerRadius.value,
@@ -273,7 +277,7 @@ internal fun IOS27AppIconTile(
                 )
             }
             LiquidGlassPanel(
-                modifier = modifier.size(size),
+                modifier = Modifier.fillMaxSize(),
                 shape = shape,
                 dockStyle = true,
                 cornerRadiusDp = cornerRadius.value,
@@ -325,8 +329,8 @@ internal fun IOS27AppIconTile(
                 )
             }
             Box(
-                modifier = modifier
-                    .size(size)
+                modifier = Modifier
+                    .fillMaxSize()
                     .shadow(8.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x88000000))
                     .clip(shape)
                     .background(Color(0xFF14161D))
@@ -347,8 +351,8 @@ internal fun IOS27AppIconTile(
 
         coreIcon != null -> {
             Box(
-                modifier = modifier
-                    .size(size)
+                modifier = Modifier
+                    .fillMaxSize()
                     .shadow(8.dp, shape, ambientColor = Color(0x55000000), spotColor = Color(0x70000000))
                     .clip(shape)
                     .ios27GlassBezel(cornerRadius)
@@ -369,8 +373,8 @@ internal fun IOS27AppIconTile(
             val darkFilter: ColorFilter? = null
 
             Box(
-                modifier = modifier
-                    .size(size)
+                modifier = Modifier
+                    .fillMaxSize()
                     .shadow(8.dp, shape, ambientColor = Color(0x55000000), spotColor = Color(0x70000000))
                     .clip(shape)
                     .background(if (isDarkGlass) Color(0xFF171921) else Color(0x18FFFFFF))
@@ -391,6 +395,30 @@ internal fun IOS27AppIconTile(
                 )
             }
         }
+    }
+    // Authentic red iOS unread notification badge (Home, Dock, Library & Search icons)
+    if (badgeCount > 0 && size >= 44.dp) {
+        val badgeText = if (badgeCount > 99) "99+" else badgeCount.toString()
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 5.dp, y = (-5).dp)
+                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                .shadow(4.dp, CircleShape, ambientColor = Color(0x66000000), spotColor = Color(0x88000000))
+                .clip(CircleShape)
+                .background(Color(0xFFFF3B30))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = badgeText,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
     }
 }
 

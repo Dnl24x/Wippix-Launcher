@@ -681,7 +681,16 @@ private fun LockSlider(label: String, value: Float, range: ClosedFloatingPointRa
                 Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Text((value * 100).toInt().toString() + "%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
             }
-            Slider(value = value, onValueChange = onChange, valueRange = range)
+            Slider(
+                value = value,
+                onValueChange = onChange,
+                valueRange = range,
+                colors = androidx.compose.material3.SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color(0xFF007AFF),
+                    inactiveTrackColor = Color(0x38FFFFFF)
+                )
+            )
         }
     }
 }
@@ -695,7 +704,7 @@ private fun LockToggle(label: String, description: String, checked: Boolean, onC
                 Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(description, color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
             }
-            Switch(checked = checked, onCheckedChange = onChange)
+            IOSSettingsSwitch(checked = checked, onCheckedChange = onChange)
         }
     }
 }

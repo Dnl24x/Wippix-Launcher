@@ -99,6 +99,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 .sortedBy { it.postTime }
                 .forEach { storeNotification(it, refreshMedia = false) }
         }
+        syncBadgeCounts()
         refreshActiveMedia()
     }
 
@@ -261,8 +262,26 @@ class WippixNotificationListenerService : NotificationListenerService() {
             .putBoolean("island_activity_countdown", extras.getBoolean(android.app.Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
             .putString("notification_history", bounded.toString())
             .apply()
+        syncBadgeCounts()
         sendIslandUpdate()
         if (refreshMedia) refreshActiveMedia()
+    }
+
+    private fun syncBadgeCounts() {
+        runCatching {
+            val counts = HashMap<String, Int>()
+            activeNotifications.orEmpty()
+                .filterNot { it.packageName == packageName || it.isOngoing }
+                .forEach { sbn ->
+                    counts[sbn.packageName] = (counts[sbn.packageName] ?: 0) + 1
+                }
+            val json = JSONObject()
+            counts.forEach { (pkg, count) -> json.put(pkg, count) }
+            getSharedPreferences("wippix_settings", MODE_PRIVATE)
+                .edit()
+                .putString("notification_badges_json", json.toString())
+                .apply()
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -318,6 +337,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 .remove("island_activity_countdown")
                 .apply()
         }
+        syncBadgeCounts()
         sendIslandUpdate()
         refreshActiveMedia()
     }

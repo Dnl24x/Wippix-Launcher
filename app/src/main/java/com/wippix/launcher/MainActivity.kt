@@ -191,6 +191,7 @@ data class UpdateUiState(
 
 internal val LocalWippixWallpaper = compositionLocalOf<ImageBitmap?> { null }
 internal val LocalWippixIconAppearance = compositionLocalOf { "iOS 27 Glass" }
+internal val LocalWippixNotificationBadges = compositionLocalOf<Map<String, Int>> { emptyMap() }
 internal val LocalWippixSettingsDark = compositionLocalOf { true }
 internal val LocalWippixReduceMotion = compositionLocalOf { false }
 
@@ -269,6 +270,7 @@ class MainActivity : ComponentActivity() {
     private var islandMediaArtist by mutableStateOf("")
     private var islandMediaPackage by mutableStateOf("")
     private var islandMediaPlaying by mutableStateOf(false)
+    private var notificationBadges by mutableStateOf<Map<String, Int>>(emptyMap())
     private var notificationReceiverRegistered = false
     private val notificationReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -442,6 +444,7 @@ class MainActivity : ComponentActivity() {
                 islandMediaArtist = islandMediaArtist,
                 islandMediaPackage = islandMediaPackage,
                 islandMediaPlaying = islandMediaPlaying,
+                notificationBadges = notificationBadges,
                 islandWidthDp = islandWidthDp,
                 islandHeightDp = islandHeightDp,
                 islandExpandedWidthDp = islandExpandedWidthDp,
@@ -617,6 +620,17 @@ class MainActivity : ComponentActivity() {
         islandMediaArtist = prefs.getString("island_media_artist", "").orEmpty()
         islandMediaPackage = prefs.getString("island_media_package", "").orEmpty()
         islandMediaPlaying = prefs.getBoolean("island_media_playing", false)
+        notificationBadges = runCatching {
+            val obj = JSONObject(prefs.getString("notification_badges_json", "{}") ?: "{}")
+            val map = HashMap<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optInt(k, 0)
+                if (v > 0) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
     }
 
 
@@ -1404,6 +1418,7 @@ private fun WippixLauncher(
     islandMediaArtist: String,
     islandMediaPackage: String,
     islandMediaPlaying: Boolean,
+    notificationBadges: Map<String, Int> = emptyMap(),
     islandWidthDp: Float,
     islandHeightDp: Float,
     islandExpandedWidthDp: Float,
@@ -1731,6 +1746,7 @@ private fun WippixLauncher(
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
+            LocalWippixNotificationBadges provides notificationBadges,
             LocalWippixSettingsDark provides settingsDark,
             LocalWippixReduceMotion provides (reduceMotionSetting || liteModeSetting),
             LocalWippixLiteMode provides liteModeSetting,
@@ -2109,6 +2125,7 @@ private fun WippixLauncher(
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
+            LocalWippixNotificationBadges provides notificationBadges,
             LocalWippixSettingsDark provides settingsDark,
             LocalWippixReduceMotion provides reduceMotionSetting
         ) {
@@ -3135,16 +3152,21 @@ private fun IOSHomeScreen(
                     Text("Glass opacity", color = Color.White, fontSize = 12.sp)
                     Text("${(glassOpacity * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 12.sp)
                 }
+                val gridSliderColors = androidx.compose.material3.SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color(0xFF007AFF),
+                    inactiveTrackColor = Color(0x38FFFFFF)
+                )
                 Slider(value = glassOpacity, onValueChange = {
                     glassOpacity = it
                     gridPrefs.edit().putFloat("glass_opacity", it).apply()
-                }, valueRange = 0.35f..1f)
+                }, valueRange = 0.35f..1f, colors = gridSliderColors)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Large icons", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Text("Hide app labels on the Home Screen", color = Color(0xBFFFFFFF), fontSize = 10.sp)
                     }
-                    Switch(checked = hideHomeLabels, onCheckedChange = {
+                    IOSSettingsSwitch(checked = hideHomeLabels, onCheckedChange = {
                         hideHomeLabels = it
                         gridPrefs.edit().putBoolean("home_hide_labels", it).apply()
                     })
@@ -3157,7 +3179,7 @@ private fun IOSHomeScreen(
                 Slider(value = gridColumns.toFloat(), onValueChange = {
                     gridColumns = it.toInt().coerceIn(3, 6)
                     gridPrefs.edit().putInt("home_grid_columns", gridColumns).apply()
-                }, valueRange = 3f..6f, steps = 2)
+                }, valueRange = 3f..6f, steps = 2, colors = gridSliderColors)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Rows", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Text("$gridRows", color = Color(0xDDEEF2F8), fontSize = 13.sp)
@@ -3165,7 +3187,7 @@ private fun IOSHomeScreen(
                 Slider(value = gridRows.toFloat(), onValueChange = {
                     gridRows = it.toInt().coerceIn(3, 6)
                     gridPrefs.edit().putInt("home_grid_rows", gridRows).apply()
-                }, valueRange = 3f..6f, steps = 2)
+                }, valueRange = 3f..6f, steps = 2, colors = gridSliderColors)
                 Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF0A84FF))
                     .clickable { showGridSettings = false }.padding(vertical = 11.dp),
                     horizontalArrangement = Arrangement.Center) {
@@ -5223,6 +5245,52 @@ private fun SettingsScreen(
     var pendingDowngradeBuild by remember { mutableStateOf<ArchivedBuild?>(null) }
     var downgradeDownloaded by remember { mutableStateOf(false) }
     var settingsSearch by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var backupStatus by remember { mutableStateOf("") }
+
+    fun exportWippixBackup() {
+        runCatching {
+            val all = settingsPrefs.all
+            val obj = JSONObject()
+            all.forEach { (k, v) ->
+                when (v) {
+                    is Boolean -> obj.put(k, v)
+                    is Int -> obj.put(k, v)
+                    is Float -> obj.put(k, v.toDouble())
+                    is Long -> obj.put(k, v)
+                    is String -> obj.put(k, v)
+                }
+            }
+            java.io.File(context.filesDir, "wippix_setup_backup.json").writeText(obj.toString())
+            backupStatus = "Setup saved ✓"
+        }.onFailure { backupStatus = "Save failed" }
+    }
+
+    fun restoreWippixBackup() {
+        runCatching {
+            val file = java.io.File(context.filesDir, "wippix_setup_backup.json")
+            if (!file.exists()) {
+                backupStatus = "No backup yet"
+                return
+            }
+            val obj = JSONObject(file.readText())
+            val editor = settingsPrefs.edit()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.opt(k)
+                when (v) {
+                    is Boolean -> editor.putBoolean(k, v)
+                    is Int -> editor.putInt(k, v)
+                    is Double -> editor.putFloat(k, v.toFloat())
+                    is Long -> editor.putLong(k, v)
+                    is String -> editor.putString(k, v)
+                }
+            }
+            editor.apply()
+            backupStatus = "Restored ✓"
+        }.onFailure { backupStatus = "Restore failed" }
+    }
 
     LaunchedEffect(showUpdatesPage) {
         if (showUpdatesPage && archivedBuilds.isEmpty() && !archiveLoading) {
@@ -5263,8 +5331,17 @@ private fun SettingsScreen(
             archiveLoading = false
         }
     }
-    fun matchesSettingsSection(section: String, keywords: String): Boolean =
-        settingsSearch.isBlank() || (section + " " + keywords).contains(settingsSearch.trim(), ignoreCase = true)
+    fun categoryForSection(section: String): String = when (section) {
+        "PERSONALISATION", "APPEARANCE", "HOME SCREEN" -> "Look & Feel"
+        "STATUS BAR", "LOCK SCREEN", "CONTROL CENTRE" -> "Island & Lock"
+        else -> "System"
+    }
+    fun matchesSettingsSection(section: String, keywords: String): Boolean {
+        if (settingsSearch.isNotBlank()) {
+            return (section + " " + keywords).contains(settingsSearch.trim(), ignoreCase = true)
+        }
+        return selectedCategory == "All" || categoryForSection(section) == selectedCategory
+    }
     val searchableSettingsSections = listOf(
         "PERSONALISATION" to "dock apps application icons dynamic island island settings",
         "APPEARANCE" to "theme light dark wallpaper background colour color",
@@ -5729,61 +5806,231 @@ private fun SettingsScreen(
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text("WIPPIX", color = settingsSecondary, fontSize = 9.sp,
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("WIPPIX OS", color = settingsSecondary, fontSize = 9.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
                 Text("Settings", color = settingsPrimary, fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)            }
+                    fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
+            }
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (updateState.updateAvailable) Color(0xFF007AFF) else if (settingsDark) Color(0x28FFFFFF) else Color(0x18007AFF))
+                    .clickable { showUpdatesPage = true }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    if (updateState.updateAvailable) "Update" else "v$appVersion",
+                    color = if (updateState.updateAvailable) Color.White else if (settingsDark) Color.White else Color(0xFF007AFF),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
+        // CometOS 7 / iOS 27 Glass Hero Card (Software Update & Time Machine)
         IOSSettingsGroup {
             Row(
                 Modifier.fillMaxWidth().clickable { showUpdatesPage = true }
-                    .padding(horizontal = 15.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
-                   Modifier.size(50.dp).clip(CircleShape)
-                       .background(Brush.linearGradient(listOf(Color(0xFF1D3156), Color(0xFF0E1422))))
-                       .border(1.dp, Color(0x45FFFFFF), CircleShape),
+                   Modifier.size(54.dp).clip(RoundedCornerShape(18.dp))
+                       .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF0F172A))))
+                       .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(18.dp)),
                    contentAlignment = Alignment.Center
                 ) {
                    Image(
                        painter = painterResource(R.drawable.wippix_logo),
                        contentDescription = "Wippix logo",
-                       modifier = Modifier.size(38.dp),
+                       modifier = Modifier.size(40.dp),
                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                   Text("Wippix Launcher", color = settingsPrimary, fontSize = 16.sp,
+                   Text("Wippix Launcher", color = settingsPrimary, fontSize = 17.sp,
                        fontWeight = FontWeight.Bold)
                    Text(
                        when {
-                           updateState.updateAvailable -> "Update ready · ${updateState.availableVersionName}"
+                           updateState.updateAvailable -> "Update ready · v${updateState.availableVersionName}"
                            updateState.isBusy -> "Checking for updates…"
                            else -> "Software Update & Time Machine"
                        },
-                       color = settingsSecondary, fontSize = 11.sp,
+                       color = settingsSecondary, fontSize = 12.sp,
                        maxLines = 1, overflow = TextOverflow.Ellipsis
                    )
                 }
+                Icon(Icons.Default.ChevronRight, contentDescription = "Software Update",
+                   tint = settingsSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // CometOS 7 / iOS 27 2x2 Quick Glass Control Tiles
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Tile 1: Instant Theme Cycle
+                Box(Modifier.weight(1f)) {
+                    IOSSettingsGroup {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable {
+                                    val next = when (settingsTheme) {
+                                        "System" -> "Light"
+                                        "Light" -> "Dark"
+                                        else -> "System"
+                                    }
+                                    onSettingsThemeChanged(next)
+                                }
+                                .padding(horizontal = 13.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(Color(0x28007AFF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    when (settingsTheme) {
+                                        "Light" -> Icons.Default.LightMode
+                                        "Dark" -> Icons.Default.DarkMode
+                                        else -> Icons.Default.BrightnessAuto
+                                    },
+                                    contentDescription = null,
+                                    tint = Color(0xFF007AFF),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text("Theme", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(settingsTheme, color = settingsSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                // Tile 2: Instant Lite Mode Boost
+                Box(Modifier.weight(1f)) {
+                    IOSSettingsGroup {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { onLiteModeChanged(!liteMode) }
+                                .padding(horizontal = 13.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(if (liteMode) Color(0x2834C759) else Color(0x248E8E93)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = if (liteMode) Color(0xFF34C759) else settingsSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text("Lite Boost", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(if (liteMode) "Active · Max FPS" else "Full Glass", color = settingsSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Tile 3: Dynamic Island Studio
+                Box(Modifier.weight(1f)) {
+                    IOSSettingsGroup {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable(onClick = onOpenDynamicIsland)
+                                .padding(horizontal = 13.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(Color(0xFF14161D)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(Modifier.width(18.dp).height(6.dp).clip(CircleShape).background(Color.White))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text("Island", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(if (dynamicIslandEnabled) "Active" else "Off", color = settingsSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                // Tile 4: Backup & Restore Setup (tap = save, long/2nd tap = restore)
+                Box(Modifier.weight(1f)) {
+                    IOSSettingsGroup {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable {
+                                    if (backupStatus == "Setup saved ✓") restoreWippixBackup() else exportWippixBackup()
+                                }
+                                .padding(horizontal = 13.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(Color(0x285856D6)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Backup,
+                                    contentDescription = null,
+                                    tint = Color(0xFF5856D6),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text("Backup", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(backupStatus.ifBlank { "Save setup" }, color = settingsSecondary, fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // iOS 27 / CometOS 7 Floating Category Pill Tabs
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("All", "Look & Feel", "Island & Lock", "System").forEach { tab ->
+                val active = selectedCategory == tab && settingsSearch.isBlank()
                 Box(
                     Modifier
                         .clip(CircleShape)
-                        .background(if (updateState.updateAvailable) Color(0xFF007AFF) else if (settingsDark) Color(0x28FFFFFF) else Color(0x1A007AFF))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .background(
+                            if (active) Color(0xFF007AFF)
+                            else if (settingsDark) Color(0x551A2232) else Color(0xB8FFFFFF)
+                        )
+                        .border(
+                            0.8.dp,
+                            if (active) Color(0x88FFFFFF) else if (settingsDark) Color(0x30FFFFFF) else Color(0x22000000),
+                            CircleShape
+                        )
+                        .clickable {
+                            settingsSearch = ""
+                            selectedCategory = tab
+                        }
+                        .padding(horizontal = 15.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        if (updateState.updateAvailable) "Update" else "v$appVersion",
-                        color = if (updateState.updateAvailable) Color.White else if (settingsDark) Color.White else Color(0xFF007AFF),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        tab,
+                        color = if (active) Color.White else settingsPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                     )
                 }
-                Icon(Icons.Default.ChevronRight, contentDescription = "Software Update",
-                   tint = settingsSecondary, modifier = Modifier.size(18.dp))
             }
         }
 
@@ -8159,35 +8406,40 @@ private fun DockSettingsScreen(
         }
         Text("Tune the Liquid Glass dock, then choose up to four apps. Your changes save instantly.",
             color = secondary, fontSize = 13.sp, lineHeight = 19.sp)
+        val dockSliderColors = androidx.compose.material3.SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color(0xFF007AFF),
+            inactiveTrackColor = if (dark) Color(0x38FFFFFF) else Color(0x28000000)
+        )
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("DOCK APPEARANCE", color = Color(0xDDEEF2F8), fontSize = 10.sp,
+                Text("DOCK APPEARANCE", color = secondary, fontSize = 10.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Icon size", color = primary, fontSize = 13.sp)
-                    Text("${iconSize.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    Text("${iconSize.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
                 Slider(value = iconSize, onValueChange = { iconSize = it; saveDock("dock_icon_size", it) },
-                    valueRange = 42f..58f)
+                    valueRange = 42f..58f, colors = dockSliderColors)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Icon spacing", color = Color.White, fontSize = 13.sp)
-                    Text("${spacing.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    Text("Icon spacing", color = primary, fontSize = 13.sp)
+                    Text("${spacing.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
                 Slider(value = spacing, onValueChange = { spacing = it; saveDock("dock_spacing", it) },
-                    valueRange = 0f..10f)
+                    valueRange = 0f..10f, colors = dockSliderColors)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Glass opacity", color = Color.White, fontSize = 13.sp)
-                    Text("${(opacity * 100).toInt()}%", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    Text("Glass opacity", color = primary, fontSize = 13.sp)
+                    Text("${(opacity * 100).toInt()}%", color = secondary, fontSize = 12.sp)
                 }
                 Slider(value = opacity, onValueChange = { opacity = it; saveDock("dock_opacity", it) },
-                    valueRange = 0.55f..1f)
+                    valueRange = 0.55f..1f, colors = dockSliderColors)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Corner roundness", color = Color.White, fontSize = 13.sp)
-                    Text("${corner.toInt()} dp", color = Color(0xDDEEF2F8), fontSize = 12.sp)
+                    Text("Corner roundness", color = primary, fontSize = 13.sp)
+                    Text("${corner.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
                 Slider(value = corner, onValueChange = { corner = it; saveDock("dock_corner", it) },
-                    valueRange = 22f..40f)
+                    valueRange = 22f..40f, colors = dockSliderColors)
                 Box(Modifier.fillMaxWidth().height(66.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.fillMaxWidth().height(58.dp).graphicsLayer { alpha = opacity }) {
                         LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(corner.dp), dockStyle = true) {
@@ -8206,10 +8458,10 @@ private fun DockSettingsScreen(
                         }
                     }
                 }
-                Text("Live appearance preview", color = Color(0xBDEEF2F8), fontSize = 10.sp)
+                Text("Live appearance preview", color = secondary, fontSize = 10.sp)
             }
         }
-        Text("${selectedPackages.size} OF 4 SELECTED", color = Color(0xDDEEF2F8),
+        Text("${selectedPackages.size} OF 4 SELECTED", color = secondary,
             fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
         IOSSettingsGroup {
             apps.forEachIndexed { index, app ->
@@ -8218,9 +8470,9 @@ private fun DockSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(39.dp),
                         colorFilter = wippixIconColorFilter(LocalWippixIconAppearance.current))
-                    Text(app.label, color = Color.White, fontSize = 13.sp,
+                    Text(app.label, color = primary, fontSize = 13.sp,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Switch(
+                    IOSSettingsSwitch(
                         checked = app.packageName in selectedPackages,
                         onCheckedChange = { checked ->
                             val updated = if (checked) {
@@ -8336,52 +8588,31 @@ private fun DynamicIslandSettingsScreen(
                 Text("Dynamic Island", color = primary, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
-        // Sticky Live Preview Card (NEVER scrolls off-screen while adjusting Width/Height/X/Y sliders!)
+        // Compact Live Readout Bar — the ONE real Dynamic Island at the top of your screen
+        // updates live as you drag (no duplicate preview pill!).
         IOSSettingsGroup {
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text("LIVE PREVIEW", color = secondary, fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                        Text("${islandWidthDp.toInt()} × ${islandHeightDp.toInt()} dp · X:${islandOffsetXDp.toInt()} Y:${islandOffsetYDp.toInt()}",
-                            color = primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(false to "Idle", true to "Activity").forEach { (active, label) ->
-                            val selected = previewActive == active
-                            Box(
-                                Modifier.clip(CircleShape)
-                                    .background(if (selected) Color(0xFF007AFF) else if (dark) Color(0x24FFFFFF) else Color(0xFFE7E8ED))
-                                    .clickable { previewActive = active }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(label, color = if (selected) Color.White else primary,
-                                    fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("LIVE TOP ISLAND", color = secondary, fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    Text("${islandWidthDp.toInt()} × ${islandHeightDp.toInt()} dp · X:${islandOffsetXDp.toInt()} Y:${islandOffsetYDp.toInt()}",
+                        color = primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Box(
                     Modifier
-                        .fillMaxWidth()
-                        .height(104.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (dark) Color(0x33000000) else Color(0x18000000)),
-                    contentAlignment = Alignment.Center
+                        .clip(CircleShape)
+                        .background(if (enabled) Color(0x2834C759) else Color(0x24FF3B30))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
-                    DynamicIslandPill(
-                        widthDp = islandWidthDp,
-                        heightDp = islandHeightDp,
-                        modifier = Modifier.offset(
-                            x = liveX.coerceIn((-56).dp, 56.dp),
-                            y = liveY.coerceIn((-26).dp, 26.dp)
-                        ),
-                        activityTitle = if (previewActive) "Now Playing" else "",
-                        activityText = if (previewActive) "Wippix · Live Activity" else "",
-                        expandedWidthDp = previewExpandedWidth.coerceAtMost(300f),
-                        expandedHeightDp = previewExpandedHeight.coerceAtMost(84f),
-                        isNotchPreset = selectedPreset == WippixIslandOverlayService.PRESET_IPHONE_13_NOTCH
+                    Text(
+                        if (enabled) "Live at top" else "Off",
+                        color = if (enabled) Color(0xFF34C759) else Color(0xFFFF3B30),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -8511,16 +8742,6 @@ private fun DynamicIslandSettingsScreen(
                     valueRange = 48f..140f,
                     colors = iosSliderColors
                 )
-                Box(Modifier.fillMaxWidth().height((previewExpandedHeight + 18f).dp), contentAlignment = Alignment.Center) {
-                    DynamicIslandPill(
-                        widthDp = islandWidthDp,
-                        heightDp = islandHeightDp,
-                        activityTitle = "Live Activity",
-                        activityText = "Stretched size preview",
-                        expandedWidthDp = previewExpandedWidth,
-                        expandedHeightDp = previewExpandedHeight
-                    )
-                }
                 Text("The live Dynamic Island at the top of your screen updates in real time as you drag.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
                 Text("Position · horizontal", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -8648,7 +8869,11 @@ private fun DynamicIslandPill(
 }
 
 @Composable
-private fun IOSSettingsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun IOSSettingsSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
+) {
     val thumbOffset by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (checked) 20.dp else 2.dp,
         animationSpec = tween(180),
@@ -8656,9 +8881,10 @@ private fun IOSSettingsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Un
     )
     Box(
         Modifier.size(width = 52.dp, height = 32.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .clip(CircleShape)
             .background(if (checked) Color(0xFF34C759) else if (LocalWippixSettingsDark.current) Color(0xFF555A64) else Color(0xFFE2E3E8))
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(2.dp)
     ) {
         Box(
@@ -9222,8 +9448,82 @@ private fun SpotlightSearchScreen(
                 BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focusRequester), singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Color.White),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    decorationBox = { inner -> if (query.isEmpty()) Text("Apps, contacts, settings…", color = Color(0xBFFFFFFF)); inner() })
+                    decorationBox = { inner -> if (query.isEmpty()) Text("Apps, math (12*45), contacts…", color = Color(0xBFFFFFFF)); inner() })
                 if (query.isNotEmpty()) Icon(Icons.Default.Close, "Clear", tint = Color.White, modifier = Modifier.clickable { query = "" })
+            }
+        }
+        val mathResult = remember(q) {
+            if (q.length < 3 || !q.any { it in "+-*/×÷" } || !q.any { it.isDigit() }) null
+            else runCatching {
+                val cleaned = q.replace(" ", "").replace('×', '*').replace('÷', '/')
+                if (!cleaned.all { it.isDigit() || it in "+-*/.()" }) return@runCatching null
+                val parser = object {
+                    var pos = 0
+                    fun parseExpr(): Double {
+                        var x = parseTerm()
+                        while (pos < cleaned.length) {
+                            when (cleaned[pos]) {
+                                '+' -> { pos++; x += parseTerm() }
+                                '-' -> { pos++; x -= parseTerm() }
+                                else -> break
+                            }
+                        }
+                        return x
+                    }
+                    fun parseTerm(): Double {
+                        var x = parseFactor()
+                        while (pos < cleaned.length) {
+                            when (cleaned[pos]) {
+                                '*' -> { pos++; x *= parseFactor() }
+                                '/' -> { pos++; val d = parseFactor(); if (d == 0.0) return Double.NaN; x /= d }
+                                else -> break
+                            }
+                        }
+                        return x
+                    }
+                    fun parseFactor(): Double {
+                        if (pos < cleaned.length && cleaned[pos] == '+') { pos++; return parseFactor() }
+                        if (pos < cleaned.length && cleaned[pos] == '-') { pos++; return -parseFactor() }
+                        if (pos < cleaned.length && cleaned[pos] == '(') {
+                            pos++
+                            val x = parseExpr()
+                            if (pos < cleaned.length && cleaned[pos] == ')') pos++
+                            return x
+                        }
+                        val start = pos
+                        while (pos < cleaned.length && (cleaned[pos].isDigit() || cleaned[pos] == '.')) pos++
+                        if (start == pos) throw IllegalArgumentException("Invalid")
+                        return cleaned.substring(start, pos).toDouble()
+                    }
+                }
+                val v = parser.parseExpr()
+                if (parser.pos != cleaned.length || v.isNaN() || v.isInfinite()) null
+                else if (v == kotlin.math.floor(v) && kotlin.math.abs(v) < 1e12) v.toLong().toString()
+                else String.format(Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
+            }.getOrNull()
+        }
+        if (mathResult != null) {
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), dockStyle = true) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Calculator", mathResult))
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("CALCULATOR", color = Color(0xFFFF9F0A), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        Text("$q =", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(mathResult, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Text("Tap to copy", color = Color(0x99FFFFFF), fontSize = 10.sp)
+                    }
+                }
             }
         }
         if (q.isBlank()) {
