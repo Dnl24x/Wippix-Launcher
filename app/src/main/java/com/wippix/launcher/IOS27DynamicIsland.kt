@@ -99,6 +99,16 @@ internal fun IOS27InteractiveDynamicIsland(
     var timerRunning by remember { mutableStateOf(false) }
     var localPlaying by remember(mediaPlaying) { mutableStateOf(mediaPlaying) }
     var mediaProgress by remember { mutableIntStateOf(34) } // seconds elapsed for visual feedback
+    var activationGlow by remember { mutableStateOf(true) }
+    val glowAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (activationGlow) 1f else 0f,
+        animationSpec = tween(durationMillis = if (activationGlow) 280 else 520),
+        label = "island-activation-glow"
+    )
+    LaunchedEffect(Unit) {
+        delay(1600L)
+        activationGlow = false
+    }
 
     LaunchedEffect(timerRunning) {
         while (timerRunning && timerSeconds > 0) {
@@ -177,10 +187,21 @@ internal fun IOS27InteractiveDynamicIsland(
                 .clip(shape)
                 .background(Color(0xFF000000))
                 .border(
-                    width = 0.8.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(Color(0x38FFFFFF), Color(0x14FFFFFF), Color(0x28FFFFFF))
-                    ),
+                    width = if (glowAlpha > 0.02f) 1.8.dp else 0.8.dp,
+                    brush = if (glowAlpha > 0.02f) {
+                        Brush.sweepGradient(
+                            listOf(
+                                Color(0xFF38BDF8).copy(alpha = glowAlpha),
+                                Color(0xFF818CF8).copy(alpha = glowAlpha),
+                                Color(0xFFF472B6).copy(alpha = glowAlpha),
+                                Color(0xFF38BDF8).copy(alpha = glowAlpha)
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(Color(0x38FFFFFF), Color(0x14FFFFFF), Color(0x28FFFFFF))
+                        )
+                    },
                     shape = shape
                 )
                 .clickable(
@@ -247,15 +268,8 @@ internal fun IOS27InteractiveDynamicIsland(
                                     IslandEqualizerBars(active = localPlaying, reduceMotion = reduceMotion)
                                 }
                             } else {
+                                // Pure sleek obsidian Dynamic Island (no blue dot)
                                 Spacer(Modifier.width(1.dp))
-                                // Subtle camera lens dot + Wippix AI glimmer
-                                Box(
-                                    Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF141824))
-                                        .border(0.6.dp, Color(0x3338BDF8), CircleShape)
-                                )
                             }
                         }
                     }

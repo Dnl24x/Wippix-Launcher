@@ -73,6 +73,20 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     private val updates = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                val lockOnUnlock = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+                    .getBoolean("lock_screen_on_unlock", true)
+                if (lockOnUnlock) {
+                    runCatching {
+                        val lockIntent = Intent(this@WippixIslandOverlayService, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            putExtra("open_lock_screen", true)
+                        }
+                        startActivity(lockIntent)
+                    }
+                }
+                return
+            }
             if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
                 val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
                 val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
@@ -98,9 +112,10 @@ class WippixIslandOverlayService : AccessibilityService() {
             addAction(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
             addAction(ACTION_SETTINGS_UPDATED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(updates, filter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(updates, filter, Context.RECEIVER_EXPORTED)
         } else {
             @Suppress("DEPRECATION")
             registerReceiver(updates, filter)
@@ -242,20 +257,32 @@ class WippixIslandOverlayService : AccessibilityService() {
         root.addView(topCatchlight, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, dp(1), Gravity.TOP
         ))
-        // Subtle sapphire front-camera optical lens glint on the right side of the idle capsule (iPhone 18 Pro accuracy)
-        cameraLensView = View(this).apply {
+        // Clean sleek obsidian capsule (no distracting blue camera dot) + 1.8s activation glow ring
+        cameraLensView = null
+        val glowRing = View(this).apply {
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.rgb(16, 22, 34))
-                setStroke(dp(1), Color.argb(90, 68, 118, 210))
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(40).toFloat()
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(2), Color.argb(235, 110, 210, 255))
             }
+            alpha = 0f
         }
         root.addView(
-            cameraLensView,
-            FrameLayout.LayoutParams(dp(11), dp(11), Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = dp(10)
-            }
+            glowRing,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
+        glowRing.animate()
+            .alpha(1f)
+            .setDuration(260L)
+            .withEndAction {
+                glowRing.animate()
+                    .alpha(0f)
+                    .setStartDelay(1350L)
+                    .setDuration(420L)
+                    .start()
+            }
+            .start()
         var touchStartY = 0f
         root.setOnTouchListener { _, event ->
             when (event.actionMasked) {

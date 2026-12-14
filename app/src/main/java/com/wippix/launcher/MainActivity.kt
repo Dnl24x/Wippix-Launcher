@@ -612,6 +612,13 @@ class MainActivity : ComponentActivity() {
     }
 
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("open_lock_screen", false)) {
+            lockScreenTriggerCount++
+        }
+    }
+
     override fun onDestroy() {
         if (unlockReceiverRegistered) {
             runCatching { unregisterReceiver(unlockReceiver) }
@@ -1629,12 +1636,12 @@ private fun WippixLauncher(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val depthScale = 1.07f + effectiveDepth * 0.05f
+                        val depthScale = 1.10f + effectiveDepth * 0.05f
                         scaleX = depthScale
                         scaleY = depthScale
                         translationX = (-wallpaperParallaxPages * 18.dp.toPx()).coerceIn(-48.dp.toPx(), 48.dp.toPx()) +
-                            (if (reduceMotionSetting) 0f else tilt.x * 7.dp.toPx())
-                        translationY = if (reduceMotionSetting) 0f else tilt.y * 5.dp.toPx()
+                            (if (reduceMotionSetting || liteModeSetting) 0f else tilt.x * 16.dp.toPx())
+                        translationY = if (reduceMotionSetting || liteModeSetting) 0f else tilt.y * 12.dp.toPx()
                     }
                     .blur(smoothBlurDp),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
@@ -1690,7 +1697,8 @@ private fun WippixLauncher(
             LocalWippixTilt provides tiltState.value
         ) {
         // Persistent Home Screen base layer: NEVER torn down when opening overlays,
-        // scaling and blurring smoothly in real time with finger drag & spring physics!
+        // with subtle 3D counter-parallax tilt motion & smooth Apple spring scale/blur!
+        val homeTilt = tiltState.value
         Box(
             Modifier
                 .fillMaxSize()
@@ -1698,9 +1706,11 @@ private fun WippixLauncher(
                     val homeScale = 1f - effectiveDepth * 0.065f
                     scaleX = homeScale
                     scaleY = homeScale
+                    translationX = if (reduceMotionSetting || liteModeSetting || effectiveDepth > 0.1f) 0f else -homeTilt.x * 4.dp.toPx()
+                    translationY = if (reduceMotionSetting || liteModeSetting || effectiveDepth > 0.1f) 0f else -homeTilt.y * 3.dp.toPx()
                     alpha = if (showNotificationCentre) 0f else (1f - effectiveDepth * 0.35f).coerceIn(0.35f, 1f)
                 }
-                .blur(if (reduceMotionSetting) 0.dp else (effectiveDepth * 14f).dp)
+                .blur(if (reduceMotionSetting || liteModeSetting) 0.dp else (effectiveDepth * 14f).dp)
         ) {
             IOSHomeScreen(
                 apps = apps,
@@ -1713,6 +1723,7 @@ private fun WippixLauncher(
                 onOpenSpotlight = { showSpotlight = true },
                 onOpenSettings = { showSettings = true },
                 onOpenCustomizeIcons = { showCustomizeIcons = true },
+                onIconAppearanceChanged = onIconAppearanceChanged,
                 onOpenControlCentre = { showControlCentre = true },
                 onOpenWippixAI = { showWippixAI = true },
                 onSpotlightDragProgress = { liveSpotlightDrag = it },
@@ -2060,6 +2071,7 @@ private fun IOSHomeScreen(
     protectedAppPackages: Set<String>, onAppProtectionChanged: (String, Boolean) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSpotlight: () -> Unit, onOpenSettings: () -> Unit, onOpenControlCentre: () -> Unit, onOpenCustomizeIcons: () -> Unit,
+    onIconAppearanceChanged: (String) -> Unit = {},
     onOpenWippixAI: () -> Unit = {},
     onSpotlightDragProgress: (Float) -> Unit = {},
     onControlCentreDragProgress: (Float) -> Unit = {},
@@ -2085,6 +2097,7 @@ private fun IOSHomeScreen(
 ) {
     var editing by remember { mutableStateOf(false) }
     var showEditMenu by remember { mutableStateOf(false) }
+    var showQuickCustomizeSheet by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
     var openedFolderId by remember { mutableStateOf<String?>(null) }
     var selectedHomeApp by remember { mutableStateOf<LauncherApp?>(null) }
@@ -2307,7 +2320,24 @@ private fun IOSHomeScreen(
         })
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(editing) {
+                detectTapGestures(
+                    onLongPress = {
+                        if (!editing) {
+                            WippixHaptics.longPress(view)
+                            editing = true
+                        }
+                    },
+                    onTap = {
+                        if (showQuickCustomizeSheet) showQuickCustomizeSheet = false
+                        if (showEditMenu) showEditMenu = false
+                    }
+                )
+            }
+    ) {
     Column(
         Modifier.fillMaxSize().then(if (useIosStatusBar) Modifier else Modifier.statusBarsPadding())
             .navigationBarsPadding()
@@ -2659,9 +2689,15 @@ private fun IOSHomeScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        repeat(4) { index ->
-                            val app = dockApps.getOrNull(index)
-                            if (app != null) {
+                        if (dockApps.isEmpty()) {
+                            Text(
+                                "Drag any app here",
+                                color = Color(0xAAFFFFFF),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        } else {
+                            dockApps.forEach { app ->
                                 Box(Modifier.wrapContentSize()) {
                                     IOSDockApp(
                                         app = app,
@@ -2704,20 +2740,6 @@ private fun IOSHomeScreen(
                                             }
                                         )
                                     }
-                                }
-                            } else {
-                                Box(
-                                    Modifier.size(62.dp).clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0x18FFFFFF))
-                                        .clickable(onClick = onOpenSettings),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        contentDescription = "Add dock app",
-                                        tint = Color(0xE0FFFFFF),
-                                        modifier = Modifier.size(22.dp)
-                                    )
                                 }
                             }
                         }
@@ -2849,11 +2871,166 @@ private fun IOSHomeScreen(
                         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
                         EditMenuRow("Add Widget", Icons.Default.AddCircleOutline, onAddWidget)
                         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
-                        EditMenuRow("Customize", Icons.Default.Palette, onOpenCustomizeIcons)
+                        EditMenuRow("Customize", Icons.Default.Palette) { showQuickCustomizeSheet = true }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
                         EditMenuRow("Grid & Liquid Glass", Icons.Default.GridView) { showGridSettings = true }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
                         EditMenuRow("Edit Pages", Icons.Default.ViewCarousel) { showPageManager = true }
+                    }
+                }
+            }
+        }
+    }
+
+    // Authentic Apple iOS 27 Live Floating Customize Bottom Sheet (updates Home icons & Liquid Glass LIVE!)
+    AnimatedVisibility(
+        visible = showQuickCustomizeSheet,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        enter = fadeIn(tween(160)) + slideInVertically(WippixSprings.bouncyPop()) { it / 2 },
+        exit = fadeOut(tween(130)) + slideOutVertically(WippixSprings.sheet()) { it / 2 }
+    ) {
+        val currentAppearance = LocalWippixIconAppearance.current
+        LiquidGlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(30.dp),
+            dockStyle = true,
+            cornerRadiusDp = 30f,
+            tintOverride = Color(0xFF101522),
+            tintAlphaOverride = 0.62f,
+            frostStrength = 0.28f
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Customize", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Custom PNGs",
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x22FFFFFF))
+                                .clickable {
+                                    showQuickCustomizeSheet = false
+                                    onOpenCustomizeIcons()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFF0A84FF))
+                                .clickable {
+                                    WippixHaptics.confirm(view)
+                                    showQuickCustomizeSheet = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // Icon Style Selector (Default / Dark / Clear / Tinted)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "iOS 27 Glass" to "Default",
+                        "Dark Icons" to "Dark",
+                        "Clear Glass" to "Clear",
+                        "Tinted · Blue" to "Tinted"
+                    ).forEach { (value, label) ->
+                        val active = if (value.startsWith("Tinted")) currentAppearance.startsWith("Tinted") else currentAppearance == value
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(if (active) Color(0xE8FFFFFF) else Color(0x22FFFFFF))
+                                .clickable {
+                                    WippixHaptics.confirm(view)
+                                    onIconAppearanceChanged(value)
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) Color(0xFF111216) else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                // Tinted color swatches when Tinted is active
+                if (currentAppearance.startsWith("Tinted")) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf(
+                            "Tinted · Blue" to Color(0xFF4BA3FF),
+                            "Tinted · Violet" to Color(0xFFA882FF),
+                            "Tinted · Mint" to Color(0xFF4BE0B8),
+                            "Tinted · Rose" to Color(0xFFFF7FA3),
+                            "Tinted · Gold" to Color(0xFFFFC45E)
+                        ).forEach { (opt, swatch) ->
+                            val picked = currentAppearance == opt
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .border(if (picked) 2.5.dp else 1.dp, Color.White, CircleShape)
+                                    .clickable {
+                                        WippixHaptics.tick(view)
+                                        onIconAppearanceChanged(opt)
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                // Icon Size (Small vs Large) + Liquid Glass Finish row
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (!hideHomeLabels) Color(0xE8FFFFFF) else Color(0x22FFFFFF))
+                            .clickable {
+                                WippixHaptics.tick(view)
+                                hideHomeLabels = false
+                                gridPrefs.edit().putBoolean("home_hide_labels", false).apply()
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Small Icons", color = if (!hideHomeLabels) Color(0xFF111216) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (hideHomeLabels) Color(0xE8FFFFFF) else Color(0x22FFFFFF))
+                            .clickable {
+                                WippixHaptics.tick(view)
+                                hideHomeLabels = true
+                                gridPrefs.edit().putBoolean("home_hide_labels", true).apply()
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Large (No Labels)", color = if (hideHomeLabels) Color(0xFF111216) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -5101,11 +5278,11 @@ private fun SettingsScreen(
             context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Translucent frosted Settings backdrop so Liquid Glass works smoothly with EVERY wallpaper (system, photo, or Pearl!)
+    // Translucent frosted Settings backdrop so Liquid Glass works smoothly with EVERY wallpaper (including system wallpaper!)
     Box(
         Modifier
             .fillMaxSize()
-            .background(if (settingsDark) Color(0xB30B0F18) else Color(0xCCEAF0F8))
+            .background(if (settingsDark) Color(0x6E0B0F18) else Color(0x78EEF2F8))
     ) {
         if (showUpdatesPage) {
             Column(
@@ -8072,18 +8249,31 @@ private fun DynamicIslandSettingsScreen(
                     }
                 }
                 Box(
-                    Modifier.fillMaxWidth().height((previewExpandedHeight + 20f).coerceAtLeast(72f).dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .height((previewExpandedHeight + 28f).coerceAtLeast(96f).dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (dark) Color(0x33000000) else Color(0x18000000)),
                     contentAlignment = Alignment.Center
                 ) {
                     DynamicIslandPill(
                         widthDp = islandWidthDp,
                         heightDp = islandHeightDp,
-                        modifier = Modifier.offset(x = liveX, y = liveY),
+                        modifier = Modifier.offset(
+                            x = liveX.coerceIn((-48).dp, 48.dp),
+                            y = liveY.coerceIn((-24).dp, 24.dp)
+                        ),
                         activityTitle = if (previewActive) "Now Playing" else "",
                         activityText = if (previewActive) "Wippix · Live Activity" else "",
                         expandedWidthDp = previewExpandedWidth,
                         expandedHeightDp = previewExpandedHeight,
                         isNotchPreset = selectedPreset == WippixIslandOverlayService.PRESET_IPHONE_13_NOTCH
+                    )
+                    Text(
+                        "${islandWidthDp.toInt()}×${islandHeightDp.toInt()}dp · X:${islandOffsetXDp.toInt()} Y:${islandOffsetYDp.toInt()}",
+                        color = secondary,
+                        fontSize = 10.sp,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
                     )
                 }
                 // Auto-Detect Front Camera Button
