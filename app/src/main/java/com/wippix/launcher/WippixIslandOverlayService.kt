@@ -38,6 +38,7 @@ class WippixIslandOverlayService : AccessibilityService() {
     private lateinit var windowManager: WindowManager
     private var island: FrameLayout? = null
     private var params: WindowManager.LayoutParams? = null
+    private var controlCentreHandle: View? = null
     private var receiverRegistered = false
     private var expanded = false
     private var preset = PRESET_IPHONE_18_PRO
@@ -96,7 +97,12 @@ class WippixIslandOverlayService : AccessibilityService() {
                 chargingText = if (charging && level >= 0) "Charging · ${(level * 100) / scale}%" else ""
             }
             if (intent?.action == ACTION_SETTINGS_UPDATED) {
-                val enabled = getSharedPreferences("wippix_settings", MODE_PRIVATE).getBoolean("dynamic_island_enabled", true)
+                val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+                val enabled = prefs.getBoolean("dynamic_island_enabled", true)
+                val ccAnywhere = prefs.getBoolean("control_centre_enabled", true) &&
+                    prefs.getBoolean("control_centre_anywhere", true)
+                if (ccAnywhere && controlCentreHandle == null) createControlCentreHandle()
+                else if (!ccAnywhere) removeControlCentreHandle()
                 if (enabled && island == null) createIsland()
                 if (!enabled) { removeIslandView(); return }
                 applyLayoutSettings()
@@ -121,17 +127,25 @@ class WippixIslandOverlayService : AccessibilityService() {
             registerReceiver(updates, filter)
         }
         receiverRegistered = true
-        if (getSharedPreferences("wippix_settings", MODE_PRIVATE).getBoolean("dynamic_island_enabled", true)) {
+        val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("dynamic_island_enabled", true)) {
             createIsland()
             refreshIsland(false)
+        }
+        if (prefs.getBoolean("control_centre_enabled", true) && prefs.getBoolean("control_centre_anywhere", true)) {
+            createControlCentreHandle()
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        if (getSharedPreferences("wippix_settings", MODE_PRIVATE).getBoolean("dynamic_island_enabled", true) && island == null) {
+        val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("dynamic_island_enabled", true) && island == null) {
             createIsland()
             refreshIsland(false)
+        }
+        if (prefs.getBoolean("control_centre_enabled", true) && prefs.getBoolean("control_centre_anywhere", true) && controlCentreHandle == null) {
+            createControlCentreHandle()
         }
     }
 
@@ -589,7 +603,70 @@ class WippixIslandOverlayService : AccessibilityService() {
         sizeAnimator = null
         if (receiverRegistered) runCatching { unregisterReceiver(updates) }
         removeIslandView()
+        removeControlCentreHandle()
         super.onDestroy()
+    }
+
+    private fun createControlCentreHandle() {
+        if (controlCentreHandle != null) return
+        val swipeTriggerPx = dp(34).toFloat()
+        var startY = 0f
+        var triggered = false
+        val handle = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startY = event.rawY
+                        triggered = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!triggered && (event.rawY - startY) >= swipeTriggerPx) {
+                            triggered = true
+                            runCatching {
+                                val ccIntent = Intent(this@WippixIslandOverlayService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    putExtra("open_control_centre", true)
+                                }
+                                startActivity(ccIntent)
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        triggered = false
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        val handleParams = WindowManager.LayoutParams(
+            dp(108),
+            dp(26),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        runCatching {
+            windowManager.addView(handle, handleParams)
+            controlCentreHandle = handle
+        }
+    }
+
+    private fun removeControlCentreHandle() {
+        controlCentreHandle?.let { v -> runCatching { windowManager.removeView(v) } }
+        controlCentreHandle = null
     }
 
     private fun removeIslandView() {

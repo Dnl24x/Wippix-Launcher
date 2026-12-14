@@ -277,6 +277,7 @@ class MainActivity : ComponentActivity() {
     }
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var lockScreenTriggerCount by mutableIntStateOf(0)
+    private var controlCentreTriggerCount by mutableIntStateOf(0)
     private var unlockReceiverRegistered = false
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -394,6 +395,7 @@ class MainActivity : ComponentActivity() {
                 wallpaper = wallpaperImage,
                 lockWallpaper = lockWallpaperImage,
                 lockScreenTriggerCount = lockScreenTriggerCount,
+                controlCentreTriggerCount = controlCentreTriggerCount,
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
                 setupRequired = setupRequired,
@@ -622,6 +624,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra("open_lock_screen", false)) {
             lockScreenTriggerCount++
+        }
+        if (intent.getBooleanExtra("open_control_centre", false)) {
+            controlCentreTriggerCount++
         }
     }
 
@@ -1376,6 +1381,7 @@ private fun WippixLauncher(
     wallpaper: ImageBitmap?,
     lockWallpaper: ImageBitmap? = null,
     lockScreenTriggerCount: Int = 0,
+    controlCentreTriggerCount: Int = 0,
     updateState: UpdateUiState,
     appVersion: String,
     setupRequired: Boolean,
@@ -1453,6 +1459,17 @@ private fun WippixLauncher(
             showSpotlight = false
             showLibrary = false
             showNotificationCentre = true
+        }
+    }
+    LaunchedEffect(controlCentreTriggerCount) {
+        if (controlCentreTriggerCount > 0 && !setupRequired) {
+            showNotificationCentre = false
+            showSettings = false
+            showDynamicIslandSettings = false
+            showLibrary = false
+            showSpotlight = false
+            showWippixAI = false
+            showControlCentre = true
         }
     }
     var notificationSnapshot by remember { mutableStateOf("[]") }
@@ -1674,22 +1691,39 @@ private fun WippixLauncher(
             onDispose { controller?.show(WindowInsetsCompat.Type.statusBars()) }
         }
         // Native Android 12+ hardware blur of the real system wallpaper behind Control Center,
-        // Settings, App Library, and Spotlight! (Disabled in Lite Mode for max FPS)
-        DisposableEffect(showControlCentre, showNotificationCentre, showLibrary, showSpotlight, showSettings, liteModeSetting, context) {
+        // Settings, Dynamic Island Settings, App Library, and Spotlight!
+        // Sets BOTH setBackgroundBlurRadius AND FLAG_BLUR_BEHIND for full ColorOS / OxygenOS / OneUI / Pixel support.
+        DisposableEffect(showControlCentre, showNotificationCentre, showLibrary, showSpotlight, showSettings, showDynamicIslandSettings, showDockSettings, showLockScreenSettings, showCustomizeIcons, liteModeSetting, context) {
             val window = (context as? ComponentActivity)?.window
             if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val anySettingsOpen = showSettings || showDynamicIslandSettings || showDockSettings || showLockScreenSettings || showCustomizeIcons
                 val blurRadius = if (liteModeSetting) 0 else when {
-                    showControlCentre -> 92
-                    showLibrary || showSpotlight || showSettings -> 72
+                    showControlCentre -> 96
+                    showLibrary || showSpotlight || anySettingsOpen -> 84
                     else -> 0
                 }
                 runCatching {
                     window.setBackgroundBlurRadius(blurRadius)
+                    val lp = window.attributes
+                    if (blurRadius > 0) {
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                        lp.blurBehindRadius = blurRadius
+                    } else {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                        lp.blurBehindRadius = 0
+                    }
+                    window.attributes = lp
                 }
             }
             onDispose {
                 if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    runCatching { window.setBackgroundBlurRadius(0) }
+                    runCatching {
+                        window.setBackgroundBlurRadius(0)
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                        val lp = window.attributes
+                        lp.blurBehindRadius = 0
+                        window.attributes = lp
+                    }
                 }
             }
         }
@@ -2043,6 +2077,35 @@ private fun WippixLauncher(
                     )
                 })
         }
+        // Persistent root iOS 27 Dynamic Island: ALWAYS visible across Home, Edit Mode, Settings,
+        // Dynamic Island Settings, App Library, Control Centre, and Lock Screen (never disappears!)
+        val rootSystemIslandActive = remember(context, dynamicIslandEnabled, activeScreen) {
+            runCatching {
+                val enabledServices = Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ).orEmpty()
+                enabledServices.contains("WippixIslandOverlayService", ignoreCase = true)
+            }.getOrDefault(false)
+        }
+        if (dynamicIslandEnabled && !setupRequired && !showCursed000 && !showWippixAI) {
+            IOS27InteractiveDynamicIsland(
+                mediaTitle = islandMediaTitle,
+                mediaArtist = islandMediaArtist,
+                mediaPackage = islandMediaPackage,
+                mediaPlaying = islandMediaPlaying,
+                hasSystemOverlay = rootSystemIslandActive && !showDynamicIslandSettings,
+                idleWidthDp = islandWidthDp,
+                idleHeightDp = islandHeightDp,
+                offsetXDp = islandOffsetXDp,
+                offsetYDp = islandOffsetYDp,
+                onOpenWippixAI = { showWippixAI = true },
+                onOpenMediaApp = { pkg -> launchFromLauncher(pkg, null) },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp, start = 10.dp, end = 10.dp)
+            )
+        }
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
@@ -2144,7 +2207,8 @@ private fun IOSHomeScreen(
             .map { app -> foldersByAnchor[app.packageName]?.let { HomeGridEntry(folder = it) } ?: HomeGridEntry(app = app) }
     }
     val firstPageCapacity = gridColumns * gridRows
-    val laterPageCapacity = gridColumns * gridRows
+    val laterPageRows = (gridRows + 2).coerceAtLeast(5)
+    val laterPageCapacity = gridColumns * laterPageRows
     fun entryKey(entry: HomeGridEntry): String = entry.app?.packageName ?: "folder:${entry.folder!!.id}"
     val effectivePageAssignments = remember(gridEntries, homePageAssignments, gridColumns, gridRows) {
         gridEntries.mapIndexed { index, entry ->
@@ -2438,9 +2502,14 @@ private fun IOSHomeScreen(
                 Text("Loading your apps…", color = Color.White, fontSize = 13.sp)
             }
         } else {
+            val editTopInset by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (editing) 38.dp else 0.dp,
+                animationSpec = WippixSprings.sheet(),
+                label = "edit-mode-top-inset"
+            )
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = editTopInset)
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
                 // Pre-compose 1 neighbor page so horizontal swipes start at a locked 120fps with zero hitch.
@@ -2477,7 +2546,7 @@ private fun IOSHomeScreen(
                         Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        val rowCount = gridRows
+                        val rowCount = if (visiblePage == 0) gridRows else laterPageRows
                         repeat(rowCount) { rowIndex ->
                             Row(
                                 Modifier.weight(1f).fillMaxWidth(),
@@ -2760,31 +2829,8 @@ private fun IOSHomeScreen(
         }
     }
 
-    // Floating iOS 27 Interactive Dynamic Island (automatically avoids double pill when system overlay is active!)
-    val systemIslandActive = remember(context, dynamicIslandEnabled) {
-        runCatching {
-            val enabledServices = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ).orEmpty()
-            enabledServices.contains("WippixIslandOverlayService", ignoreCase = true)
-        }.getOrDefault(false)
-    }
-    if (dynamicIslandEnabled && !editing) {
-        IOS27InteractiveDynamicIsland(
-            mediaTitle = islandMediaTitle,
-            mediaArtist = islandMediaArtist,
-            mediaPackage = islandMediaPackage,
-            mediaPlaying = islandMediaPlaying,
-            hasSystemOverlay = systemIslandActive,
-            onOpenWippixAI = onOpenWippixAI,
-            onOpenMediaApp = { pkg -> onLaunch(pkg, null) },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .then(if (useIosStatusBar) Modifier.padding(top = 4.dp) else Modifier.statusBarsPadding().padding(top = 4.dp))
-                .padding(horizontal = 10.dp)
-        )
-    }
+    // Dynamic Island is now rendered at the root of WippixLauncherApp so it stays visible across
+    // Home, Edit Mode, Settings, App Library, Control Centre, and Lock Screen!
 
     // Floating iOS 27 Edit Mode top overlay (Edit pill top-left, Done pill top-right)
     // Overlaid so entering Edit Mode NEVER crushes or squashes the icon grid!
@@ -5690,64 +5736,72 @@ private fun SettingsScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)            }
         }
 
-        LiquidGlassPanel(
-            Modifier.fillMaxWidth().clickable { showUpdatesPage = true },
-            RoundedCornerShape(22.dp)
-        ) {
+        IOSSettingsGroup {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clickable { showUpdatesPage = true }
+                    .padding(horizontal = 15.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(13.dp)
             ) {
                 Box(
-                   Modifier.size(46.dp).clip(CircleShape)
-                       .background(Brush.linearGradient(listOf(Color(0xFF1D3156), Color(0xFF101522)))),
+                   Modifier.size(50.dp).clip(CircleShape)
+                       .background(Brush.linearGradient(listOf(Color(0xFF1D3156), Color(0xFF0E1422))))
+                       .border(1.dp, Color(0x45FFFFFF), CircleShape),
                    contentAlignment = Alignment.Center
                 ) {
                    Image(
                        painter = painterResource(R.drawable.wippix_logo),
                        contentDescription = "Wippix logo",
-                       modifier = Modifier.size(36.dp),
+                       modifier = Modifier.size(38.dp),
                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                   Text("Wippix Launcher", color = settingsPrimary, fontSize = 14.sp,
-                       fontWeight = FontWeight.SemiBold)
+                   Text("Wippix Launcher", color = settingsPrimary, fontSize = 16.sp,
+                       fontWeight = FontWeight.Bold)
                    Text(
                        when {
-                           updateState.updateAvailable -> "Update available · ${updateState.availableVersionName}"
+                           updateState.updateAvailable -> "Update ready · ${updateState.availableVersionName}"
                            updateState.isBusy -> "Checking for updates…"
-                           else -> "Version $appVersion · Software Update"
+                           else -> "Software Update & Time Machine"
                        },
                        color = settingsSecondary, fontSize = 11.sp,
                        maxLines = 1, overflow = TextOverflow.Ellipsis
                    )
+                }
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (updateState.updateAvailable) Color(0xFF007AFF) else if (settingsDark) Color(0x28FFFFFF) else Color(0x1A007AFF))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        if (updateState.updateAvailable) "Update" else "v$appVersion",
+                        color = if (updateState.updateAvailable) Color.White else if (settingsDark) Color.White else Color(0xFF007AFF),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 Icon(Icons.Default.ChevronRight, contentDescription = "Software Update",
                    tint = settingsSecondary, modifier = Modifier.size(18.dp))
             }
         }
 
-        LiquidGlassPanel(
-            Modifier.fillMaxWidth().height(49.dp),
-            RoundedCornerShape(16.dp),
-            dockStyle = true
-        ) {
+        IOSSettingsGroup {
             Row(
-                Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Icon(Icons.Default.Search, contentDescription = "Search settings",
-                    tint = settingsSecondary, modifier = Modifier.size(19.dp))
+                    tint = settingsSecondary, modifier = Modifier.size(18.dp))
                 BasicTextField(
                     value = settingsSearch,
                     onValueChange = { settingsSearch = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     textStyle = TextStyle(color = settingsPrimary, fontSize = 14.sp),
-                    cursorBrush = SolidColor(if (settingsDark) Color.White else Color(0xFF1677F8)),
+                    cursorBrush = SolidColor(if (settingsDark) Color.White else Color(0xFF007AFF)),
                     decorationBox = { inner ->
                         if (settingsSearch.isEmpty()) Text("Search settings", color = settingsSecondary, fontSize = 14.sp)
                         inner()
@@ -5819,26 +5873,41 @@ private fun SettingsScreen(
             Text("APPEARANCE", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Settings appearance", color = settingsPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Text("Choose whether Wippix follows your phone or stays in light or dark mode.",
-                        color = settingsSecondary, fontSize = 10.sp, lineHeight = 14.sp)
-                    Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Theme", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (settingsDark) Color(0x28FFFFFF) else Color(0x16000000))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         listOf("System", "Light", "Dark").forEach { option ->
                             val selected = settingsTheme == option
-                            Column(Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
-                                .background(if (selected) Color(0xFF1677F8) else settingsTile)
-                                .clickable { onSettingsThemeChanged(option) }.padding(vertical = 11.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Icon(when (option) { "System" -> Icons.Default.BrightnessAuto; "Light" -> Icons.Default.LightMode; else -> Icons.Default.DarkMode },
-                                    contentDescription = null, tint = if (selected) Color.White else settingsPrimary, modifier = Modifier.size(18.dp))
-                                Text(option, color = if (selected) Color.White else settingsPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) Color(0xFF007AFF) else Color.Transparent)
+                                    .clickable { onSettingsThemeChanged(option) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    option,
+                                    color = if (selected) Color.White else settingsPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
                             }
                         }
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                Box(Modifier.fillMaxWidth().height(0.7.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onChooseBuiltinWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -5851,11 +5920,11 @@ private fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Wippix Pearl Wallpaper", color = settingsPrimary, fontSize = 14.sp,
                             fontWeight = FontWeight.Medium)
-                        Text("A warm, flowing glass-inspired finish", color = settingsSecondary, fontSize = 11.sp)
+                        Text("Warm flowing Liquid Glass finish", color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary)
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary, modifier = Modifier.size(18.dp))
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                Box(Modifier.fillMaxWidth().height(0.7.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onPickWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -5865,18 +5934,21 @@ private fun SettingsScreen(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Choose Wallpaper", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Use an image from your device", color = settingsSecondary, fontSize = 11.sp)
+                        Text("Pick an image for full Liquid Glass refraction & 3D tilt", color = settingsSecondary, fontSize = 11.sp)
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary)
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = settingsSecondary, modifier = Modifier.size(18.dp))
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                Box(Modifier.fillMaxWidth().height(0.7.dp).background(settingsDivider))
                 Row(Modifier.fillMaxWidth().clickable(onClick = onResetWallpaper)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null, tint = Color(0xDDEEF2F8), modifier = Modifier.size(22.dp))
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF8E8E93)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.RestartAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Reset Wallpaper", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Return to your Android system wallpaper", color = settingsSecondary, fontSize = 11.sp)
+                        Text("Use System Wallpaper", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Follow your Android system wallpaper", color = settingsSecondary, fontSize = 11.sp)
                     }
                 }
             }
@@ -5921,11 +5993,6 @@ private fun SettingsScreen(
                             onCheckedChange = onIosStatusBarEnabledChanged
                         )
                     }
-                    Text(
-                        "Android does not let launchers replace its system status icons. This Wippix-only strip hides the native bar on Home; swipe from the top edge to reveal Android's status bar and notification shade. Wi-Fi reflects the active connection; cellular bars only indicate phone hardware, not live signal strength.",
-                        color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
-                    )
                 }
             }
         }
@@ -6082,21 +6149,40 @@ private fun SettingsScreen(
             Text("CONTROL CENTRE", color = settingsSecondary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             IOSSettingsGroup {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                var controlCentreAnywhere by remember {
+                    mutableStateOf(settingsPrefs.getBoolean("control_centre_anywhere", true))
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Enable Control Centre", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(if (controlCentreFeatureEnabled) "Swipe up from the bottom-left corner" else "Gesture is turned off",
+                        Text(if (controlCentreFeatureEnabled) "Swipe down from top-right corner on Home" else "Gesture is turned off",
                             color = settingsSecondary, fontSize = 11.sp)
                     }
                     IOSSettingsSwitch(checked = controlCentreFeatureEnabled, onCheckedChange = { enabled ->
                         controlCentreFeatureEnabled = enabled
                         settingsPrefs.edit().putBoolean("control_centre_enabled", enabled).apply()
+                        context.sendBroadcast(
+                            Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(context.packageName)
+                        )
                     })
                 }
-                Text("Opening the panel needs no special access. Brightness requires Modify system settings; flashlight asks for Camera access.",
-                    color = settingsSecondary, fontSize = 10.sp, lineHeight = 15.sp,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
+                Box(Modifier.fillMaxWidth().height(0.7.dp).background(settingsDivider))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Swipe From Any App", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Pull down top-right corner over any app (uses Accessibility overlay)",
+                            color = settingsSecondary, fontSize = 11.sp)
+                    }
+                    IOSSettingsSwitch(checked = controlCentreAnywhere, onCheckedChange = { enabled ->
+                        controlCentreAnywhere = enabled
+                        settingsPrefs.edit().putBoolean("control_centre_anywhere", enabled).apply()
+                        context.sendBroadcast(
+                            Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(context.packageName)
+                        )
+                    })
+                }
             }
         }
 
@@ -8381,21 +8467,26 @@ private fun DynamicIslandSettingsScreen(
                     Text("Enable Dynamic Island", color = primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text("One saved design across Wippix, other apps and supported system screens.", color = secondary, fontSize = 11.sp, lineHeight = 15.sp)
                 }
-                Switch(checked = enabled, onCheckedChange = onEnabledChange)
+                IOSSettingsSwitch(checked = enabled, onCheckedChange = onEnabledChange)
             }
         }
+        val iosSliderColors = androidx.compose.material3.SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color(0xFF007AFF),
+            inactiveTrackColor = if (dark) Color(0x38FFFFFF) else Color(0x28000000)
+        )
         IOSSettingsGroup {
             Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Width", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandWidthDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = islandWidthDp.coerceIn(72f, 180f), onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 72f..180f)
+                Slider(value = islandWidthDp.coerceIn(72f, 180f), onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 72f..180f, colors = iosSliderColors)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Height", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandHeightDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = islandHeightDp.coerceIn(24f, 46f), onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 24f..46f)
+                Slider(value = islandHeightDp.coerceIn(24f, 46f), onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 24f..46f, colors = iosSliderColors)
                 Text("Stretched width · preview", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Expanded width", color = secondary, fontSize = 11.sp)
@@ -8405,7 +8496,8 @@ private fun DynamicIslandSettingsScreen(
                     value = previewExpandedWidth,
                     onValueChange = { previewExpandedWidth = it },
                     onValueChangeFinished = { onExpandedSizeChange(previewExpandedWidth, previewExpandedHeight) },
-                    valueRange = 218f..420f
+                    valueRange = 218f..420f,
+                    colors = iosSliderColors
                 )
                 Text("Stretched height · preview", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -8416,7 +8508,8 @@ private fun DynamicIslandSettingsScreen(
                     value = previewExpandedHeight,
                     onValueChange = { previewExpandedHeight = it },
                     onValueChangeFinished = { onExpandedSizeChange(previewExpandedWidth, previewExpandedHeight) },
-                    valueRange = 48f..140f
+                    valueRange = 48f..140f,
+                    colors = iosSliderColors
                 )
                 Box(Modifier.fillMaxWidth().height((previewExpandedHeight + 18f).dp), contentAlignment = Alignment.Center) {
                     DynamicIslandPill(
@@ -8428,12 +8521,12 @@ private fun DynamicIslandSettingsScreen(
                         expandedHeightDp = previewExpandedHeight
                     )
                 }
-                Text("This preview changes while you drag. The real Dynamic Island updates only when you release the slider.",
+                Text("The live Dynamic Island at the top of your screen updates in real time as you drag.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
                 Text("Position · horizontal", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f)
+                Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f, colors = iosSliderColors)
                 Text("Position · vertical", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -48f..100f)
+                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -48f..100f, colors = iosSliderColors)
                 Text("Move it above the screen edge to centre the capsule over your front camera, or lower it as needed.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
             }
@@ -8581,20 +8674,25 @@ private fun IOSSettingsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Un
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    // GPU-fast translucent Liquid Glass card for silky 120fps Settings scrolling on EVERY wallpaper
+    // Cohesive iOS 27 Liquid Glass card: frosted translucent fill + luminous specular bevel rim
     val dark = LocalWippixSettingsDark.current
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(24.dp)
     Box(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (dark) Color(0x66161C28) else Color(0xBDFFFFFF))
+            .background(
+                Brush.verticalGradient(
+                    if (dark) listOf(Color(0x781A2232), Color(0x66121722))
+                    else listOf(Color(0xCCFFFFFF), Color(0xB3F4F7FC))
+                )
+            )
             .border(
-                width = 0.7.dp,
+                width = 0.85.dp,
                 brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (dark) 0.34f else 0.90f),
-                    0.5f to if (dark) Color(0x28FFFFFF) else Color(0x22000000),
-                    1f to Color.White.copy(alpha = if (dark) 0.24f else 0.70f)
+                    0f to Color.White.copy(alpha = if (dark) 0.42f else 0.96f),
+                    0.45f to if (dark) Color(0x22FFFFFF) else Color(0x1C000000),
+                    1f to Color.White.copy(alpha = if (dark) 0.28f else 0.78f)
                 ),
                 shape = shape
             )

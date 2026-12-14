@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -87,6 +88,10 @@ internal fun IOS27InteractiveDynamicIsland(
     mediaPackage: String,
     mediaPlaying: Boolean,
     hasSystemOverlay: Boolean = false,
+    idleWidthDp: Float = 124f,
+    idleHeightDp: Float = 34f,
+    offsetXDp: Float = 0f,
+    offsetYDp: Float = 0f,
     onOpenWippixAI: () -> Unit,
     onOpenMediaApp: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -164,8 +169,9 @@ internal fun IOS27InteractiveDynamicIsland(
             // keep only an invisible tap zone over it so tapping expands active Music/Timer or Quick Actions with ZERO double-pill!
             Box(
                 Modifier
-                    .width(134.dp)
-                    .height(36.dp)
+                    .offset(x = offsetXDp.dp, y = offsetYDp.coerceAtLeast(0f).dp)
+                    .width(idleWidthDp.coerceIn(72f, 220f).dp)
+                    .height(idleHeightDp.coerceIn(24f, 54f).dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -185,7 +191,9 @@ internal fun IOS27InteractiveDynamicIsland(
             Modifier
                 .then(
                     if (isExpanded) Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                    else Modifier.width(if (hasLiveActivity) 218.dp else 124.dp)
+                    else Modifier
+                        .offset(x = offsetXDp.dp, y = offsetYDp.coerceAtLeast(0f).dp)
+                        .width(if (hasLiveActivity) maxOf(idleWidthDp + 70f, 210f).dp else idleWidthDp.coerceIn(72f, 220f).dp)
                 )
                 .animateContentSize(animationSpec = WippixSprings.bouncyPop())
                 .shadow(if (isExpanded) 22.dp else 8.dp, shape, ambientColor = Color(0x99000000), spotColor = Color(0xCC000000))
@@ -237,7 +245,7 @@ internal fun IOS27InteractiveDynamicIsland(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .height(34.dp)
+                                .height(idleHeightDp.coerceIn(24f, 54f).dp)
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
