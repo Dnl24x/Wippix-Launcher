@@ -233,29 +233,31 @@ internal fun IOS27AppIconTile(
                     )
                 )
             }
-            LiquidGlassPanel(
-                modifier = Modifier.fillMaxSize(),
-                shape = shape,
-                dockStyle = true,
-                cornerRadiusDp = cornerRadius.value,
-                tintOverride = Color(0xFFF6FAFF),
-                tintAlphaOverride = 0.08f,
-                frostStrength = 0.18f,
-                refractionStrength = 1.38f
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    RenderIOS27SourceIcon(
-                        bundledRes = bundledRes,
-                        coreIcon = coreIcon,
-                        bitmap = bitmap,
-                        label = label,
-                        isDarkGlass = isDarkGlass,
-                        size = size,
-                        imgModifier = Modifier.fillMaxSize(0.84f).clip(RoundedCornerShape(cornerRadius * 0.78f)),
-                        colorFilter = clearMatrix,
-                        alpha = 0.92f
+            // GPU-fast iOS 26 ClearLight Liquid Glass tile (avoids spawning 24 separate AGSL RuntimeShaders per page!)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .shadow(6.dp, shape, ambientColor = Color(0x44000000), spotColor = Color(0x55000000))
+                    .clip(shape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0x48FFFFFF), Color(0x22E8F2FF), Color(0x38FFFFFF))
+                        )
                     )
-                }
+                    .ios27GlassBezel(cornerRadius),
+                contentAlignment = Alignment.Center
+            ) {
+                RenderIOS27SourceIcon(
+                    bundledRes = bundledRes,
+                    coreIcon = coreIcon,
+                    bitmap = bitmap,
+                    label = label,
+                    isDarkGlass = isDarkGlass,
+                    size = size,
+                    imgModifier = Modifier.fillMaxSize(0.84f).clip(RoundedCornerShape(cornerRadius * 0.78f)),
+                    colorFilter = clearMatrix,
+                    alpha = 0.92f
+                )
             }
         }
 
@@ -276,41 +278,35 @@ internal fun IOS27AppIconTile(
                     )
                 )
             }
-            LiquidGlassPanel(
-                modifier = Modifier.fillMaxSize(),
-                shape = shape,
-                dockStyle = true,
-                cornerRadiusDp = cornerRadius.value,
-                tintOverride = Color(0xFF0E1118),
-                tintAlphaOverride = 0.56f,
-                frostStrength = 0.24f,
-                refractionStrength = 1.25f
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    tintAccent.copy(alpha = 0.26f),
-                                    Color.Transparent,
-                                    tintAccent.copy(alpha = 0.14f)
-                                )
+            // GPU-fast iOS 26/27 Tinted Glass tile (avoids spawning 24 separate AGSL RuntimeShaders per page!)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .shadow(6.dp, shape, ambientColor = Color(0x55000000), spotColor = Color(0x70000000))
+                    .clip(shape)
+                    .background(Color(0xD90E1118))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                tintAccent.copy(alpha = 0.28f),
+                                Color.Transparent,
+                                tintAccent.copy(alpha = 0.16f)
                             )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    RenderIOS27SourceIcon(
-                        bundledRes = bundledRes,
-                        coreIcon = coreIcon,
-                        bitmap = bitmap,
-                        label = label,
-                        isDarkGlass = isDarkGlass,
-                        size = size,
-                        imgModifier = Modifier.fillMaxSize(0.84f).clip(RoundedCornerShape(cornerRadius * 0.78f)),
-                        colorFilter = matrix
+                        )
                     )
-                }
+                    .ios27GlassBezel(cornerRadius),
+                contentAlignment = Alignment.Center
+            ) {
+                RenderIOS27SourceIcon(
+                    bundledRes = bundledRes,
+                    coreIcon = coreIcon,
+                    bitmap = bitmap,
+                    label = label,
+                    isDarkGlass = isDarkGlass,
+                    size = size,
+                    imgModifier = Modifier.fillMaxSize(0.84f).clip(RoundedCornerShape(cornerRadius * 0.78f)),
+                    colorFilter = matrix
+                )
             }
         }
 

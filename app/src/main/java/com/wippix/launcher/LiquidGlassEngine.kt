@@ -59,11 +59,21 @@ internal object LiquidGlassBackdropStore {
         cached?.let { if (it.sourceHash == hash) return it }
         return runCatching {
             val androidBmp = wallpaper.asAndroidBitmap()
-            val safeSharp = if (androidBmp.config == Bitmap.Config.HARDWARE) {
+            val safeSharpRaw = if (androidBmp.config == Bitmap.Config.HARDWARE) {
                 androidBmp.copy(Bitmap.Config.ARGB_8888, false)
             } else {
                 androidBmp
             }
+            val maxSharp = 1080
+            val sharpScale = min(1f, maxSharp.toFloat() / max(safeSharpRaw.width, safeSharpRaw.height).coerceAtLeast(1))
+            val safeSharp = if (sharpScale < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    safeSharpRaw,
+                    (safeSharpRaw.width * sharpScale).toInt().coerceAtLeast(64),
+                    (safeSharpRaw.height * sharpScale).toInt().coerceAtLeast(64),
+                    true
+                )
+            } else safeSharpRaw
             val frosted = createFrostedBackdrop(safeSharp)
             LiquidGlassBackdropCache(hash, safeSharp, frosted).also { cached = it }
         }.getOrNull()
@@ -75,7 +85,7 @@ internal object LiquidGlassBackdropStore {
      * luminous, and silky smooth at 120fps on every Android version (API 26–35).
      */
     private fun createFrostedBackdrop(source: Bitmap): Bitmap {
-        val targetMax = 240
+        val targetMax = 160
         val scale = min(1f, targetMax.toFloat() / max(source.width, source.height).coerceAtLeast(1))
         val w = (source.width * scale).toInt().coerceAtLeast(24)
         val h = (source.height * scale).toInt().coerceAtLeast(24)
@@ -518,6 +528,7 @@ internal fun LiquidGlassPanel(
 
     val fallbackMatrix = remember { Matrix() }
     val drawPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val drawRect = remember { RectF() }
 
     Box(
         modifier = modifier
@@ -555,8 +566,11 @@ internal fun LiquidGlassPanel(
                 .matchParentSize()
                 .onGloballyPositioned { originHolder.value = it.positionInRoot() }
         ) {
+            if (size.width < 1f || size.height < 1f) return@Canvas
             val origin = originHolder.value
             val radiusPx = cornerRadiusDp.dp.toPx().coerceIn(0f, min(size.width, size.height) / 2f)
+            drawRect.set(0f, 0f, size.width, size.height)
+            runCatching {
             if (runtimeShader != null && Build.VERSION.SDK_INT >= 33) {
                 runtimeShader.setFloatUniform("resolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
                 runtimeShader.setFloatUniform("origin", origin.x, origin.y)
@@ -575,7 +589,7 @@ internal fun LiquidGlassPanel(
                 drawPaint.shader = runtimeShader
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
-                        RectF(0f, 0f, size.width, size.height),
+                        drawRect,
                         radiusPx,
                         radiusPx,
                         drawPaint
@@ -597,7 +611,7 @@ internal fun LiquidGlassPanel(
                 drawPaint.shader = transparentShader
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
-                        RectF(0f, 0f, size.width, size.height),
+                        drawRect,
                         radiusPx,
                         radiusPx,
                         drawPaint
@@ -616,7 +630,7 @@ internal fun LiquidGlassPanel(
                 drawPaint.shader = fallbackFrostedShader
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
-                        RectF(0f, 0f, size.width, size.height),
+                        drawRect,
                         radiusPx,
                         radiusPx,
                         drawPaint
@@ -631,6 +645,7 @@ internal fun LiquidGlassPanel(
                         )
                     )
                 )
+            }
             }
         }
         }

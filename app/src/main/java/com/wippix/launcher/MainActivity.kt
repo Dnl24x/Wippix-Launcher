@@ -919,7 +919,15 @@ class MainActivity : ComponentActivity() {
         val wallpaperPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         val savedPath = wallpaperPrefs.getString("custom_wallpaper_path", null)
         if (!savedPath.isNullOrBlank()) {
-            val local = BitmapFactory.decodeFile(savedPath)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(savedPath, bounds)
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 1440) sampleSize *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val local = BitmapFactory.decodeFile(savedPath, opts)
             if (local != null) return local.asImageBitmap()
         }
         val savedUri = wallpaperPrefs.getString("custom_wallpaper_uri", null)?.let(Uri::parse)
@@ -5247,6 +5255,7 @@ private fun SettingsScreen(
     var settingsSearch by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var backupStatus by remember { mutableStateOf("") }
+    val settingsPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
 
     fun exportWippixBackup() {
         runCatching {
@@ -5359,7 +5368,6 @@ private fun SettingsScreen(
     val hasSettingsSearchResults = settingsSearch.isBlank() || searchableSettingsSections.any { (section, keywords) ->
         matchesSettingsSection(section, keywords)
     }
-    val settingsPrefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var reduceMotion by remember { mutableStateOf(settingsPrefs.getBoolean("reduce_motion", false)) }
     var animationSpeed by remember { mutableFloatStateOf(settingsPrefs.getFloat("animation_speed", 1f).coerceIn(0.5f, 1.5f)) }
     var showDiagnostics by remember { mutableStateOf(false) }
