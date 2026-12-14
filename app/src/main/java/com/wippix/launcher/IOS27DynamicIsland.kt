@@ -68,6 +68,7 @@ import java.util.Locale
 
 private enum class IslandMode {
     COMPACT,
+    IDLE_ACTIONS,
     MUSIC_EXPANDED,
     TIMER_EXPANDED
 }
@@ -160,7 +161,7 @@ internal fun IOS27InteractiveDynamicIsland(
     ) {
         if (hasSystemOverlay && !isExpanded && !timerRunning) {
             // System Dynamic Island overlay is already drawing the single compact pill —
-            // keep only an invisible tap zone over it so tapping expands Music / Timer / Wippix AI with ZERO double-pill!
+            // keep only an invisible tap zone over it so tapping expands active Music/Timer or Quick Actions with ZERO double-pill!
             Box(
                 Modifier
                     .width(134.dp)
@@ -170,7 +171,11 @@ internal fun IOS27InteractiveDynamicIsland(
                         indication = null
                     ) {
                         WippixHaptics.tap(view)
-                        mode = IslandMode.MUSIC_EXPANDED
+                        mode = when {
+                            mediaTitle.isNotBlank() || localPlaying -> IslandMode.MUSIC_EXPANDED
+                            timerRunning -> IslandMode.TIMER_EXPANDED
+                            else -> IslandMode.IDLE_ACTIONS
+                        }
                     }
             )
             return@Box
@@ -210,9 +215,12 @@ internal fun IOS27InteractiveDynamicIsland(
                 ) {
                     WippixHaptics.tap(view)
                     mode = when (mode) {
-                        IslandMode.COMPACT -> if (timerRunning) IslandMode.TIMER_EXPANDED else IslandMode.MUSIC_EXPANDED
-                        IslandMode.MUSIC_EXPANDED -> IslandMode.COMPACT
-                        IslandMode.TIMER_EXPANDED -> IslandMode.COMPACT
+                        IslandMode.COMPACT -> when {
+                            timerRunning -> IslandMode.TIMER_EXPANDED
+                            mediaTitle.isNotBlank() || localPlaying -> IslandMode.MUSIC_EXPANDED
+                            else -> IslandMode.IDLE_ACTIONS
+                        }
+                        else -> IslandMode.COMPACT
                     }
                 }
         ) {
@@ -270,6 +278,57 @@ internal fun IOS27InteractiveDynamicIsland(
                             } else {
                                 // Pure sleek obsidian Dynamic Island (no blue dot)
                                 Spacer(Modifier.width(1.dp))
+                            }
+                        }
+                    }
+
+                    IslandMode.IDLE_ACTIONS -> {
+                        // Clean compact pill when NO music is playing (never shows fake Music player!)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "No active audio",
+                                color = Color(0x99FFFFFF),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0x33FF9F0A))
+                                        .clickable {
+                                            WippixHaptics.confirm(view)
+                                            mode = IslandMode.TIMER_EXPANDED
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Timer, null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(13.dp))
+                                    Text("Timer", color = Color(0xFFFF9F0A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Row(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0x3338BDF8))
+                                        .clickable {
+                                            WippixHaptics.confirm(view)
+                                            mode = IslandMode.COMPACT
+                                            onOpenWippixAI()
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(13.dp))
+                                    Text("Wippix AI", color = Color(0xFF7DD3FC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

@@ -158,6 +158,43 @@ internal fun figmaIOS26DrawableRes(coreIcon: IOS27CoreIcon): Int? = when (coreIc
  *   Photos, Safari, Settings (spoked metallic gear), Maps, Mail, Music, App Store, Wallet, Health, etc.
  */
 @Composable
+private fun RenderIOS27SourceIcon(
+    bundledRes: Int?,
+    coreIcon: IOS27CoreIcon?,
+    bitmap: ImageBitmap,
+    label: String,
+    isDarkGlass: Boolean,
+    size: Dp,
+    imgModifier: Modifier,
+    colorFilter: ColorFilter? = null,
+    alpha: Float = 1f
+) {
+    when {
+        bundledRes != null -> Image(
+            painter = painterResource(bundledRes),
+            contentDescription = label,
+            modifier = imgModifier,
+            contentScale = ContentScale.Crop,
+            colorFilter = colorFilter,
+            alpha = alpha
+        )
+        coreIcon != null && colorFilter == null -> IOS27CoreIconArtwork(
+            coreIcon = coreIcon,
+            dark = isDarkGlass,
+            size = size
+        )
+        else -> Image(
+            bitmap = bitmap,
+            contentDescription = label,
+            modifier = imgModifier,
+            contentScale = ContentScale.Crop,
+            colorFilter = colorFilter,
+            alpha = alpha
+        )
+    }
+}
+
+@Composable
 internal fun IOS27AppIconTile(
     bitmap: ImageBitmap,
     packageName: String,
@@ -173,48 +210,77 @@ internal fun IOS27AppIconTile(
     val isClearGlass = appearance == "Clear Glass"
     val isDarkGlass = appearance == "Dark Icons"
     val isTintedGlass = tintAccent != null
-    val useIOS27CoreArtwork = !hasCustomBitmap && (
-        appearance == "iOS 27 Glass" ||
-            appearance == "Wippix iOS-inspired appearance" ||
-            appearance == "Dark Icons" ||
-            appearance == "Light Icons"
-        )
+    val useIOS27CoreArtwork = !hasCustomBitmap && appearance != "Keep Current Icons"
     val coreIcon = if (useIOS27CoreArtwork) matchIOS27CoreIcon(packageName, label) else null
+    val bundledRes = coreIcon?.let { figmaIOS26DrawableRes(it) }
 
     when {
         isClearGlass -> {
+            // True iOS 26 ClearLight Liquid Glass: etched translucent crystal artwork (NEVER solid white!)
+            val clearMatrix = remember {
+                ColorFilter.colorMatrix(
+                    ColorMatrix(
+                        floatArrayOf(
+                            0.36f, 0.48f, 0.16f, 0f, 34f,
+                            0.36f, 0.48f, 0.16f, 0f, 38f,
+                            0.36f, 0.48f, 0.16f, 0f, 46f,
+                            0f, 0f, 0f, 0.86f, 0f
+                        )
+                    )
+                )
+            }
             LiquidGlassPanel(
                 modifier = modifier.size(size),
                 shape = shape,
                 dockStyle = true,
                 cornerRadiusDp = cornerRadius.value,
                 tintOverride = Color(0xFFF6FAFF),
-                tintAlphaOverride = 0.11f,
-                frostStrength = 0.20f,
-                refractionStrength = 1.35f
+                tintAlphaOverride = 0.08f,
+                frostStrength = 0.18f,
+                refractionStrength = 1.38f
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Image(
+                    RenderIOS27SourceIcon(
+                        bundledRes = bundledRes,
+                        coreIcon = coreIcon,
                         bitmap = bitmap,
-                        contentDescription = label,
-                        modifier = Modifier.fillMaxSize(0.70f).clip(RoundedCornerShape(cornerRadius * 0.65f)),
-                        contentScale = ContentScale.Fit,
-                        colorFilter = ColorFilter.tint(Color(0xF5FFFFFF))
+                        label = label,
+                        isDarkGlass = isDarkGlass,
+                        size = size,
+                        imgModifier = Modifier.fillMaxSize(0.84f).clip(RoundedCornerShape(cornerRadius * 0.78f)),
+                        colorFilter = clearMatrix,
+                        alpha = 0.92f
                     )
                 }
             }
         }
 
         isTintedGlass && tintAccent != null -> {
+            // True iOS 26/27 Tinted Glass using your Figma iOS 26 icons (NOT stock Android logos!)
+            val matrix = remember(tintAccent) {
+                val r = tintAccent.red
+                val g = tintAccent.green
+                val b = tintAccent.blue
+                ColorFilter.colorMatrix(
+                    ColorMatrix(
+                        floatArrayOf(
+                            0.34f * r, 0.54f * r, 0.12f * r, 0f, 22f * r,
+                            0.34f * g, 0.54f * g, 0.12f * g, 0f, 22f * g,
+                            0.34f * b, 0.54f * b, 0.12f * b, 0f, 22f * b,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
             LiquidGlassPanel(
                 modifier = modifier.size(size),
                 shape = shape,
                 dockStyle = true,
                 cornerRadiusDp = cornerRadius.value,
-                tintOverride = Color(0xFF10131A),
-                tintAlphaOverride = 0.58f,
-                frostStrength = 0.82f,
-                refractionStrength = 1.05f
+                tintOverride = Color(0xFF0E1118),
+                tintAlphaOverride = 0.56f,
+                frostStrength = 0.24f,
+                refractionStrength = 1.25f
             ) {
                 Box(
                     Modifier
@@ -222,7 +288,7 @@ internal fun IOS27AppIconTile(
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    tintAccent.copy(alpha = 0.24f),
+                                    tintAccent.copy(alpha = 0.26f),
                                     Color.Transparent,
                                     tintAccent.copy(alpha = 0.14f)
                                 )
@@ -230,32 +296,56 @@ internal fun IOS27AppIconTile(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    val matrix = remember(tintAccent) {
-                        val r = tintAccent.red
-                        val g = tintAccent.green
-                        val b = tintAccent.blue
-                        ColorMatrix(
-                            floatArrayOf(
-                                0.30f * r, 0.59f * r, 0.11f * r, 0f, 18f * r,
-                                0.30f * g, 0.59f * g, 0.11f * g, 0f, 18f * g,
-                                0.30f * b, 0.59f * b, 0.11f * b, 0f, 18f * b,
-                                0f, 0f, 0f, 1f, 0f
-                            )
-                        )
-                    }
-                    Image(
+                    RenderIOS27SourceIcon(
+                        bundledRes = bundledRes,
+                        coreIcon = coreIcon,
                         bitmap = bitmap,
-                        contentDescription = label,
-                        modifier = Modifier.fillMaxSize(0.74f).clip(RoundedCornerShape(cornerRadius * 0.7f)),
-                        contentScale = ContentScale.Fit,
-                        colorFilter = ColorFilter.colorMatrix(matrix)
+                        label = label,
+                        isDarkGlass = isDarkGlass,
+                        size = size,
+                        imgModifier = Modifier.fillMaxSize(0.84f).clip(RoundedCornerShape(cornerRadius * 0.78f)),
+                        colorFilter = matrix
                     )
                 }
             }
         }
 
+        isDarkGlass -> {
+            // True iOS 26/27 Dark Icons: deep obsidian tile + rich contrast-shifted dark finish
+            val darkFilter = remember {
+                ColorFilter.colorMatrix(
+                    ColorMatrix(
+                        floatArrayOf(
+                            0.64f, 0f, 0f, 0f, -26f,
+                            0f, 0.64f, 0f, 0f, -26f,
+                            0f, 0f, 0.70f, 0f, -20f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .shadow(8.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x88000000))
+                    .clip(shape)
+                    .background(Color(0xFF14161D))
+                    .ios27GlassBezel(cornerRadius)
+            ) {
+                RenderIOS27SourceIcon(
+                    bundledRes = bundledRes,
+                    coreIcon = coreIcon,
+                    bitmap = bitmap,
+                    label = label,
+                    isDarkGlass = isDarkGlass,
+                    size = size,
+                    imgModifier = Modifier.fillMaxSize(),
+                    colorFilter = darkFilter
+                )
+            }
+        }
+
         coreIcon != null -> {
-            val bundledRes = figmaIOS26DrawableRes(coreIcon)
             Box(
                 modifier = modifier
                     .size(size)
@@ -263,34 +353,20 @@ internal fun IOS27AppIconTile(
                     .clip(shape)
                     .ios27GlassBezel(cornerRadius)
             ) {
-                if (bundledRes != null) {
-                    Image(
-                        painter = painterResource(bundledRes),
-                        contentDescription = label,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    IOS27CoreIconArtwork(coreIcon = coreIcon, dark = isDarkGlass, size = size)
-                }
+                RenderIOS27SourceIcon(
+                    bundledRes = bundledRes,
+                    coreIcon = coreIcon,
+                    bitmap = bitmap,
+                    label = label,
+                    isDarkGlass = isDarkGlass,
+                    size = size,
+                    imgModifier = Modifier.fillMaxSize()
+                )
             }
         }
 
         else -> {
-            val darkFilter = if (isDarkGlass) {
-                remember {
-                    ColorFilter.colorMatrix(
-                        ColorMatrix(
-                            floatArrayOf(
-                                0.82f, 0f, 0f, 0f, -18f,
-                                0f, 0.82f, 0f, 0f, -18f,
-                                0f, 0f, 0.86f, 0f, -14f,
-                                0f, 0f, 0f, 1f, 0f
-                            )
-                        )
-                    )
-                }
-            } else null
+            val darkFilter: ColorFilter? = null
 
             Box(
                 modifier = modifier

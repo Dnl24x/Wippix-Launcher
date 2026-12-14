@@ -9,7 +9,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.9.13: Long-press Home for Edit Mode, live Apple iOS 27 Customize bottom sheet, clean drag-in/out Dock (no empty + slots), Settings Liquid Glass for EVERY wallpaper, 3D phone-tilt parallax, Lock Screen on unlock from any app, Dynamic Island 1.8s activation glow ring (no blue dot) & fixed live preview."
+        default: "Wippix Launcher 0.9.14: Major polish & bugfix pass — fixed Time Machine version sorting (0.9.14 > 0.9.13 > 0.9.124), fixed Clear/Dark/Tinted icons using your Figma iOS 26 PNGs, pinned live Dynamic Island Settings preview, fixed idle Dynamic Island tap (no fake Music player), and added Lock Screen long-press customization."
         type: string
 
 permissions:
@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.13-build-${{ github.run_number }}
-          name: Wippix Launcher 0.9.13 (build ${{ github.run_number }})
+          tag_name: v0.9.14-build-${{ github.run_number }}
+          name: Wippix Launcher 0.9.14 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.9.13: Long-press Home for Edit Mode, live Apple iOS 27 Customize bottom sheet, clean drag-in/out Dock (no empty + slots), Settings Liquid Glass for EVERY wallpaper, 3D phone-tilt parallax, Lock Screen on unlock from any app, Dynamic Island 1.8s activation glow ring (no blue dot) & fixed live preview.' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.9.14: Major polish & bugfix pass — fixed Time Machine version sorting (0.9.14 > 0.9.13 > 0.9.124), fixed Clear/Dark/Tinted icons using your Figma iOS 26 PNGs, pinned live Dynamic Island Settings preview, fixed idle Dynamic Island tap (no fake Music player), and added Lock Screen long-press customization.' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

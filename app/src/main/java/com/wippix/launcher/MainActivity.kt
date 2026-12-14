@@ -239,14 +239,20 @@ private fun parseVersionParts(version: String): List<Int> =
         .mapNotNull { it.toIntOrNull() }
 
 private fun compareWippixVersions(a: String, b: String): Int {
-    val pa = parseVersionParts(a)
-    val pb = parseVersionParts(b)
-    val maxLen = maxOf(pa.size, pb.size)
-    for (i in 0 until maxLen) {
-        val va = pa.getOrElse(i) { 0 }
-        val vb = pb.getOrElse(i) { 0 }
-        if (va != vb) return va.compareTo(vb)
-    }
+    val sa = a.trim().removePrefix("v").substringBefore("-").split(".")
+    val sb = b.trim().removePrefix("v").substringBefore("-").split(".")
+    val majA = sa.getOrNull(0)?.toIntOrNull() ?: 0
+    val majB = sb.getOrNull(0)?.toIntOrNull() ?: 0
+    if (majA != majB) return majA.compareTo(majB)
+    val minA = sa.getOrNull(1)?.toIntOrNull() ?: 0
+    val minB = sb.getOrNull(1)?.toIntOrNull() ?: 0
+    if (minA != minB) return minA.compareTo(minB)
+    // Compare patch as decimal fraction so 0.9.14 > 0.9.13 > 0.9.124 > 0.9.121 > 0.9.12 > 0.9.11 > 0.9.0!
+    val patchStrA = sa.getOrNull(2).orEmpty().ifBlank { "0" }
+    val patchStrB = sb.getOrNull(2).orEmpty().ifBlank { "0" }
+    val fracA = if (patchStrA == "0") 0.0 else "0.$patchStrA".toDoubleOrNull() ?: 0.0
+    val fracB = if (patchStrB == "0") 0.0 else "0.$patchStrB".toDoubleOrNull() ?: 0.0
+    if (fracA != fracB) return fracA.compareTo(fracB)
     return a.compareTo(b)
 }
 
@@ -1973,6 +1979,11 @@ private fun WippixLauncher(
                     notificationJson = notificationSnapshot,
                     lockWallpaper = lockWallpaper ?: wallpaper,
                     onBack = { showNotificationCentre = false; liveNotificationDrag = 0f },
+                    onCustomizeLockScreen = {
+                        showNotificationCentre = false
+                        liveNotificationDrag = 0f
+                        showLockScreenSettings = true
+                    },
                     onOpenApp = { appPackage ->
                         launchFromLauncher(appPackage, null)
                         showNotificationCentre = false
@@ -6285,9 +6296,11 @@ private fun NotificationCentreScreen(
     notificationJson: String,
     lockWallpaper: ImageBitmap? = null,
     onBack: () -> Unit,
+    onCustomizeLockScreen: () -> Unit = {},
     onOpenApp: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val cameraManager = remember(context) { context.getSystemService(Context.CAMERA_SERVICE) as CameraManager }
     val batteryManager = remember(context) { context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager }
     var torchOn by remember { mutableStateOf(false) }
@@ -6323,9 +6336,18 @@ private fun NotificationCentreScreen(
     }
 
     // Authentic iOS 27 Lock Screen + Stacked Liquid Glass Notifications with crisp full-bleed background
+    // Long-press anywhere on the Lock Screen to customize clock/widgets/wallpaper just like iOS 27!
     Box(
         Modifier
             .fillMaxSize()
+            .pointerInput(onCustomizeLockScreen) {
+                detectTapGestures(
+                    onLongPress = {
+                        WippixHaptics.longPress(view)
+                        onCustomizeLockScreen()
+                    }
+                )
+            }
             .pointerInput(onBack) {
                 var drag = 0f
                 detectVerticalDragGestures(
@@ -8211,26 +8233,32 @@ private fun DynamicIslandSettingsScreen(
         context.sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(context.packageName))
     }
 
-    Column(Modifier.fillMaxSize().background(if (dark) Color(0xFF101216) else Color(0xFFF2F2F7))
-        .statusBarsPadding().navigationBarsPadding()
-        .verticalScroll(rememberScrollState()).padding(horizontal = 21.dp),
-        verticalArrangement = Arrangement.spacedBy(17.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Sticky top Live Preview + scrollable controls below so you ALWAYS watch the pill resize/move LIVE!
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(if (dark) Color(0x6E0B0F18) else Color(0x78EEF2F8))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 21.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             IOSCircleButton(Icons.Default.ChevronLeft, "Back", onBack)
             Spacer(Modifier.width(13.dp))
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("WIPPIX SETTINGS", color = secondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Dynamic Island", color = primary, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+                Text("Dynamic Island", color = primary, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
             }
         }
+        // Sticky Live Preview Card (NEVER scrolls off-screen while adjusting Width/Height/X/Y sliders!)
         IOSSettingsGroup {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("LIVE PREVIEW", color = secondary, fontSize = 9.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                        Text(if (previewActive) "Now Playing" else "Idle capsule",
-                            color = primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${islandWidthDp.toInt()} × ${islandHeightDp.toInt()} dp · X:${islandOffsetXDp.toInt()} Y:${islandOffsetYDp.toInt()}",
+                            color = primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(false to "Idle", true to "Activity").forEach { (active, label) ->
@@ -8239,7 +8267,7 @@ private fun DynamicIslandSettingsScreen(
                                 Modifier.clip(CircleShape)
                                     .background(if (selected) Color(0xFF007AFF) else if (dark) Color(0x24FFFFFF) else Color(0xFFE7E8ED))
                                     .clickable { previewActive = active }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(label, color = if (selected) Color.White else primary,
@@ -8251,8 +8279,8 @@ private fun DynamicIslandSettingsScreen(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height((previewExpandedHeight + 28f).coerceAtLeast(96f).dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(if (dark) Color(0x33000000) else Color(0x18000000)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -8260,23 +8288,29 @@ private fun DynamicIslandSettingsScreen(
                         widthDp = islandWidthDp,
                         heightDp = islandHeightDp,
                         modifier = Modifier.offset(
-                            x = liveX.coerceIn((-48).dp, 48.dp),
-                            y = liveY.coerceIn((-24).dp, 24.dp)
+                            x = liveX.coerceIn((-56).dp, 56.dp),
+                            y = liveY.coerceIn((-26).dp, 26.dp)
                         ),
                         activityTitle = if (previewActive) "Now Playing" else "",
                         activityText = if (previewActive) "Wippix · Live Activity" else "",
-                        expandedWidthDp = previewExpandedWidth,
-                        expandedHeightDp = previewExpandedHeight,
+                        expandedWidthDp = previewExpandedWidth.coerceAtMost(300f),
+                        expandedHeightDp = previewExpandedHeight.coerceAtMost(84f),
                         isNotchPreset = selectedPreset == WippixIslandOverlayService.PRESET_IPHONE_13_NOTCH
                     )
-                    Text(
-                        "${islandWidthDp.toInt()}×${islandHeightDp.toInt()}dp · X:${islandOffsetXDp.toInt()} Y:${islandOffsetYDp.toInt()}",
-                        color = secondary,
-                        fontSize = 10.sp,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
-                    )
                 }
-                // Auto-Detect Front Camera Button
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            IOSSettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Auto-Detect Front Camera Button
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -8441,6 +8475,7 @@ private fun DynamicIslandSettingsScreen(
                     color = secondary, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
+        }
     }
 }
 
@@ -8458,11 +8493,11 @@ private fun DynamicIslandPill(
     val active = activityTitle.isNotBlank()
     val displayWidth by androidx.compose.animation.core.animateDpAsState(
         if (active) expandedWidthDp.dp else widthDp.dp,
-        tween(420, easing = FastOutSlowInEasing), label = "island-width"
+        WippixSprings.sheet(), label = "island-width"
     )
     val displayHeight by androidx.compose.animation.core.animateDpAsState(
         if (active) expandedHeightDp.dp else heightDp.dp,
-        tween(360, easing = FastOutSlowInEasing), label = "island-height"
+        WippixSprings.sheet(), label = "island-height"
     )
     val shape = if (isNotchPreset && !active) {
         RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
