@@ -319,6 +319,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiscordAuthManager.handleCallbackIntent(this, intent)
         requestHighRefreshRate()
         appWidgetHost = AppWidgetHost(this, appWidgetHostId)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -636,6 +637,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        DiscordAuthManager.handleCallbackIntent(this, intent)
         if (intent.getBooleanExtra("open_lock_screen", false)) {
             lockScreenTriggerCount++
         }
@@ -1738,9 +1740,11 @@ private fun WippixLauncher(
             val window = (context as? ComponentActivity)?.window
             if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val anySettingsOpen = showSettings || showDynamicIslandSettings || showDockSettings || showLockScreenSettings || showCustomizeIcons
-                val blurRadius = if (liteModeSetting) 0 else when {
-                    showControlCentre -> 96
-                    showLibrary || showSpotlight || anySettingsOpen -> 84
+                // Skip expensive real-time SurfaceFlinger window blur whenever our 0.0ms pre-blurred
+                // wallpaper layer is active; only apply a lightweight blur when falling back to system wallpaper.
+                val blurRadius = if (liteModeSetting || cachedFrostedWallpaper != null) 0 else when {
+                    showControlCentre -> 32
+                    showLibrary || showSpotlight || anySettingsOpen -> 26
                     else -> 0
                 }
                 runCatching {
@@ -1780,6 +1784,7 @@ private fun WippixLauncher(
         ) {
         // Persistent Home Screen base layer: ZERO live RenderNode blur & ZERO root recompositions!
         // Smoothly fades to alpha=0 when covered by Settings/Library/Lock Screen so Android skips drawing it completely.
+        val blockHomeTouches = anyOverlayActive || setupRequired || showUpdateWelcome || updateState.updateFlowActive
         Box(
             Modifier
                 .fillMaxSize()
@@ -1791,6 +1796,16 @@ private fun WippixLauncher(
                     translationX = if (reduceMotionSetting || liteModeSetting || effectiveDepth > 0.1f) 0f else -homeTilt.x * 4.dp.toPx()
                     translationY = if (reduceMotionSetting || liteModeSetting || effectiveDepth > 0.1f) 0f else -homeTilt.y * 3.dp.toPx()
                     alpha = if (showNotificationCentre) 0f else (1f - effectiveDepth * 1.12f).coerceIn(0f, 1f)
+                }
+                .pointerInput(blockHomeTouches) {
+                    if (blockHomeTouches) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
                 }
         ) {
             IOSHomeScreen(
@@ -1854,6 +1869,11 @@ private fun WippixLauncher(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
                     .graphicsLayer {
                         alpha = dragAlpha
                         translationY = (1f - dragAlpha) * (-36.dp.toPx())
@@ -1879,6 +1899,11 @@ private fun WippixLauncher(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
                     .graphicsLayer {
                         alpha = dragAlpha
                         translationY = (1f - dragAlpha) * 64.dp.toPx()
@@ -2006,22 +2031,35 @@ private fun WippixLauncher(
             }
         }
 
-        // Interactive Control Centre overlay (tracks top-right swipe 1:1 + spring settle)
-        AnimatedVisibility(
-            visible = showControlCentre || liveControlCentreDrag > 0.02f,
-            enter = fadeIn(tween(180)) + scaleIn(initialScale = 1.04f, animationSpec = WippixSprings.sheet()),
-            exit = fadeOut(tween(150)) + scaleOut(targetScale = 1.03f, animationSpec = WippixSprings.sheet())
-        ) {
-            val dragAlpha = if (showControlCentre) 1f else liveControlCentreDrag.coerceIn(0f, 1f)
+        // Smooth 1:1 Control Centre pull-down + spring settle (zero snapping on finger release!)
+        val ccTargetProgress = if (showControlCentre) 1f else liveControlCentreDrag.coerceIn(0f, 1f)
+        val smoothControlCentreProgress by animateFloatAsState(
+            targetValue = ccTargetProgress,
+            animationSpec = if (liveControlCentreDrag > 0.005f && !showControlCentre) {
+                androidx.compose.animation.core.snap()
+            } else if (reduceMotionSetting) {
+                tween(1)
+            } else {
+                WippixSprings.controlCenter()
+            },
+            label = "control-centre-smooth-swipe"
+        )
+        if (smoothControlCentreProgress > 0.005f || showControlCentre) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
                     .graphicsLayer {
-                        alpha = dragAlpha
-                        val s = 1.04f - dragAlpha * 0.04f
+                        val p = smoothControlCentreProgress.coerceIn(0f, 1f)
+                        alpha = p
+                        val s = 0.94f + p * 0.06f
                         scaleX = s
                         scaleY = s
-                        translationY = (1f - dragAlpha) * (-32.dp.toPx())
+                        translationY = (1f - p) * (-120.dp.toPx())
                     }
             ) {
                 ControlCentreScreen(
@@ -2096,29 +2134,56 @@ private fun WippixLauncher(
         }
         }
         if (!showNotificationCentre && !showControlCentre && !showWippixAI && !setupRequired) {
-            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
-                .pointerInput(Unit) {
-                    var drag = 0f
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { change, amount ->
-                            drag = (drag + amount).coerceAtLeast(0f)
-                            liveNotificationDrag = (drag / 140.dp.toPx()).coerceIn(0f, 1f)
-                            change.consume()
-                        },
-                        onDragEnd = {
-                            if (drag > 42.dp.toPx()) {
-                                WippixHaptics.confirm(view)
-                                showNotificationCentre = true
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(32.dp)) {
+                // Left 65%: Smooth Notification Centre pull-down
+                Box(Modifier.weight(0.65f).fillMaxHeight()
+                    .pointerInput(Unit) {
+                        var drag = 0f
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, amount ->
+                                drag = (drag + amount).coerceAtLeast(0f)
+                                liveNotificationDrag = (drag / 140.dp.toPx()).coerceIn(0f, 1f)
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                if (drag > 42.dp.toPx()) {
+                                    WippixHaptics.confirm(view)
+                                    showNotificationCentre = true
+                                }
+                                liveNotificationDrag = 0f
+                                drag = 0f
+                            },
+                            onDragCancel = {
+                                liveNotificationDrag = 0f
+                                drag = 0f
                             }
-                            liveNotificationDrag = 0f
-                            drag = 0f
-                        },
-                        onDragCancel = {
-                            liveNotificationDrag = 0f
-                            drag = 0f
-                        }
-                    )
-                })
+                        )
+                    })
+                // Right 35%: Smooth 1:1 Control Centre pull-down from top-right corner
+                Box(Modifier.weight(0.35f).fillMaxHeight()
+                    .pointerInput(Unit) {
+                        var drag = 0f
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, amount ->
+                                drag = (drag + amount).coerceAtLeast(0f)
+                                liveControlCentreDrag = (drag / 160.dp.toPx()).coerceIn(0f, 1f)
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                if (drag > 44.dp.toPx()) {
+                                    WippixHaptics.confirm(view)
+                                    showControlCentre = true
+                                }
+                                liveControlCentreDrag = 0f
+                                drag = 0f
+                            },
+                            onDragCancel = {
+                                liveControlCentreDrag = 0f
+                                drag = 0f
+                            }
+                        )
+                    })
+            }
         }
         // Persistent root iOS 27 Dynamic Island: ALWAYS visible across Home, Edit Mode, Settings,
         // Dynamic Island Settings, App Library, Control Centre, and Lock Screen — and NEVER duplicates
@@ -2478,7 +2543,7 @@ private fun IOSHomeScreen(
                     onDragStart = { start ->
                         verticalDistance = 0f
                         startedInControlCentreCorner =
-                            start.x >= size.width - 104.dp.toPx() && start.y <= 112.dp.toPx()
+                            start.x >= size.width - 132.dp.toPx() && start.y <= 136.dp.toPx()
                     },
                     onVerticalDrag = { change, amount ->
                         verticalDistance += amount
@@ -4870,119 +4935,191 @@ private fun WippixUpdateWelcome(
     onContinue: () -> Unit
 ) {
     val reduceMotion = LocalWippixReduceMotion.current
-    val motion = if (reduceMotion) {
-        0f to 1f
-    } else {
-        val infinite = rememberInfiniteTransition(label = "update-welcome-motion")
-        val rotation by infinite.animateFloat(0f, 360f,
-            infiniteRepeatable(tween(9000, easing = LinearEasing)), label = "welcome-orbit")
-        val pulse by infinite.animateFloat(0.98f, 1.025f,
-            infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-            label = "welcome-pulse")
-        rotation to pulse
-    }
-    val rotation = motion.first
-    val pulse = motion.second
-    val wallpaper = LocalWippixWallpaper.current
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (wallpaper != null) {
-            Image(wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        } else {
-            Box(Modifier.fillMaxSize().background(Color(0xFF080D1B)))
-        }
-        Box(Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xC9081020), Color(0xD90A1020), Color(0xF20A0D17)))
-        ))
+    val view = LocalView.current
+    val infinite = rememberInfiniteTransition(label = "update-welcome-v2")
+    val auroraPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing)),
+        label = "welcome-aurora"
+    )
+    val ringAngle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing)),
+        label = "welcome-ring"
+    )
+    val emblemBreath by infinite.animateFloat(
+        initialValue = 0.97f,
+        targetValue = 1.035f,
+        animationSpec = infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "welcome-breath"
+    )
+
+    var revealed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { revealed = true }
+
+    val entranceScale by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0.78f,
+        animationSpec = if (reduceMotion) tween(1) else WippixSprings.bouncyPop(),
+        label = "welcome-entrance-scale"
+    )
+    val entranceAlpha by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0f,
+        animationSpec = tween(if (reduceMotion) 1 else 420),
+        label = "welcome-entrance-alpha"
+    )
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050812))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        // Pure GPU-accelerated Liquid Aurora canvas (0ms blur overhead, 120fps)
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height * 0.36f)
-            drawCircle(Color(0x183E91FF), size.minDimension * 0.43f, center)
-            drawCircle(Color(0x123F6DFF), size.minDimension * 0.31f, center)
+            val w = size.width
+            val h = size.height
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF050914), Color(0xFF0B1730), Color(0xFF04070F))))
+            val p = if (reduceMotion) 0f else auroraPhase
+            val c1 = Offset(w * (0.28f + 0.14f * kotlin.math.cos(p)), h * (0.22f + 0.08f * kotlin.math.sin(p)))
+            val c2 = Offset(w * (0.76f + 0.12f * kotlin.math.sin(p)), h * (0.76f + 0.08f * kotlin.math.cos(p)))
+            drawCircle(
+                Brush.radialGradient(listOf(Color(0x5538B6FF), Color.Transparent), center = c1, radius = w * 0.85f),
+                radius = w * 0.85f,
+                center = c1
+            )
+            drawCircle(
+                Brush.radialGradient(listOf(Color(0x489B5DE5), Color.Transparent), center = c2, radius = w * 0.88f),
+                radius = w * 0.88f,
+                center = c2
+            )
         }
+
         Column(
-            Modifier.fillMaxSize()
-                .verticalScroll(rememberScrollState())
+            Modifier
+                .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 26.dp, vertical = 20.dp),
+                .padding(horizontal = 28.dp, vertical = 24.dp)
+                .graphicsLayer {
+                    alpha = entranceAlpha
+                    scaleX = entranceScale
+                    scaleY = entranceScale
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(168.dp), contentAlignment = Alignment.Center) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 2.6.dp.toPx()
-                    drawCircle(Color(0x344E9BFF), size.minDimension * 0.45f,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                    val outerStroke = 4.dp.toPx()
+                    val innerStroke = 2.dp.toPx()
+                    val rOuter = size.minDimension * 0.45f
+                    val rInner = size.minDimension * 0.38f
+
+                    drawCircle(Color.White.copy(alpha = 0.08f), rOuter, style = androidx.compose.ui.graphics.drawscope.Stroke(outerStroke))
                     drawArc(
-                        Brush.sweepGradient(listOf(Color(0xFF63D6FF), Color(0xFF6C83FF),
-                            Color(0xFFB18CFF), Color(0xFF63D6FF))),
-                        startAngle = rotation - 105f, sweepAngle = 245f, useCenter = false,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        Brush.sweepGradient(listOf(Color.Transparent, Color(0xFF4FACFE), Color(0xFF00F2FE), Color(0xFFB388FF), Color.Transparent)),
+                        startAngle = if (reduceMotion) -90f else ringAngle,
+                        sweepAngle = 210f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - rOuter, center.y - rOuter),
+                        size = androidx.compose.ui.geometry.Size(rOuter * 2, rOuter * 2),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(outerStroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                     )
-                    val angle = Math.toRadians(rotation.toDouble())
-                    val orbitRadius = size.minDimension * 0.45f
-                    val point = Offset(center.x + kotlin.math.cos(angle).toFloat() * orbitRadius,
-                        center.y + kotlin.math.sin(angle).toFloat() * orbitRadius)
-                    drawCircle(Color(0xFFE6F8FF), 4.dp.toPx(), point)
-                    drawCircle(Color(0x7766BFFF), 9.dp.toPx(), point)
+                    drawArc(
+                        Brush.sweepGradient(listOf(Color.Transparent, Color(0xAA00F2FE), Color(0xAA64E6B1), Color.Transparent)),
+                        startAngle = if (reduceMotion) 90f else -ringAngle * 1.35f,
+                        sweepAngle = 140f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - rInner, center.y - rInner),
+                        size = androidx.compose.ui.geometry.Size(rInner * 2, rInner * 2),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(innerStroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    )
                 }
-                this@Column.AnimatedVisibility(
-                    visible = true,
-                    enter = if (reduceMotion) fadeIn(tween(110)) else
-                        fadeIn(tween(560, delayMillis = 100)) +
-                            scaleIn(initialScale = 0.62f, animationSpec = androidx.compose.animation.core.spring(
-                                dampingRatio = 0.62f, stiffness = 230f
-                            )) +
-                            slideInVertically(tween(520, delayMillis = 80)) { it / 4 }
-                ) {
-                    LiquidGlassPanel(Modifier.size(112.dp).graphicsLayer {
-                        scaleX = pulse; scaleY = pulse
-                    }, RoundedCornerShape(36.dp), dockStyle = true) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Image(
-                                painter = painterResource(R.drawable.wippix_logo),
-                                contentDescription = "Wippix logo",
-                                modifier = Modifier.size(82.dp),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-                            )
-                        }
-                    }
-                }
-            }
-            Text("WIPPIX", color = Color(0xFFDCEBFF), fontSize = 11.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Text("Updated to WIPPIX", color = Color(0xFFD6E0F2), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            this@Column.AnimatedVisibility(
-                visible = true,
-                enter = if (reduceMotion) fadeIn(tween(110)) else
-                    fadeIn(tween(520, delayMillis = 260)) +
-                        scaleIn(initialScale = 0.76f, animationSpec = tween(560, delayMillis = 220, easing = FastOutSlowInEasing)) +
-                        slideInVertically(tween(520, delayMillis = 210, easing = FastOutSlowInEasing)) { it / 3 }
-            ) {
-                Text(version, color = Color.White, fontSize = 43.sp, fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-1.8).sp,
-                    style = TextStyle(shadow = Shadow(Color(0xAA5C9DFF), Offset.Zero, 24f)))
-            }
-            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), dockStyle = true) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Version $version is ready", color = Color.White, fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold)
-                    Text("Updated from $previousVersion · Your apps and settings are still here.",
-                        color = Color(0xDDEAF2FF), fontSize = 11.sp,
-                        textAlign = TextAlign.Center, lineHeight = 16.sp)
-                }
-            }
-            LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp),
-                RoundedCornerShape(20.dp), dockStyle = true) {
+
                 Box(
-                    Modifier.fillMaxSize().clickable(onClick = onContinue),
+                    Modifier
+                        .size(104.dp)
+                        .graphicsLayer {
+                            val b = if (reduceMotion) 1f else emblemBreath
+                            scaleX = b
+                            scaleY = b
+                        }
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF4FACFE), Color(0xFF2F80ED), Color(0xFF8E54E9))))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(32.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Image(
+                        painter = painterResource(R.drawable.wippix_logo),
+                        contentDescription = "Wippix logo",
+                        modifier = Modifier.size(74.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                    )
                 }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xFF00F2FE).copy(alpha = 0.14f))
+                    .border(1.dp, Color(0xFF66D1FF).copy(alpha = 0.45f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    "UPDATE COMPLETE",
+                    color = Color(0xFF9BE7FF),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                "Wippix $version",
+                color = Color.White,
+                fontSize = 38.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.4).sp,
+                style = TextStyle(shadow = Shadow(Color(0x994FACFE), Offset.Zero, 26f))
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "Updated smoothly from $previousVersion. All your apps, widgets, and settings are ready.",
+                color = Color.White.copy(alpha = 0.74f),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(28.dp))
+
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF4FACFE), Color(0xFF00F2FE))))
+                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .clickable {
+                        WippixHaptics.confirm(view)
+                        onContinue()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Continue to Home", color = Color(0xFF04111D), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
@@ -4995,225 +5132,286 @@ private fun WippixUpdateExperience(
     onInstallUpdate: () -> Unit
 ) {
     val reduceMotion = LocalWippixReduceMotion.current
-    val progress by androidx.compose.animation.core.animateFloatAsState(
+    val view = LocalView.current
+    val progress by animateFloatAsState(
         targetValue = updateState.downloadProgress.coerceIn(0, 100) / 100f,
-        animationSpec = if (reduceMotion) tween(1) else androidx.compose.animation.core.spring(
-            dampingRatio = 0.9f, stiffness = 180f
-        ),
-        label = "update-progress"
+        animationSpec = if (reduceMotion) tween(1) else WippixSprings.updateMorph(),
+        label = "update-progress-v2"
     )
     val isReady = updateState.downloadedFilePath != null && !updateState.isBusy
     val isVerifying = updateState.downloadProgress >= 100 && updateState.isBusy
-    val motion = if (reduceMotion || isReady) {
-        0f to 1f
-    } else {
-        val infinite = rememberInfiniteTransition(label = "wippix-update-orbit")
-        val rotation by infinite.animateFloat(
-            initialValue = 0f, targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(7200, easing = LinearEasing)),
-            label = "update-orbit-rotation"
-        )
-        val pulse by infinite.animateFloat(
-            initialValue = 0.97f, targetValue = 1.035f,
-            animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-            label = "update-orbit-pulse"
-        )
-        rotation to pulse
-    }
-    val rotation = motion.first
-    val pulse = motion.second
+
+    val infinite = rememberInfiniteTransition(label = "wippix-update-v2")
+    val orbitAngle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
+        label = "update-orbit-v2"
+    )
+    val shimmer by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing)),
+        label = "update-shimmer-v2"
+    )
+    val pulse by infinite.animateFloat(
+        initialValue = 0.965f,
+        targetValue = 1.035f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "update-pulse-v2"
+    )
+
     val statusTitle = when {
-        isReady -> "Your update is verified"
-        isVerifying -> "Verifying your update"
-        updateState.downloadProgress > 0 -> "Downloading Wippix"
-        else -> "Preparing your update"
+        isReady -> "Ready to Install"
+        isVerifying -> "Verifying Package"
+        updateState.downloadProgress > 0 -> "Downloading Update"
+        else -> "Preparing Update"
     }
     val statusDetail = when {
-        isReady -> "Ready to install"
-        isVerifying -> "Checking the package before it can be installed"
-        updateState.downloadProgress > 0 -> "${updateState.downloadProgress}% downloaded"
-        else -> "Connecting securely to Wippix releases"
+        isReady -> "Verified · Tap Install Now to finish"
+        isVerifying -> "Checking integrity before handoff"
+        updateState.downloadProgress > 0 -> "${updateState.downloadProgress}% complete"
+        else -> "Connecting to Wippix releases..."
     }
+
     Box(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xFF080D1B), Color(0xFF111B36), Color(0xFF070A12)))
-        ),
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF040710))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
         contentAlignment = Alignment.Center
     ) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f - 65.dp.toPx())
-            val radius = size.minDimension * 0.39f
-            drawCircle(Color(0x123F8CFF), radius * 1.45f, center)
-            drawCircle(Color(0x104E70FF), radius * 1.12f, center)
+            val w = size.width
+            val h = size.height
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF040814), Color(0xFF0C1833), Color(0xFF04070F))))
+            val rad = Math.toRadians((if (reduceMotion) 0f else orbitAngle).toDouble())
+            val glowCenter = Offset(
+                w * 0.5f + kotlin.math.cos(rad).toFloat() * w * 0.14f,
+                h * 0.36f + kotlin.math.sin(rad).toFloat() * h * 0.06f
+            )
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(if (isReady) Color(0x4434C759) else Color(0x484FACFE), Color.Transparent),
+                    center = glowCenter,
+                    radius = w * 0.78f
+                ),
+                radius = w * 0.78f,
+                center = glowCenter
+            )
         }
+
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 30.dp),
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Box(Modifier.size(184.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(176.dp), contentAlignment = Alignment.Center) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 2.5.dp.toPx()
-                    drawArc(Color(0x334F8DFF), -90f, 360f, false,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                    val sweepAngle = when {
-                        progress > 0f -> 360f * progress
-                        updateState.isBusy && !reduceMotion -> 82f
+                    val stroke = 6.dp.toPx()
+                    val r = size.minDimension * 0.44f
+                    val topLeft = Offset(center.x - r, center.y - r)
+                    val arcSize = androidx.compose.ui.geometry.Size(r * 2, r * 2)
+
+                    drawCircle(Color.White.copy(alpha = 0.09f), r, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+
+                    val sweep = when {
+                        isReady -> 360f
+                        progress > 0f -> (360f * progress).coerceAtLeast(12f)
+                        updateState.isBusy -> 125f
                         else -> 0f
                     }
-                    val startAngle = if (progress > 0f) -90f else rotation - 90f
-                    if (sweepAngle > 0f) {
+                    val start = if (progress > 0f || isReady) -90f else orbitAngle - 90f
+                    if (sweep > 0f) {
+                        val arcColors = if (isReady) {
+                            listOf(Color(0xFF34C759), Color(0xFF63E6BE), Color(0xFF00F2FE), Color(0xFF34C759))
+                        } else {
+                            listOf(Color(0xFF4FACFE), Color(0xFF00F2FE), Color(0xFF9B5DE5), Color(0xFF4FACFE))
+                        }
                         drawArc(
-                            Brush.sweepGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF), Color(0xFF61C8FF))),
-                            startAngle, sweepAngle, false,
+                            Brush.sweepGradient(arcColors),
+                            startAngle = start,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
                             style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                         )
                     }
-                    val markerAngle = if (progress > 0f) -90f + 360f * progress else rotation
-                    val orbitAngle = Math.toRadians(markerAngle.toDouble())
-                    val dot = Offset(
-                        center.x + kotlin.math.cos(orbitAngle).toFloat() * (size.minDimension * 0.43f),
-                        center.y + kotlin.math.sin(orbitAngle).toFloat() * (size.minDimension * 0.43f)
-                    )
-                    if (updateState.isBusy) {
-                        drawCircle(Color(0x665DAEFF), 10.dp.toPx(), dot)
-                        drawCircle(Color(0xFFE4F8FF), 4.dp.toPx(), dot)
-                    }
                 }
+
                 Box(
-                    Modifier.size(104.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }
-                        .clip(RoundedCornerShape(32.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF6FCBFF), Color(0xFF596CFF), Color(0xFF9B6BFF))))
-                        .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(32.dp)),
+                    Modifier
+                        .size(100.dp)
+                        .graphicsLayer {
+                            val s = if (reduceMotion || isReady) 1f else pulse
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(
+                            Brush.linearGradient(
+                                if (isReady) listOf(Color(0xFF00B894), Color(0xFF34C759))
+                                else listOf(Color(0xFF4FACFE), Color(0xFF2F80ED), Color(0xFF8E54E9))
+                            )
+                        )
+                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(30.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
                         painter = painterResource(R.drawable.wippix_logo),
                         contentDescription = "Wippix logo",
-                        modifier = Modifier.size(76.dp).graphicsLayer {
-                            scaleX = pulse
-                            scaleY = pulse
-                        },
+                        modifier = Modifier.size(70.dp),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
                     this@Column.AnimatedVisibility(
                         visible = isReady,
                         modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
-                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.6f, animationSpec = tween(220))
+                        enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.5f, animationSpec = WippixSprings.bouncyPop())
                     ) {
                         Box(
-                            Modifier.size(27.dp).clip(CircleShape).background(Color(0xFF34C759))
-                                .border(1.5.dp, Color(0xFF121828), CircleShape),
+                            Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF34C759))
+                                .border(2.dp, Color(0xFF07111F), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = "Verified",
-                                tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Check, contentDescription = "Verified", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Box(Modifier.size(6.dp).clip(CircleShape)
-                    .background(if (isReady) Color(0xFF64E6B1) else Color(0xFF73CFFF)))
-                Text("WIPPIX  ·  UPDATE", color = Color(0xFFDCEBFF), fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 2.4.sp)
+
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    "WIPPIX ${updateState.availableVersionName ?: "0.9.17.1"}",
+                    color = if (isReady) Color(0xFF63E6BE) else Color(0xFF66D1FF),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.8.sp
+                )
             }
+
             androidx.compose.animation.AnimatedContent(
                 targetState = statusTitle,
                 transitionSpec = {
-                    if (reduceMotion) fadeIn(tween(100)) togetherWith fadeOut(tween(80))
-                    else (fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 }) togetherWith
-                        (fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 5 })
+                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = WippixSprings.updateMorph())) togetherWith
+                        (fadeOut(tween(150)) + scaleOut(targetScale = 1.04f))
                 },
-                label = "update-status-title"
+                label = "update-title-v2"
             ) { title ->
-                Text(title, color = Color.White, fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, textAlign = TextAlign.Center)
+                Text(
+                    title,
+                    color = Color.White,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.8).sp,
+                    textAlign = TextAlign.Center
+                )
             }
-            androidx.compose.animation.AnimatedContent(
-                targetState = isReady,
-                transitionSpec = {
-                    if (reduceMotion) fadeIn(tween(110)) togetherWith fadeOut(tween(90))
-                    else (fadeIn(tween(420, delayMillis = 180)) +
-                        scaleIn(initialScale = 0.82f, animationSpec = tween(520, delayMillis = 140, easing = FastOutSlowInEasing)) +
-                        slideInVertically(tween(450, delayMillis = 130, easing = FastOutSlowInEasing)) { it / 2 }) togetherWith
-                        (fadeOut(tween(100)) + scaleOut(targetScale = 0.92f, animationSpec = tween(130)))
-                },
-                label = "update-version-reveal"
-            ) { ready ->
-                if (ready) {
-                    Text(updateState.availableVersionName ?: "0.4.4",
-                        color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.9).sp,
-                        style = TextStyle(shadow = Shadow(Color(0xCC6FBFFF), Offset.Zero, 25f)))
-                } else {
-                    Text("Version ${updateState.availableVersionName ?: "latest"}",
-                        color = Color(0xFFAFC3E8), fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center)
-                }
-            }
+
             Text(
-                updateState.message,
-                color = Color(0xFFD0D9EF), fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center
+                statusDetail,
+                color = if (isReady) Color(0xFF8CE99A) else Color.White.copy(alpha = 0.75f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(2.dp))
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color(0x334F8DFF))) {
-                if (progress > 0f) {
-                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape)
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF61C8FF), Color(0xFF7777FF), Color(0xFFB18BFF)))))
+
+            // Sleek pill progress bar with animated shimmer
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.11f))
+            ) {
+                if (progress > 0f || isReady) {
+                    val fillFraction = if (isReady) 1f else progress
+                    Box(
+                        Modifier
+                            .fillMaxWidth(fillFraction)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(
+                                Brush.horizontalGradient(
+                                    if (isReady) listOf(Color(0xFF34C759), Color(0xFF63E6BE))
+                                    else listOf(Color(0xFF4FACFE), Color(0xFF00F2FE), Color(0xFF9B5DE5))
+                                )
+                            )
+                    )
                 } else if (updateState.isBusy && !reduceMotion) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val segmentWidth = maxWidth * 0.24f
-                        val travel = (maxWidth - segmentWidth).coerceAtLeast(0.dp)
+                        val segW = maxWidth * 0.30f
+                        val travel = (maxWidth - segW).coerceAtLeast(0.dp)
                         Box(
-                            Modifier.width(segmentWidth)
-                                .offset(x = travel * (rotation / 360f))
-                                .fillMaxHeight().clip(CircleShape)
-                                .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF8CDBFF), Color.Transparent)))
+                            Modifier
+                                .width(segW)
+                                .offset(x = travel * shimmer)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF66D1FF), Color.Transparent)))
                         )
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (isReady) Icon(Icons.Default.CheckCircle, contentDescription = null,
-                    tint = Color(0xFF64E6B1), modifier = Modifier.size(14.dp))
-                Text(statusDetail, color = if (isReady) Color(0xFF9AF0CC) else Color(0xFFB8C6E4),
-                    fontSize = 11.sp, fontWeight = FontWeight.Medium)
+
+            if (updateState.message.isNotBlank()) {
+                Text(
+                    updateState.message,
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
             }
-            Text(
-                if (isReady)
-                    "Your verified download is ready. Continue to Android's secure installer when you're ready."
-                else
-                    "Keep Wippix open while the update is prepared.",
-                color = Color(0xFF8290AD), fontSize = 10.sp, textAlign = TextAlign.Center
-            )
+
             AnimatedVisibility(
                 visible = isReady,
-                enter = if (reduceMotion) fadeIn(tween(100)) else
-                    fadeIn(tween(260)) + scaleIn(initialScale = 0.94f, animationSpec = tween(320, easing = FastOutSlowInEasing)),
-                exit = if (reduceMotion) fadeOut(tween(80)) else
-                    fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160))
+                enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.92f, animationSpec = WippixSprings.bouncyPop()),
+                exit = fadeOut(tween(150))
             ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LiquidGlassPanel(
-                        Modifier.weight(1f).height(52.dp).clip(CircleShape).clickable(onClick = onDone),
-                        CircleShape,
-                        dockStyle = true
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+                            .clickable {
+                                WippixHaptics.tick(view)
+                                onDone()
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        Text("Later", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    LiquidGlassPanel(
-                        Modifier.weight(1.35f).height(52.dp).clip(CircleShape).clickable(onClick = onInstallUpdate),
-                        CircleShape,
-                        dockStyle = true
+                    Box(
+                        Modifier
+                            .weight(1.4f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Brush.horizontalGradient(listOf(Color(0xFF4FACFE), Color(0xFF00F2FE))))
+                            .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                            .clickable {
+                                WippixHaptics.confirm(view)
+                                onInstallUpdate()
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(Modifier.fillMaxSize().background(
-                            Brush.horizontalGradient(listOf(Color(0xFF438DFF), Color(0xFF806EFF)))
-                        ), contentAlignment = Alignment.Center) {
-                            Text("Install Now", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        Text("Install Now", color = Color(0xFF04111D), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }

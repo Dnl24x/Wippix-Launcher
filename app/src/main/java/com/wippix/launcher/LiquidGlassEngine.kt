@@ -467,8 +467,11 @@ internal fun LiquidGlassPanel(
         LiquidGlassBackdropStore.getOrCreate(wallpaper)
     }
 
-    val runtimeShader = remember(backdropCache, liteMode) {
-        if (liteMode || Build.VERSION.SDK_INT < 33 || backdropCache == null) null
+    // Reserve heavy per-pixel Snell/RGB-dispersion AGSL shader for hero/dock panels only;
+    // regular tiles, widgets & cards use the ultra-fast cached frosted BitmapShader for 120fps smoothness.
+    val useFullAgslShader = !liteMode && Build.VERSION.SDK_INT >= 33 && dockStyle
+    val runtimeShader = remember(backdropCache, useFullAgslShader) {
+        if (!useFullAgslShader || backdropCache == null) null
         else runCatching {
             val metrics = context.resources.displayMetrics
             val sw = metrics.widthPixels.toFloat()
@@ -498,16 +501,16 @@ internal fun LiquidGlassPanel(
     }
 
     // True 3D transparent crystal AGSL shader for Android 13+ when system wallpaper is restricted
-    val transparentShader = remember(backdropCache, liteMode) {
-        if (liteMode || Build.VERSION.SDK_INT < 33 || backdropCache != null) null
+    val transparentShader = remember(backdropCache, useFullAgslShader) {
+        if (!useFullAgslShader || backdropCache != null) null
         else runCatching {
             RuntimeShader(IOS27TransparentLiquidGlassShaderSource)
         }.getOrNull()
     }
 
-    // Fallback frosted BitmapShader for Android 8–12 (API 26–32) so blur STILL works everywhere!
-    val fallbackFrostedShader = remember(backdropCache) {
-        if (Build.VERSION.SDK_INT >= 33 || backdropCache == null) null
+    // Fast cached frosted BitmapShader used on API 26–32 AND non-dock panels on API 33+ for 120fps!
+    val fallbackFrostedShader = remember(backdropCache, useFullAgslShader) {
+        if (useFullAgslShader || backdropCache == null) null
         else runCatching {
             val metrics = context.resources.displayMetrics
             BitmapShader(
@@ -620,13 +623,14 @@ internal fun LiquidGlassPanel(
                 }
             } else if (fallbackFrostedShader != null && backdropCache != null) {
                 val metrics = context.resources.displayMetrics
-                val base = buildWallpaperCropMatrix(
-                    backdropCache.frostedBitmap,
-                    metrics.widthPixels.toFloat(),
-                    metrics.heightPixels.toFloat()
-                )
-                fallbackMatrix.set(base)
-                fallbackMatrix.postTranslate(-origin.x, -origin.y)
+                fallbackMatrix.reset()
+                val bw = backdropCache.frostedBitmap.width.toFloat().coerceAtLeast(1f)
+                val bh = backdropCache.frostedBitmap.height.toFloat().coerceAtLeast(1f)
+                val sw = metrics.widthPixels.toFloat().coerceAtLeast(1f)
+                val sh = metrics.heightPixels.toFloat().coerceAtLeast(1f)
+                val scale = max(sw / bw, sh / bh)
+                fallbackMatrix.setScale(scale, scale)
+                fallbackMatrix.postTranslate((sw - bw * scale) / 2f - origin.x, (sh - bh * scale) / 2f - origin.y)
                 fallbackFrostedShader.setLocalMatrix(fallbackMatrix)
                 drawPaint.shader = fallbackFrostedShader
                 drawIntoCanvas { canvas ->
