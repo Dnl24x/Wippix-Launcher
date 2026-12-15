@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.16-build-${{ github.run_number }}
-          name: Wippix Launcher 0.9.16 (build ${{ github.run_number }})
+          tag_name: v0.9.17-build-${{ github.run_number }}
+          name: Wippix Launcher 0.9.17 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.9.16: True iOS 27 / CometOS 7 Settings Hub (2x2 Quick Glass Tiles + Category Pill Tabs + Setup Backup/Restore), fixed double Dynamic Island in Settings preview, live real-time Calendar & ticking Clock icons, real red iOS notification badges on app icons, Smart Spotlight Calculator, and replaced all remaining purple Material switches & sliders across Lock Screen, Dock & Grid.' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.9.17: Ground-up Apple iOS 27 Settings app (clean inset grouped root + horizontal push sub-pages + iOS 27 Liquid Glass Ultraclear-to-Tinted slider + visual Light/Dark phone picker + Wallpaper pairing preview), classic Apple Lock Screen long-press 3D card carousel switcher (with Focus pill, Customize pill, and + New Wallpaper card), major 120fps engine fix (eliminated 60Hz gyroscope root recompositions & triple stacked full-screen blurs), and eliminated double Dynamic Island when Accessibility overlay is active.' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

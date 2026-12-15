@@ -19,6 +19,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
@@ -102,10 +103,11 @@ internal object WippixSprings {
 }
 
 /**
- * Normalized live device tilt (-1f..1f on X and Y) used to shift Liquid Glass
- * specular highlights and subtle parallax depth as the user holds the phone.
+ * Normalized live device tilt (-1f..1f on X and Y) stored as a State<Offset> in a
+ * staticCompositionLocalOf so reading .value inside graphicsLayer / Canvas DrawScope
+ * causes ZERO recompositions on the UI thread!
  */
-internal val LocalWippixTilt = compositionLocalOf { Offset.Zero }
+internal val LocalWippixTilt = staticCompositionLocalOf<State<Offset>> { mutableStateOf(Offset.Zero) }
 
 /**
  * Performance Boost / Lite Mode flag for low-end devices or ultra-smooth scrolling.

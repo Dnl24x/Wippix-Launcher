@@ -438,7 +438,7 @@ internal fun LiquidGlassPanel(
     val context = LocalContext.current
     val wallpaper = LocalWippixWallpaper.current
     val liteMode = LocalWippixLiteMode.current
-    val tilt = if (liteMode) Offset.Zero else LocalWippixTilt.current
+    val tiltState = LocalWippixTilt.current
     val originHolder = remember { GlassOriginHolder() }
     val glassPrefs = remember(context) {
         context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
@@ -567,6 +567,7 @@ internal fun LiquidGlassPanel(
                 .onGloballyPositioned { originHolder.value = it.positionInRoot() }
         ) {
             if (size.width < 1f || size.height < 1f) return@Canvas
+            val tilt = if (liteMode) Offset.Zero else tiltState.value
             val origin = originHolder.value
             val radiusPx = cornerRadiusDp.dp.toPx().coerceIn(0f, min(size.width, size.height) / 2f)
             drawRect.set(0f, 0f, size.width, size.height)
