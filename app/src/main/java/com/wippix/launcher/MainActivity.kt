@@ -1,5 +1,7 @@
 package com.wippix.launcher
 
+import androidx.compose.runtime.collectAsState
+
 // Build verification: update completion is delegated to the activity-owned state.
 
 import android.Manifest
@@ -345,15 +347,28 @@ class MainActivity : ComponentActivity() {
         }
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         val setupCompletedVersion = islandPrefs.getString("setup_completed_version", "").orEmpty()
-        setupRequired = setupCompletedVersion.isBlank()
+        val termsAccepted = islandPrefs.getBoolean("terms_accepted", false)
         val currentVersion = getInstalledVersionLabel()
-        val pendingWelcome = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
-        val previousVersion = islandPrefs.getString("last_launched_version", setupCompletedVersion).orEmpty()
-        if (pendingWelcome.isBlank() && previousVersion.isNotBlank() && previousVersion != currentVersion) {
-            islandPrefs.edit().putString("pending_update_welcome_from", previousVersion).apply()
+        setupRequired = setupCompletedVersion.isBlank() || !termsAccepted
+        val previousVersion = islandPrefs.getString("last_launched_version", "").orEmpty()
+        val validRecentPrevious = previousVersion.isNotBlank() &&
+            previousVersion != currentVersion &&
+            compareWippixVersions(previousVersion, "0.9.0") >= 0
+        if (setupRequired) {
+            // Fresh install or first launch on new Setup/Terms: never show a stale "Updated from 0.5.0" screen
+            islandPrefs.edit().remove("pending_update_welcome_from").apply()
+            updateWelcomeFromVersion = ""
+            showUpdateWelcome = false
+        } else {
+            val pendingWelcome = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
+            if (pendingWelcome.isNotBlank() && compareWippixVersions(pendingWelcome, "0.9.0") < 0) {
+                islandPrefs.edit().remove("pending_update_welcome_from").apply()
+            } else if (pendingWelcome.isBlank() && validRecentPrevious) {
+                islandPrefs.edit().putString("pending_update_welcome_from", previousVersion).apply()
+            }
+            updateWelcomeFromVersion = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
+            showUpdateWelcome = updateWelcomeFromVersion.isNotBlank()
         }
-        updateWelcomeFromVersion = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
-        showUpdateWelcome = updateWelcomeFromVersion.isNotBlank()
         islandPrefs.edit().putString("last_launched_version", currentVersion).apply()
         iconAppearance = islandPrefs.getString("icon_appearance_choice", "iOS 27 Glass") ?: "iOS 27 Glass"
         settingsTheme = islandPrefs.getString("settings_theme", "Light") ?: "Light"
@@ -411,8 +426,14 @@ class MainActivity : ComponentActivity() {
                 onDismissUpdateExperience = {
                     updateUi = updateUi.copy(updateFlowActive = false)
                 },
+                onRerunSetup = {
+                    setupRequired = true
+                },
                 onSetupFinished = { iconChoice, themeChoice, islandChoice ->
+                    showUpdateWelcome = false
                     islandPrefs.edit()
+                        .remove("pending_update_welcome_from")
+                        .putString("last_launched_version", getInstalledVersionLabel())
                         .putString("setup_completed_version", getInstalledVersionLabel())
                         .putString("icon_appearance_choice", iconChoice)
                         .putString("settings_theme", themeChoice)
@@ -1413,6 +1434,7 @@ private fun WippixLauncher(
     updateWelcomeFromVersion: String,
     onDismissUpdateWelcome: () -> Unit,
     onDismissUpdateExperience: () -> Unit,
+    onRerunSetup: () -> Unit = {},
     onSetupFinished: (String, String, Boolean) -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
     iconAppearance: String,
@@ -2024,7 +2046,8 @@ private fun WippixLauncher(
                         onPickLockWallpaper = onPickLockWallpaper,
                         onResetLockWallpaper = onResetLockWallpaper,
                         onApplyLockScreenWallpaper = onApplyLockScreenWallpaper,
-                        onOpenCursed000 = { showSettings = false; showCursed000 = true }
+                        onOpenCursed000 = { showSettings = false; showCursed000 = true },
+                        onRerunSetup = { showSettings = false; onRerunSetup() }
                     )
                     else -> Unit
                 }
@@ -5607,7 +5630,8 @@ private fun SettingsScreen(
     onPickLockWallpaper: () -> Unit = {},
     onResetLockWallpaper: () -> Unit = {},
     onApplyLockScreenWallpaper: () -> Unit,
-    onOpenCursed000: () -> Unit = {}
+    onOpenCursed000: () -> Unit = {},
+    onRerunSetup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = context as? androidx.lifecycle.LifecycleOwner
@@ -6315,6 +6339,157 @@ private fun SettingsScreen(
                                             tint = settingsSecondary,
                                             modifier = Modifier.size(18.dp).clickable { settingsSearch = "" }
                                         )
+                                    }
+                                }
+                            }
+
+                            // Discord Account & "Wippix Desktop" Server Role Card (iOS Profile Banner Style)
+                            if (matchRow("discord account profile role wippix desktop sign in setup wizard")) {
+                                val discordState by DiscordAuthManager.state.collectAsState()
+                                LaunchedEffect(Unit) { DiscordAuthManager.loadCachedProfile(context) }
+                                LiquidGlassPanel(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(22.dp),
+                                    cornerRadiusDp = 22f
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .size(46.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF5865F2)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (discordState.isSignedIn && discordState.username.isNotBlank()) {
+                                                        discordState.username.first().uppercase()
+                                                    } else "D",
+                                                    color = Color.White,
+                                                    fontSize = 19.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = if (discordState.isSignedIn) discordState.displayName else "Sign in with Discord",
+                                                    color = settingsPrimary,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = if (discordState.isSignedIn) {
+                                                        "@${discordState.username} · Wippix Desktop"
+                                                    } else {
+                                                        "Connect to show your Wippix Desktop role"
+                                                    },
+                                                    color = settingsSecondary,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                        }
+
+                                        if (discordState.isSignedIn) {
+                                            val roleColor = Color(discordState.roleColorArgb)
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(roleColor.copy(alpha = 0.16f))
+                                                    .border(1.dp, roleColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column {
+                                                    Text(
+                                                        "WIPPIX DESKTOP ROLE",
+                                                        color = settingsSecondary,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        letterSpacing = 1.sp
+                                                    )
+                                                    Text(
+                                                        discordState.roleName,
+                                                        color = settingsPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    Text(
+                                                        "Refresh",
+                                                        color = Color(0xFF0A84FF),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.clickable { DiscordAuthManager.refreshRole(context) }
+                                                    )
+                                                    Text(
+                                                        "Sign Out",
+                                                        color = Color(0xFFFF453A),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.clickable { DiscordAuthManager.signOut(context) }
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color(0xFF5865F2))
+                                                    .clickable { DiscordAuthManager.startSignIn(context) }
+                                                    .padding(vertical = 11.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    if (discordState.isLoading) "Connecting..." else "Sign in with Discord",
+                                                    color = Color.White,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+
+                                        if (discordState.statusMessage.isNotBlank()) {
+                                            Text(
+                                                discordState.statusMessage,
+                                                color = if (discordState.isError) Color(0xFFFF6961) else Color(0xFF34C759),
+                                                fontSize = 11.sp
+                                            )
+                                        }
+
+                                        Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable(onClick = onRerunSetup)
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Run Fullscreen Setup Wizard",
+                                                color = Color(0xFF0A84FF),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Icon(
+                                                Icons.Default.ChevronRight,
+                                                contentDescription = null,
+                                                tint = settingsSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
