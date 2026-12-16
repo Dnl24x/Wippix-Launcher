@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +39,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Cached pre-blurred wallpaper holder so every LiquidGlassPanel on screen shares
@@ -53,6 +56,7 @@ internal object LiquidGlassBackdropStore {
     @Volatile
     private var cached: LiquidGlassBackdropCache? = null
 
+    @Synchronized
     fun getOrCreate(wallpaper: ImageBitmap?): LiquidGlassBackdropCache? {
         if (wallpaper == null) return null
         val hash = System.identityHashCode(wallpaper)
@@ -463,8 +467,10 @@ internal fun LiquidGlassPanel(
         else -> frostStrength.coerceIn(0.14f, 0.58f)
     }
 
-    val backdropCache = remember(wallpaper) {
-        LiquidGlassBackdropStore.getOrCreate(wallpaper)
+    val backdropCache by produceState<LiquidGlassBackdropCache?>(initialValue = null, wallpaper) {
+        value = withContext(Dispatchers.Default) {
+            LiquidGlassBackdropStore.getOrCreate(wallpaper)
+        }
     }
 
     // Reserve heavy per-pixel Snell/RGB-dispersion AGSL shader for hero/dock panels only;
