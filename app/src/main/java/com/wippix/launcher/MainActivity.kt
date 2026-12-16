@@ -2766,7 +2766,7 @@ private fun IOSHomeScreen(
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
                 // Pre-compose 1 neighbor page so horizontal swipes start at a locked 120fps with zero hitch.
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = 0,
                 flingBehavior = homePagerFling
             ) { visiblePage ->
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
