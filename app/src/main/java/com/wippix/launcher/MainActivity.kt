@@ -40,6 +40,7 @@ import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Bundle
+import android.widget.Toast
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
