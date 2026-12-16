@@ -47,7 +47,7 @@ internal object DiscordAuthManager {
     private const val WIPPIX_GUILD_ID = "1577206296833298454"
 
     // TODO: Paste your free Cloudflare Worker URL (see Wippix_0_9_17_1_PatchGuide.md)
-    private const val TOKEN_EXCHANGE_URL = "[https://wippix-discord-auth.dnlchirosca25.workers.dev/exchange](https://wippix-discord-auth.dnlchirosca25.workers.dev/exchange)"
+    private const val TOKEN_EXCHANGE_URL = "https://wippix-discord-auth.dnlchirosca25.workers.dev/exchange"
 
     private const val REDIRECT_URI = "wippix://discord-callback"
     private const val PREFS_NAME = "wippix_discord"
