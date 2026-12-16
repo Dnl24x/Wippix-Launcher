@@ -101,11 +101,21 @@ internal object DiscordAuthManager {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
-        _state.value = _state.value.copy(
-            isError = false,
-            statusMessage = "Complete sign-in in your browser to return to Wippix."
-        )
+        runCatching { context.startActivity(intent) }
+            .onSuccess {
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    isError = false,
+                    statusMessage = "Complete sign-in in your browser to return to Wippix."
+                )
+            }
+            .onFailure { error ->
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    isError = true,
+                    statusMessage = "Unable to open Discord sign-in: " + (error.message ?: "no browser available")
+                )
+            }
     }
 
     /**
@@ -125,7 +135,15 @@ internal object DiscordAuthManager {
             return true
         }
 
-        val code = data.getQueryParameter("code") ?: return true
+        val code = data.getQueryParameter("code")
+        if (code.isNullOrBlank()) {
+            _state.value = _state.value.copy(
+                isLoading = false,
+                isError = true,
+                statusMessage = "Discord returned without an authorization code. Try connecting again."
+            )
+            return true
+        }
         exchangeCodeForRole(context.applicationContext, code)
         return true
     }
@@ -162,8 +180,17 @@ internal object DiscordAuthManager {
     }
 
     private fun exchangeCodeForRole(context: Context, code: String) {
-        val verifier = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString("pkce_verifier", "") ?: ""
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val verifier = prefs.getString("pkce_verifier", "").orEmpty()
+        if (verifier.isBlank()) {
+            _state.value = _state.value.copy(
+                isLoading = false,
+                isError = true,
+                statusMessage = "The sign-in session expired. Please connect Discord again."
+            )
+            return
+        }
+        prefs.edit().remove("pkce_verifier").apply()
 
         scope.launch {
             _state.value = _state.value.copy(isLoading = true, isError = false, statusMessage = "")
@@ -220,20 +247,40 @@ internal object DiscordAuthManager {
     private fun postJson(urlString: String, body: JSONObject): JSONObject {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 10_000
-            readTimeout = 10_000
+            connectTimeout = 15_000
+            readTimeout = 15_000
             doOutput = true
-            setRequestProperty("Content-Type", "application/json")
+            useCaches = false
+            instanceFollowRedirects = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "Wippix-Launcher/0.9")
         }
-        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        val text = BufferedReader(InputStreamReader(stream)).use { it.readText() }
-        if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("HTTP ${conn.responseCode}: $text")
+        try {
+            conn.outputStream.use { output ->
+                output.write(body.toString().toByteArray(Charsets.UTF_8))
+            }
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val responseText = stream?.use { input ->
+                BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { it.readText() }
+            }.orEmpty()
+            if (status !in 200..299) {
+                val serverMessage = runCatching {
+                    val errorJson = JSONObject(responseText)
+                    errorJson.optString("error_description")
+                        .ifBlank { errorJson.optString("error") }
+                        .ifBlank { errorJson.optString("message") }
+                }.getOrDefault("")
+                val detail = serverMessage.ifBlank { responseText.take(240).ifBlank { "empty response" } }
+                throw IllegalStateException("Discord service returned HTTP " + status + ": " + detail)
+            }
+            if (responseText.isBlank()) throw IllegalStateException("Discord service returned an empty response.")
+            return JSONObject(responseText)
+        } finally {
+            conn.disconnect()
         }
-        return JSONObject(text)
     }
-
     private fun generateCodeVerifier(): String {
         val bytes = ByteArray(32)
         SecureRandom().nextBytes(bytes)
