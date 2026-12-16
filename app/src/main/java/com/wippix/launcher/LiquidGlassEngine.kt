@@ -467,11 +467,13 @@ internal fun LiquidGlassPanel(
         else -> frostStrength.coerceIn(0.14f, 0.58f)
     }
 
-    val backdropCache by produceState<LiquidGlassBackdropCache?>(initialValue = null, wallpaper) {
+    val backdropCacheState = produceState<LiquidGlassBackdropCache?>(initialValue = null, wallpaper) {
         value = withContext(Dispatchers.Default) {
             LiquidGlassBackdropStore.getOrCreate(wallpaper)
         }
     }
+    // A regular local val is stable for Kotlin smart-casting; delegated properties are not.
+    val backdropCache = backdropCacheState.value
 
     // Reserve heavy per-pixel Snell/RGB-dispersion AGSL shader for hero/dock panels only;
     // regular tiles, widgets & cards use the ultra-fast cached frosted BitmapShader for 120fps smoothness.
