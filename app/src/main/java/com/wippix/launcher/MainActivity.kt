@@ -1709,11 +1709,13 @@ private fun WippixLauncher(
         smoothOverlayDepth,
         maxOf(liveSpotlightDrag, liveControlCentreDrag, liveLibraryDrag, liveNotificationDrag)
     ).coerceIn(0f, 1f)
-    val cachedFrostedWallpaper by produceState<ImageBitmap?>(initialValue = null, wallpaper) {
+    val cachedFrostedWallpaperState = produceState<ImageBitmap?>(initialValue = null, wallpaper) {
         value = withContext(Dispatchers.Default) {
             LiquidGlassBackdropStore.getOrCreate(wallpaper)?.frostedBitmap?.asImageBitmap()
         }
     }
+    // Keep the produced value in a stable local for smart-casting below.
+    val cachedFrostedWallpaper = cachedFrostedWallpaperState.value
 
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
