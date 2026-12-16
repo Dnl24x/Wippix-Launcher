@@ -152,6 +152,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -1708,8 +1709,10 @@ private fun WippixLauncher(
         smoothOverlayDepth,
         maxOf(liveSpotlightDrag, liveControlCentreDrag, liveLibraryDrag, liveNotificationDrag)
     ).coerceIn(0f, 1f)
-    val cachedFrostedWallpaper = remember(wallpaper) {
-        LiquidGlassBackdropStore.getOrCreate(wallpaper)?.frostedBitmap?.asImageBitmap()
+    val cachedFrostedWallpaper by produceState<ImageBitmap?>(initialValue = null, wallpaper) {
+        value = withContext(Dispatchers.Default) {
+            LiquidGlassBackdropStore.getOrCreate(wallpaper)?.frostedBitmap?.asImageBitmap()
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -2403,8 +2406,9 @@ private fun IOSHomeScreen(
             WippixHaptics.tick(view)
         }
     }
-    LaunchedEffect(pagerState.currentPage, pagerState.currentPageOffsetFraction) {
-        onWallpaperParallax(pagerState.currentPage + pagerState.currentPageOffsetFraction)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+            .collect { offset -> onWallpaperParallax(offset) }
     }
     LaunchedEffect(page) {
         appBounds.keys.filter { !it.startsWith("dock:") && !it.startsWith("page:") }
@@ -3099,17 +3103,14 @@ private fun IOSHomeScreen(
 
     // Floating iOS 27 Edit Mode top overlay (Edit pill top-left, Done pill top-right)
     // Overlaid so entering Edit Mode NEVER crushes or squashes the icon grid!
-    AnimatedVisibility(
-        visible = editing,
-        modifier = Modifier
-            .align(Alignment.TopCenter)
-            .fillMaxWidth()
-            .then(if (useIosStatusBar) Modifier.padding(top = 34.dp) else Modifier.statusBarsPadding().padding(top = 6.dp))
-            .padding(horizontal = 18.dp),
-        enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 2 },
-        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 2 }
-    ) {
-        Column(Modifier.fillMaxWidth()) {
+    if (editing) {
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .then(if (useIosStatusBar) Modifier.padding(top = 34.dp) else Modifier.statusBarsPadding().padding(top = 6.dp))
+                .padding(horizontal = 18.dp)
+        ) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3147,6 +3148,8 @@ private fun IOSHomeScreen(
                             .fillMaxHeight()
                             .clickable {
                                 showEditMenu = false
+                                selectedHomeApp = null
+                                selectedDockApp = null
                                 editing = false
                             }
                             .padding(horizontal = 16.dp),
