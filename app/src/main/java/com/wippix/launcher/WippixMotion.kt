@@ -249,23 +249,32 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
 }
 
 internal fun launchAppFromBounds(activity: Activity, packageName: String, sourceBounds: Rect?) {
-    val launchIntent = activity.packageManager.getLaunchIntentForPackage(packageName) ?: return
-    val options = if (sourceBounds != null && sourceBounds.width > 4f && sourceBounds.height > 4f) {
-        ActivityOptions.makeClipRevealAnimation(
-            activity.window.decorView,
-            sourceBounds.left.toInt(),
-            sourceBounds.top.toInt(),
-            sourceBounds.width.toInt(),
-            sourceBounds.height.toInt()
-        ).toBundle()
-    } else {
-        ActivityOptions.makeCustomAnimation(
-            activity,
-            android.R.anim.fade_in,
-            android.R.anim.fade_out
-        ).toBundle()
+    runCatching {
+        val launchIntent = activity.packageManager.getLaunchIntentForPackage(packageName) ?: return
+        launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = runCatching {
+            if (sourceBounds != null && sourceBounds.width > 4f && sourceBounds.height > 4f) {
+                ActivityOptions.makeClipRevealAnimation(
+                    activity.window.decorView,
+                    sourceBounds.left.toInt(),
+                    sourceBounds.top.toInt(),
+                    sourceBounds.width.toInt(),
+                    sourceBounds.height.toInt()
+                ).toBundle()
+            } else {
+                ActivityOptions.makeCustomAnimation(
+                    activity,
+                    android.R.anim.fade_in,
+                    android.R.anim.fade_out
+                ).toBundle()
+            }
+        }.getOrNull()
+        if (options != null) {
+            activity.startActivity(launchIntent, options)
+        } else {
+            activity.startActivity(launchIntent)
+        }
     }
-    activity.startActivity(launchIntent, options)
 }
 
 /**

@@ -12,8 +12,8 @@ android {
         applicationId = "com.wippix.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("WIPPIX_VERSION_CODE")?.toIntOrNull() ?: 1020)
-        versionName = "0.9.17.1"
+        versionCode = (System.getenv("WIPPIX_VERSION_CODE")?.toIntOrNull() ?: 1021)
+        versionName = "0.9.17.2"
     }
 
     signingConfigs {

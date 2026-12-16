@@ -13,8 +13,10 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,6 +50,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -55,9 +59,12 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -89,6 +96,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -103,7 +111,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.cos
 import kotlin.math.sin
 
-private const val TOTAL_SETUP_STEPS = 6
+private const val TOTAL_SETUP_STEPS = 7
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -112,14 +120,16 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * Ground-up Fullscreen Setup Wizard for Wippix Launcher 0.9.17.1+.
- * Preserves the exact signature expected by MainActivity.kt while adding:
- * - True fullscreen immersive mode (hides system bars during setup and restores on exit)
- * - Full-screen touch barrier so nothing behind setup can be clicked
- * - Prominent Beta / Work-in-Progress notice
- * - Mandatory Terms, Disclaimer & 100% Privacy agreement step
- * - Discord OAuth2 sign-in with "Wippix Desktop" server role display
- * - Wallpaper, Appearance / 120fps Lite Mode, Icons, and final animated "Hello." finish
+ * Flagship Fullscreen Liquid Glass Setup Wizard for Wippix Launcher 0.9.17.2+.
+ *
+ * Preserves the exact SetupWizardOverlay signature expected by MainActivity.kt while delivering:
+ * 1. Welcome & Beta/WIP Hero with animated glowing glass emblem
+ * 2. Mandatory Terms, Independent Disclaimer & 100% Local Privacy Agreement
+ * 3. Optional Discord OAuth2 Sign-In with live "Wippix Desktop" server role card
+ * 4. Interactive Backdrop / Wallpaper picker with live glass preview
+ * 5. Live-reactive Appearance, Dynamic Island & 120fps Lite Glass tuner
+ * 6. Dedicated App Icon Style step with visual squircle vs system preview
+ * 7. Full-bleed animated cursive "hello" finale with swipe-up & tap entry
  */
 @Composable
 internal fun SetupWizardOverlay(
@@ -135,26 +145,30 @@ internal fun SetupWizardOverlay(
         context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
     }
 
-    // Enter true fullscreen immersive mode while setup is visible
+    // Enter true fullscreen immersive mode safely across all OEM Android ROMs
     DisposableEffect(view) {
-        val activity = context.findActivity()
-        val window = activity?.window
-        val controller = if (window != null) {
-            WindowCompat.getInsetsController(window, view)
-        } else {
-            null
+        val controller = runCatching {
+            val window = context.findActivity()?.window
+            if (window != null) WindowCompat.getInsetsController(window, view) else null
+        }.getOrNull()
+
+        runCatching {
+            controller?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
         }
-        controller?.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
+            runCatching {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
     var step by remember { mutableIntStateOf(0) }
-    var termsAccepted by remember { mutableStateOf(false) }
+    var termsAccepted by remember {
+        mutableStateOf(settingsPrefs.getBoolean("terms_accepted", false))
+    }
     var wallpaperChoice by remember { mutableStateOf("Built-in · Pearl") }
     var iconChoice by remember { mutableStateOf("Wippix iOS-inspired appearance") }
     var themeChoice by remember { mutableStateOf("Light") }
@@ -162,12 +176,13 @@ internal fun SetupWizardOverlay(
     var performanceLiteMode by remember {
         mutableStateOf(settingsPrefs.getBoolean("lite_performance_mode", false))
     }
+    var finishTriggered by remember { mutableStateOf(false) }
 
     val discordState by DiscordAuthManager.state.collectAsState()
 
     LaunchedEffect(Unit) {
-        DiscordAuthManager.loadCachedProfile(context)
-        onChooseBuiltinWallpaper()
+        runCatching { DiscordAuthManager.loadCachedProfile(context) }
+        runCatching { onChooseBuiltinWallpaper() }
     }
 
     val canAdvance = when (step) {
@@ -175,18 +190,28 @@ internal fun SetupWizardOverlay(
         else -> true
     }
 
-    // Root fullscreen box with full touch consumption so home/widgets behind cannot be clicked
+    val stepTitle = when (step) {
+        0 -> "WELCOME"
+        1 -> "PRIVACY"
+        2 -> "COMMUNITY"
+        3 -> "BACKDROP"
+        4 -> "APPEARANCE"
+        5 -> "ICONS"
+        else -> "READY"
+    }
+
+    // Root fullscreen box with full touch consumption so home/widgets behind cannot be tapped
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF050811))
+            .background(Color(0xFF04070F))
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
                 onClick = {}
             )
     ) {
-        // Lightweight GPU-friendly animated aurora background (no expensive blur layers)
+        // Lightweight GPU-friendly animated aurora mesh background
         SetupAmbientBackdrop(step = step)
 
         Column(
@@ -194,10 +219,10 @@ internal fun SetupWizardOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
+                .padding(horizontal = 22.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: Brand + Version + Step pill
+            // Top bar: Brand + Version + Step indicator pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -205,37 +230,38 @@ internal fun SetupWizardOverlay(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(Color(0xFF56CCF2), Color(0xFF2F80ED), Color(0xFF8E54E9))
                                 )
-                            ),
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "W",
                             color = Color.White,
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Black
                         )
                     }
                     Column {
                         Text(
                             text = "WIPPIX LAUNCHER",
                             color = Color.White,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.6.sp
                         )
                         Text(
-                            text = "Beta $version · Work in Progress",
-                            color = Color(0xFFFFD166),
+                            text = "Beta $version · $stepTitle",
+                            color = Color(0xFF8BE9FD).copy(alpha = 0.9f),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -251,7 +277,7 @@ internal fun SetupWizardOverlay(
                 ) {
                     Text(
                         text = "${step + 1} / $TOTAL_SETUP_STEPS",
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = Color.White.copy(alpha = 0.88f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -260,25 +286,31 @@ internal fun SetupWizardOverlay(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Animated segmented progress bar
+            // Animated segmented progress bar with active glow highlight
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 repeat(TOTAL_SETUP_STEPS) { index ->
                     val active = index <= step
+                    val isCurrent = index == step
                     val pillColor by animateColorAsState(
                         targetValue = when {
-                            index == step -> Color(0xFF66D1FF)
-                            active -> Color.White.copy(alpha = 0.72f)
-                            else -> Color.White.copy(alpha = 0.16f)
+                            isCurrent -> Color(0xFF66D1FF)
+                            active -> Color.White.copy(alpha = 0.78f)
+                            else -> Color.White.copy(alpha = 0.14f)
                         },
-                        animationSpec = tween(280),
+                        animationSpec = tween(260),
                         label = "setupProgressColor"
+                    )
+                    val pillWeight by animateFloatAsState(
+                        targetValue = if (isCurrent) 1.65f else 1f,
+                        animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
+                        label = "setupProgressWeight"
                     )
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(pillWeight)
                             .height(4.dp)
                             .clip(CircleShape)
                             .background(pillColor)
@@ -327,15 +359,15 @@ internal fun SetupWizardOverlay(
                         discordState = discordState,
                         onSignInClick = {
                             WippixHaptics.tap(view)
-                            DiscordAuthManager.startSignIn(context)
+                            runCatching { DiscordAuthManager.startSignIn(context) }
                         },
                         onSignOutClick = {
                             WippixHaptics.tick(view)
-                            DiscordAuthManager.signOut(context)
+                            runCatching { DiscordAuthManager.signOut(context) }
                         },
                         onRefreshRoleClick = {
                             WippixHaptics.tick(view)
-                            DiscordAuthManager.refreshRole(context)
+                            runCatching { DiscordAuthManager.refreshRole(context) }
                         }
                     )
                     3 -> SetupWallpaperPage(
@@ -344,9 +376,9 @@ internal fun SetupWizardOverlay(
                             WippixHaptics.tick(view)
                             wallpaperChoice = it
                         },
-                        onPickWallpaper = onPickWallpaper,
-                        onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
-                        onKeepCurrentWallpaper = onKeepCurrentWallpaper
+                        onPickWallpaper = { runCatching { onPickWallpaper() } },
+                        onChooseBuiltinWallpaper = { runCatching { onChooseBuiltinWallpaper() } },
+                        onKeepCurrentWallpaper = { runCatching { onKeepCurrentWallpaper() } }
                     )
                     4 -> SetupPreferencesPage(
                         themeChoice = themeChoice,
@@ -366,26 +398,42 @@ internal fun SetupWizardOverlay(
                             settingsPrefs.edit().putBoolean("lite_performance_mode", enabled).apply()
                         }
                     )
-                    else -> SetupIconsAndHelloPage(
+                    5 -> SetupIconsPage(
                         iconChoice = iconChoice,
                         onIconChoice = {
                             WippixHaptics.tick(view)
                             iconChoice = it
+                        }
+                    )
+                    else -> SetupHelloFinalePage(
+                        version = version,
+                        themeChoice = themeChoice,
+                        islandEnabled = islandEnabled,
+                        performanceLiteMode = performanceLiteMode,
+                        discordSignedIn = discordState.isSignedIn,
+                        onBack = {
+                            WippixHaptics.tick(view)
+                            step = TOTAL_SETUP_STEPS - 2
                         },
                         onFinish = {
-                            WippixHaptics.confirm(view)
-                            settingsPrefs.edit()
-                                .putBoolean("terms_accepted", true)
-                                .putString("terms_accepted_version", version)
-                                .putBoolean("lite_performance_mode", performanceLiteMode)
-                                .apply()
-                            onFinished(iconChoice, themeChoice, islandEnabled)
+                            if (!finishTriggered) {
+                                finishTriggered = true
+                                WippixHaptics.confirm(view)
+                                settingsPrefs.edit()
+                                    .putBoolean("terms_accepted", true)
+                                    .putString("terms_accepted_version", version)
+                                    .putBoolean("lite_performance_mode", performanceLiteMode)
+                                    .apply()
+                                runCatching {
+                                    onFinished(iconChoice, themeChoice, islandEnabled)
+                                }
+                            }
                         }
                     )
                 }
             }
 
-            // Bottom navigation bar for steps 0..4
+            // Bottom navigation bar for steps 0..5
             if (step < TOTAL_SETUP_STEPS - 1) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
@@ -394,17 +442,17 @@ internal fun SetupWizardOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (step > 0) {
-                        SetupTextAction(label = "Back") {
+                        SetupGlassPillAction(label = "Back") {
                             WippixHaptics.tick(view)
                             step -= 1
                         }
                     } else {
-                        Spacer(modifier = Modifier.width(64.dp))
+                        Spacer(modifier = Modifier.width(68.dp))
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (step == 2 && !discordState.isSignedIn) {
                             SetupTextAction(label = "Skip") {
@@ -413,11 +461,15 @@ internal fun SetupWizardOverlay(
                             }
                         }
 
-                        val buttonAlpha = if (canAdvance) 1f else 0.42f
+                        val buttonAlpha by animateFloatAsState(
+                            targetValue = if (canAdvance) 1f else 0.38f,
+                            animationSpec = tween(220),
+                            label = "continueAlpha"
+                        )
                         Box(
                             modifier = Modifier
                                 .alpha(buttonAlpha)
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(RoundedCornerShape(24.dp))
                                 .background(
                                     Brush.horizontalGradient(
                                         if (canAdvance) {
@@ -425,18 +477,24 @@ internal fun SetupWizardOverlay(
                                         } else {
                                             listOf(
                                                 Color.White.copy(alpha = 0.16f),
-                                                Color.White.copy(alpha = 0.12f)
+                                                Color.White.copy(alpha = 0.10f)
                                             )
                                         }
                                     )
                                 )
                                 .border(
                                     1.dp,
-                                    Color.White.copy(alpha = if (canAdvance) 0.45f else 0.15f),
-                                    RoundedCornerShape(22.dp)
+                                    Color.White.copy(alpha = if (canAdvance) 0.55f else 0.14f),
+                                    RoundedCornerShape(24.dp)
                                 )
                                 .clickable(enabled = canAdvance) {
                                     WippixHaptics.tap(view)
+                                    if (step == 1) {
+                                        settingsPrefs.edit()
+                                            .putBoolean("terms_accepted", true)
+                                            .putString("terms_accepted_version", version)
+                                            .apply()
+                                    }
                                     step += 1
                                 }
                                 .padding(horizontal = 28.dp, vertical = 14.dp),
@@ -446,11 +504,12 @@ internal fun SetupWizardOverlay(
                                 text = when (step) {
                                     0 -> "Begin Setup"
                                     1 -> "Accept & Continue"
+                                    5 -> "Finish Setup"
                                     else -> "Continue"
                                 },
-                                color = if (canAdvance) Color(0xFF04111D) else Color.White.copy(alpha = 0.65f),
+                                color = if (canAdvance) Color(0xFF03111E) else Color.White.copy(alpha = 0.65f),
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
@@ -467,7 +526,7 @@ private fun SetupAmbientBackdrop(step: Int) {
         initialValue = 0f,
         targetValue = (2.0 * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "auroraPhase"
@@ -480,9 +539,10 @@ private fun SetupAmbientBackdrop(step: Int) {
             2 -> Color(0xFF5865F2) // Discord Blurple
             3 -> Color(0xFF00C9FF)
             4 -> Color(0xFF8E54E9)
+            5 -> Color(0xFF3A86FF)
             else -> Color(0xFF4FACFE)
         },
-        animationSpec = tween(550),
+        animationSpec = tween(600),
         label = "auroraAccentA"
     )
     val accentB by animateColorAsState(
@@ -492,9 +552,10 @@ private fun SetupAmbientBackdrop(step: Int) {
             2 -> Color(0xFF9B5DE5)
             3 -> Color(0xFF92FE9D)
             4 -> Color(0xFFFF6B9D)
+            5 -> Color(0xFF00F5D4)
             else -> Color(0xFF00F2FE)
         },
-        animationSpec = tween(550),
+        animationSpec = tween(600),
         label = "auroraAccentB"
     )
 
@@ -504,35 +565,35 @@ private fun SetupAmbientBackdrop(step: Int) {
 
         drawRect(
             brush = Brush.verticalGradient(
-                listOf(Color(0xFF060A14), Color(0xFF0B1426), Color(0xFF050811))
+                listOf(Color(0xFF050914), Color(0xFF0A1324), Color(0xFF04070F))
             )
         )
 
         val orb1 = Offset(
-            x = w * (0.25f + 0.12f * cos(phase)),
-            y = h * (0.18f + 0.06f * sin(phase))
+            x = w * (0.24f + 0.12f * cos(phase)),
+            y = h * (0.16f + 0.06f * sin(phase))
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(accentA.copy(alpha = 0.34f), Color.Transparent),
                 center = orb1,
-                radius = w * 0.85f
+                radius = w * 0.88f
             ),
-            radius = w * 0.85f,
+            radius = w * 0.88f,
             center = orb1
         )
 
         val orb2 = Offset(
-            x = w * (0.78f + 0.10f * sin(phase)),
+            x = w * (0.80f + 0.10f * sin(phase)),
             y = h * (0.82f + 0.06f * cos(phase))
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(accentB.copy(alpha = 0.28f), Color.Transparent),
                 center = orb2,
-                radius = w * 0.90f
+                radius = w * 0.92f
             ),
-            radius = w * 0.90f,
+            radius = w * 0.92f,
             center = orb2
         )
     }
@@ -540,6 +601,17 @@ private fun SetupAmbientBackdrop(step: Int) {
 
 @Composable
 private fun SetupWelcomeBetaPage(version: String) {
+    val infinite = rememberInfiniteTransition(label = "welcomePulse")
+    val haloScale by infinite.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "haloScale"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -547,30 +619,54 @@ private fun SetupWelcomeBetaPage(version: String) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.Start
     ) {
+        // Glowing animated Liquid Glass emblem
         Box(
-            modifier = Modifier
-                .size(76.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF56CCF2), Color(0xFF2F80ED), Color(0xFF9B5DE5))
-                    )
-                )
-                .border(1.5.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(24.dp)),
+            modifier = Modifier.size(92.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "W",
-                color = Color.White,
-                fontSize = 40.sp,
-                fontWeight = FontWeight.Black
+            Box(
+                modifier = Modifier
+                    .size(92.dp)
+                    .graphicsLayer {
+                        scaleX = haloScale
+                        scaleY = haloScale
+                    }
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                Color(0xFF4FACFE).copy(alpha = 0.42f),
+                                Color(0xFF9B5DE5).copy(alpha = 0.16f),
+                                Color.Transparent
+                            )
+                        )
+                    )
             )
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF56CCF2), Color(0xFF2F80ED), Color(0xFF9B5DE5))
+                        )
+                    )
+                    .border(1.5.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "W",
+                    color = Color.White,
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         Text(
-            text = "A smoother, cleaner\nway to run your phone.",
+            text = "Liquid Glass,\nreimagined for Android.",
             color = Color.White,
             fontSize = 31.sp,
             lineHeight = 37.sp,
@@ -580,21 +676,48 @@ private fun SetupWelcomeBetaPage(version: String) {
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = "Welcome to Wippix Launcher $version. Let's configure your privacy, Discord community badge, wallpaper, and performance settings.",
+            text = "Welcome to Wippix Launcher $version. In the next minute, you'll set up your privacy, Discord badge, backdrop, and 120fps glass engine.",
             color = Color.White.copy(alpha = 0.74f),
             fontSize = 15.sp,
             lineHeight = 22.sp
         )
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // Feature highlight chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SetupFeatureChip(
+                icon = Icons.Rounded.AutoAwesome,
+                label = "Liquid Glass",
+                tint = Color(0xFF66D1FF),
+                modifier = Modifier.weight(1f)
+            )
+            SetupFeatureChip(
+                icon = Icons.Rounded.Speed,
+                label = "120fps Ready",
+                tint = Color(0xFF63E6BE),
+                modifier = Modifier.weight(1f)
+            )
+            SetupFeatureChip(
+                icon = Icons.Rounded.Security,
+                label = "100% Local",
+                tint = Color(0xFFD0BFFF),
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
 
         // Prominent Work-in-Progress / Beta Notice Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFFFFB703).copy(alpha = 0.13f))
-                .border(1.dp, Color(0xFFFFD166).copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                .background(Color(0xFFFFB703).copy(alpha = 0.12f))
+                .border(1.dp, Color(0xFFFFD166).copy(alpha = 0.42f), RoundedCornerShape(22.dp))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -602,26 +725,74 @@ private fun SetupWelcomeBetaPage(version: String) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = "Beta Notice",
-                    tint = Color(0xFFFFD166),
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = "Work in Progress · Beta Software",
-                    color = Color(0xFFFFE599),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFFD166).copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = "Beta Notice",
+                        tint = Color(0xFFFFD166),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Work in Progress · Active Beta",
+                        color = Color(0xFFFFE599),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Build $version",
+                        color = Color(0xFFFFD166).copy(alpha = 0.78f),
+                        fontSize = 11.sp
+                    )
+                }
             }
             Text(
-                text = "Wippix Launcher is still in active beta development. Please expect occasional bugs, visual glitches, or unfinished animations while we polish performance and features. Report issues anytime in the Wippix Desktop Discord server.",
+                text = "Wippix Launcher is under active development. Occasional bugs or evolving animations may appear while we polish stability. Share feedback anytime in the Wippix Desktop Discord server.",
                 color = Color.White.copy(alpha = 0.84f),
                 fontSize = 13.sp,
                 lineHeight = 19.sp
             )
         }
+    }
+}
+
+@Composable
+private fun SetupFeatureChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+            .padding(vertical = 11.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
     }
 }
 
@@ -642,7 +813,7 @@ private fun SetupTermsPrivacyPage(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Please review and accept before continuing.",
+                text = "Zero tracking, zero ads. Review and accept to continue.",
                 color = Color.White.copy(alpha = 0.70f),
                 fontSize = 14.sp
             )
@@ -653,7 +824,7 @@ private fun SetupTermsPrivacyPage(
                 .weight(1f)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color.White.copy(alpha = 0.07f))
+                .background(Color.White.copy(alpha = 0.06f))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
                 .verticalScroll(rememberScrollState())
                 .padding(18.dp),
@@ -665,11 +836,23 @@ private fun SetupTermsPrivacyPage(
                 title = "Independent Project · Not Affiliated with Apple",
                 body = "Wippix Launcher is an independent, fan-made Android launcher built by its creator (Daniel / Dnl24x). It is NOT affiliated with, endorsed by, sponsored by, or connected to Apple Inc. in any way. All product names, designs, and trademarks (including iOS, Apple, and Dynamic Island) belong to their respective owners."
             )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.White.copy(alpha = 0.08f))
+            )
             TermsBlock(
                 icon = Icons.Rounded.Security,
                 tint = Color(0xFF63E6BE),
                 title = "100% Local Privacy Guarantee",
                 body = "Your privacy belongs completely to you. Wippix Launcher collects zero telemetry, zero analytics, zero ads, and does not track your apps, usage, or files. Everything stays locally on your device. If you choose to sign in with Discord, it only fetches your Discord username and Wippix Desktop server role when you ask."
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.White.copy(alpha = 0.08f))
             )
             TermsBlock(
                 icon = Icons.Rounded.AutoAwesome,
@@ -683,16 +866,16 @@ private fun SetupTermsPrivacyPage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(
-                    if (accepted) Color(0xFF00B894).copy(alpha = 0.16f)
+                    if (accepted) Color(0xFF00B894).copy(alpha = 0.18f)
                     else Color.White.copy(alpha = 0.07f)
                 )
                 .border(
-                    1.dp,
-                    if (accepted) Color(0xFF63E6BE).copy(alpha = 0.55f)
+                    1.2.dp,
+                    if (accepted) Color(0xFF63E6BE).copy(alpha = 0.65f)
                     else Color.White.copy(alpha = 0.16f),
-                    RoundedCornerShape(18.dp)
+                    RoundedCornerShape(20.dp)
                 )
                 .clickable { onAcceptedChange(!accepted) }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -710,7 +893,7 @@ private fun SetupTermsPrivacyPage(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "I understand this is an independent beta project, accept the Terms & Privacy Notice, and agree to use Wippix Launcher at my own discretion.",
-                color = Color.White.copy(alpha = 0.92f),
+                color = Color.White.copy(alpha = 0.94f),
                 fontSize = 13.sp,
                 lineHeight = 18.sp
             )
@@ -720,7 +903,7 @@ private fun SetupTermsPrivacyPage(
 
 @Composable
 private fun TermsBlock(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     tint: Color,
     title: String,
     body: String
@@ -730,12 +913,20 @@ private fun TermsBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(tint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
             Text(
                 text = title,
                 color = Color.White,
@@ -773,7 +964,7 @@ private fun SetupDiscordPage(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Sign in with Discord to sync your profile and display your live role from the Wippix Desktop server. Completely optional.",
+                text = "Sync your profile and display your live community role from the Wippix Desktop server. Completely optional — you can also sign in later from Settings.",
                 color = Color.White.copy(alpha = 0.74f),
                 fontSize = 14.sp,
                 lineHeight = 20.sp
@@ -784,10 +975,17 @@ private fun SetupDiscordPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF5865F2).copy(alpha = 0.14f))
-                .border(1.dp, Color(0xFF5865F2).copy(alpha = 0.42f), RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF5865F2).copy(alpha = 0.22f),
+                            Color(0xFF5865F2).copy(alpha = 0.09f)
+                        )
+                    )
+                )
+                .border(1.dp, Color(0xFF7289DA).copy(alpha = 0.45f), RoundedCornerShape(24.dp))
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -795,16 +993,21 @@ private fun SetupDiscordPage(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF5865F2)),
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF5865F2), Color(0xFF7B68EE))
+                            )
+                        )
+                        .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     if (discordState.isSignedIn && discordState.username.isNotBlank()) {
                         Text(
                             text = discordState.username.first().uppercase(),
                             color = Color.White,
-                            fontSize = 20.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                     } else {
@@ -812,7 +1015,7 @@ private fun SetupDiscordPage(
                             imageVector = Icons.Rounded.Forum,
                             contentDescription = "Discord",
                             tint = Color.White,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
@@ -820,16 +1023,16 @@ private fun SetupDiscordPage(
                     Text(
                         text = if (discordState.isSignedIn) discordState.displayName else "Wippix Desktop Server",
                         color = Color.White,
-                        fontSize = 16.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (discordState.isSignedIn) {
                             "@${discordState.username}"
                         } else {
-                            "Show your community role badge in Wippix"
+                            "Show your verified role badge in Wippix"
                         },
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = Color.White.copy(alpha = 0.74f),
                         fontSize = 13.sp
                     )
                 }
@@ -837,8 +1040,13 @@ private fun SetupDiscordPage(
 
             if (discordState.isLoading) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
@@ -847,7 +1055,7 @@ private fun SetupDiscordPage(
                     )
                     Text(
                         text = "Verifying Wippix Desktop server role...",
-                        color = Color.White.copy(alpha = 0.8f),
+                        color = Color.White.copy(alpha = 0.85f),
                         fontSize = 13.sp
                     )
                 }
@@ -856,29 +1064,29 @@ private fun SetupDiscordPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(roleTint.copy(alpha = 0.16f))
-                        .border(1.dp, roleTint.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(roleTint.copy(alpha = 0.18f))
+                        .border(1.dp, roleTint.copy(alpha = 0.58f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
+                            imageVector = Icons.Rounded.Verified,
                             contentDescription = null,
                             tint = roleTint,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Column {
                             Text(
                                 text = "WIPPIX DESKTOP ROLE",
-                                color = Color.White.copy(alpha = 0.62f),
+                                color = Color.White.copy(alpha = 0.65f),
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.sp
                             )
                             Text(
@@ -890,14 +1098,21 @@ private fun SetupDiscordPage(
                         }
                     }
 
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh Role",
-                        tint = Color.White.copy(alpha = 0.78f),
+                    Box(
                         modifier = Modifier
-                            .size(20.dp)
-                            .clickable(onClick = onRefreshRoleClick)
-                    )
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable(onClick = onRefreshRoleClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh Role",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 SetupTextAction(label = "Sign out of Discord", onClick = onSignOutClick)
@@ -905,10 +1120,15 @@ private fun SetupDiscordPage(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF5865F2))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF5865F2), Color(0xFF7289DA))
+                            )
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
                         .clickable(onClick = onSignInClick)
-                        .padding(vertical = 14.dp),
+                        .padding(vertical = 15.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -929,6 +1149,31 @@ private fun SetupDiscordPage(
                 )
             }
         }
+
+        // Subtle privacy reassurance card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.05f))
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = Color(0xFF63E6BE),
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Read-only OAuth2. Wippix never posts messages or reads your DMs.",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
     }
 }
 
@@ -946,40 +1191,42 @@ private fun SetupWallpaperPage(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = "Choose your backdrop",
-            color = Color.White,
-            fontSize = 27.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Wippix Liquid Glass adapts its lighting and reflections to your wallpaper.",
-            color = Color.White.copy(alpha = 0.72f),
-            fontSize = 14.sp
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Choose your backdrop",
+                color = Color.White,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Liquid Glass adapts its lighting and reflections to your wallpaper.",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 14.sp
+            )
+        }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        // Dynamic live preview card that morphs based on selection
+        val previewColors = when (wallpaperChoice) {
+            "Keep Current Wallpaper" -> listOf(Color(0xFF1D2B44), Color(0xFF2D4363), Color(0xFF3E5C76))
+            "Gallery Photos" -> listOf(Color(0xFF2D1B4E), Color(0xFF6B2D5C), Color(0xFFE07A5F))
+            else -> listOf(Color(0xFF0E2954), Color(0xFF1F6E8C), Color(0xFF56CCF2))
+        }
 
-        // Live Pearl preview card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(124.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                .height(148.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .border(1.2.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(24.dp))
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF14284B), Color(0xFF28558A), Color(0xFF56CCF2))
-                    )
-                )
+                drawRect(Brush.linearGradient(previewColors))
                 val wave = Path().apply {
-                    moveTo(0f, size.height * 0.68f)
+                    moveTo(0f, size.height * 0.66f)
                     cubicTo(
-                        size.width * 0.28f, size.height * 0.35f,
-                        size.width * 0.65f, size.height * 0.95f,
-                        size.width, size.height * 0.45f
+                        size.width * 0.28f, size.height * 0.30f,
+                        size.width * 0.65f, size.height * 0.96f,
+                        size.width, size.height * 0.42f
                     )
                     lineTo(size.width, size.height)
                     lineTo(0f, size.height)
@@ -988,30 +1235,73 @@ private fun SetupWallpaperPage(
                 drawPath(
                     path = wave,
                     brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.05f))
+                        listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.04f))
                     )
                 )
             }
-            Row(
+
+            // Mini lock-style clock & glass dock preview inside backdrop card
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = wallpaperChoice.uppercase(),
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.4.sp
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "9:41",
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.34f))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "LIVE PREVIEW",
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .border(1.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = when (wallpaperChoice) {
+                            "Gallery Photos" -> Icons.Rounded.PhotoLibrary
+                            "Keep Current Wallpaper" -> Icons.Rounded.Smartphone
+                            else -> Icons.Rounded.Image
+                        },
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = wallpaperChoice.uppercase(),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                }
             }
         }
 
@@ -1054,11 +1344,33 @@ private fun SetupPreferencesPage(
     performanceLiteMode: Boolean,
     onPerformanceLiteMode: (Boolean) -> Unit
 ) {
+    val isDarkPreview = themeChoice == "Dark"
+    val previewCardBg by animateColorAsState(
+        targetValue = if (isDarkPreview) Color(0xFF0E1420) else Color(0xFFEAF3FF),
+        animationSpec = tween(260),
+        label = "previewThemeBg"
+    )
+    val previewGlassBg by animateColorAsState(
+        targetValue = if (isDarkPreview) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.74f),
+        animationSpec = tween(260),
+        label = "previewGlassBg"
+    )
+    val previewTextColor by animateColorAsState(
+        targetValue = if (isDarkPreview) Color.White else Color(0xFF0A1424),
+        animationSpec = tween(260),
+        label = "previewTextColor"
+    )
+    val islandWidth by animateDpAsState(
+        targetValue = if (islandEnabled) 96.dp else 22.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "islandPreviewWidth"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -1072,6 +1384,78 @@ private fun SetupPreferencesPage(
                 color = Color.White.copy(alpha = 0.72f),
                 fontSize = 14.sp
             )
+        }
+
+        // Live interactive Home Screen mini preview
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(112.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(previewCardBg)
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                .padding(12.dp)
+        ) {
+            // Dynamic Island pill at top center
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .width(islandWidth)
+                    .height(18.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF080A0F)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (islandEnabled) {
+                    Text(
+                        text = "Now Playing",
+                        color = Color(0xFF66D1FF),
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Mini glass widget + dock preview
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(previewGlassBg)
+                    .border(
+                        1.dp,
+                        if (isDarkPreview) Color.White.copy(alpha = 0.16f) else Color.White,
+                        RoundedCornerShape(16.dp)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "$themeChoice Glass",
+                        color = previewTextColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (performanceLiteMode) "120fps Lite Engine · Max Speed" else "Full Liquid Glass Refraction",
+                        color = previewTextColor.copy(alpha = 0.70f),
+                        fontSize = 11.sp
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(Color(0xFF4FACFE), Color(0xFF34C759), Color(0xFFFF9F0A)).forEach { dotColor ->
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(dotColor)
+                        )
+                    }
+                }
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1131,13 +1515,111 @@ private fun SetupPreferencesPage(
 }
 
 @Composable
-private fun SetupIconsAndHelloPage(
+private fun SetupIconsPage(
     iconChoice: String,
-    onIconChoice: (String) -> Unit,
+    onIconChoice: (String) -> Unit
+) {
+    val isWippixIcons = iconChoice == "Wippix iOS-inspired appearance"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "App Icon Style",
+                color = Color.White,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Pick unified Wippix glass squircles or stick with your standard Android icons.",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 14.sp
+            )
+        }
+
+        // Visual Icon Grid Preview
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp))
+                .padding(vertical = 22.dp, horizontal = 18.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val iconShape = if (isWippixIcons) RoundedCornerShape(16.dp) else CircleShape
+            val swatches = listOf(
+                listOf(Color(0xFF4FACFE), Color(0xFF00F2FE)),
+                listOf(Color(0xFF34C759), Color(0xFF00B894)),
+                listOf(Color(0xFFFF6B6B), Color(0xFFFF9F43)),
+                listOf(Color(0xFF8E54E9), Color(0xFF4776E6))
+            )
+            swatches.forEach { grad ->
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(iconShape)
+                        .background(Brush.linearGradient(grad))
+                        .border(
+                            width = if (isWippixIcons) 1.5.dp else 0.5.dp,
+                            color = Color.White.copy(alpha = if (isWippixIcons) 0.45f else 0.18f),
+                            shape = iconShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+        }
+
+        SetupOptionCard(
+            title = "Wippix iOS-inspired appearance",
+            subtitle = "Unified squircle glass icon set with specular edges",
+            selected = isWippixIcons,
+            onClick = { onIconChoice("Wippix iOS-inspired appearance") }
+        )
+        SetupOptionCard(
+            title = "Keep current app icons",
+            subtitle = "Use your standard Android app icons",
+            selected = iconChoice == "Keep Current Icons",
+            onClick = { onIconChoice("Keep Current Icons") }
+        )
+    }
+}
+
+@Composable
+private fun SetupHelloFinalePage(
+    version: String,
+    themeChoice: String,
+    islandEnabled: Boolean,
+    performanceLiteMode: Boolean,
+    discordSignedIn: Boolean,
+    onBack: () -> Unit,
     onFinish: () -> Unit
 ) {
     val density = LocalDensity.current
     var dragDistance by remember { mutableFloatStateOf(0f) }
+
+    val infinite = rememberInfiniteTransition(label = "swipeHint")
+    val bounceY by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = -6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "swipeHintBounce"
+    )
 
     Column(
         modifier = Modifier
@@ -1148,7 +1630,7 @@ private fun SetupIconsAndHelloPage(
                     onDragCancel = { dragDistance = 0f },
                     onVerticalDrag = { _, dragAmount ->
                         dragDistance += dragAmount
-                        val thresholdPx = with(density) { -48.dp.toPx() }
+                        val thresholdPx = with(density) { -52.dp.toPx() }
                         if (dragDistance < thresholdPx) {
                             dragDistance = 0f
                             onFinish()
@@ -1159,88 +1641,115 @@ private fun SetupIconsAndHelloPage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Top summary pills showing what's configured
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "App Icons",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
-            )
-            SetupOptionCard(
-                title = "Wippix iOS-inspired appearance",
-                subtitle = "Unified squircle glass icon set",
-                selected = iconChoice == "Wippix iOS-inspired appearance",
-                onClick = { onIconChoice("Wippix iOS-inspired appearance") }
-            )
-            SetupOptionCard(
-                title = "Keep current app icons",
-                subtitle = "Use your standard Android app icons",
-                selected = iconChoice == "Keep Current Icons",
-                onClick = { onIconChoice("Keep Current Icons") }
-            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                val summary = buildString {
+                    append("$themeChoice Glass")
+                    if (islandEnabled) append(" · Island")
+                    if (performanceLiteMode) append(" · 120fps")
+                    if (discordSignedIn) append(" · Discord")
+                }
+                Text(
+                    text = summary,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
 
+        // Full-bleed centerpiece cursive "hello"
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
             DrawnHello(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp)
+                    .height(148.dp)
             )
             Text(
-                text = "Welcome to Wippix.",
-                color = Color.White.copy(alpha = 0.82f),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium
+                text = "Welcome to Wippix $version.",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Everything is configured and ready to fly.",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 14.sp
             )
         }
 
+        // Bottom primary CTA + swipe up cue
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .background(
                         Brush.horizontalGradient(
                             listOf(Color(0xFF4FACFE), Color(0xFF00F2FE))
                         )
                     )
-                    .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.58f), RoundedCornerShape(26.dp))
                     .clickable(onClick = onFinish)
-                    .padding(vertical = 16.dp),
+                    .padding(vertical = 17.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Get Started",
-                    color = Color(0xFF04111D),
+                    text = "Enter Wippix Home",
+                    color = Color(0xFF03111E),
                     fontSize = 16.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
             }
+
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.52f),
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "Swipe up or tap to enter Home",
-                    color = Color.White.copy(alpha = 0.52f),
-                    fontSize = 12.sp
-                )
+                SetupTextAction(label = "Back", onClick = onBack)
+
+                Row(
+                    modifier = Modifier.offset(y = bounceY.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.62f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Swipe up to open Home",
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(56.dp))
             }
         }
     }
@@ -1252,7 +1761,7 @@ private fun DrawnHello(modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 2200, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 2100, easing = FastOutSlowInEasing)
         )
     }
 
@@ -1261,21 +1770,21 @@ private fun DrawnHello(modifier: Modifier = Modifier) {
         val h = size.height
         val fullPath = Path().apply {
             // Smooth cursive "hello" vector ribbon
-            moveTo(w * 0.14f, h * 0.72f)
-            cubicTo(w * 0.18f, h * 0.25f, w * 0.23f, h * 0.18f, w * 0.22f, h * 0.72f)
-            cubicTo(w * 0.24f, h * 0.45f, w * 0.30f, h * 0.45f, w * 0.31f, h * 0.72f)
+            moveTo(w * 0.12f, h * 0.72f)
+            cubicTo(w * 0.16f, h * 0.22f, w * 0.22f, h * 0.16f, w * 0.21f, h * 0.72f)
+            cubicTo(w * 0.23f, h * 0.44f, w * 0.30f, h * 0.44f, w * 0.31f, h * 0.72f)
             // e
-            cubicTo(w * 0.35f, h * 0.72f, w * 0.42f, h * 0.48f, w * 0.38f, h * 0.48f)
-            cubicTo(w * 0.34f, h * 0.48f, w * 0.35f, h * 0.74f, w * 0.44f, h * 0.72f)
+            cubicTo(w * 0.35f, h * 0.72f, w * 0.42f, h * 0.46f, w * 0.38f, h * 0.46f)
+            cubicTo(w * 0.34f, h * 0.46f, w * 0.35f, h * 0.74f, w * 0.44f, h * 0.72f)
             // l
-            cubicTo(w * 0.49f, h * 0.68f, w * 0.54f, h * 0.20f, w * 0.51f, h * 0.20f)
-            cubicTo(w * 0.48f, h * 0.20f, w * 0.49f, h * 0.74f, w * 0.57f, h * 0.72f)
+            cubicTo(w * 0.49f, h * 0.68f, w * 0.54f, h * 0.18f, w * 0.51f, h * 0.18f)
+            cubicTo(w * 0.48f, h * 0.18f, w * 0.49f, h * 0.74f, w * 0.57f, h * 0.72f)
             // l
-            cubicTo(w * 0.62f, h * 0.68f, w * 0.67f, h * 0.20f, w * 0.64f, h * 0.20f)
-            cubicTo(w * 0.61f, h * 0.20f, w * 0.62f, h * 0.74f, w * 0.70f, h * 0.72f)
+            cubicTo(w * 0.62f, h * 0.68f, w * 0.67f, h * 0.18f, w * 0.64f, h * 0.18f)
+            cubicTo(w * 0.61f, h * 0.18f, w * 0.62f, h * 0.74f, w * 0.70f, h * 0.72f)
             // o
-            cubicTo(w * 0.76f, h * 0.72f, w * 0.84f, h * 0.50f, w * 0.78f, h * 0.48f)
-            cubicTo(w * 0.72f, h * 0.46f, w * 0.73f, h * 0.74f, w * 0.86f, h * 0.66f)
+            cubicTo(w * 0.76f, h * 0.72f, w * 0.85f, h * 0.48f, w * 0.79f, h * 0.46f)
+            cubicTo(w * 0.73f, h * 0.44f, w * 0.74f, h * 0.74f, w * 0.88f, h * 0.65f)
         }
 
         val measure = PathMeasure()
@@ -1287,15 +1796,15 @@ private fun DrawnHello(modifier: Modifier = Modifier) {
         drawPath(
             path = segment,
             brush = Brush.horizontalGradient(
-                listOf(Color(0xFF4FACFE).copy(alpha = 0.35f), Color(0xFF00F2FE).copy(alpha = 0.35f))
+                listOf(Color(0xFF4FACFE).copy(alpha = 0.40f), Color(0xFF00F2FE).copy(alpha = 0.40f))
             ),
-            style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 20f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         // Crisp foreground ink
         drawPath(
             path = segment,
-            brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFB8F2FF))),
-            style = Stroke(width = 6.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFC4F5FF))),
+            style = Stroke(width = 7.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }
@@ -1321,9 +1830,9 @@ private fun SetupOptionCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(bgColor)
-            .border(1.2.dp, borderColor, RoundedCornerShape(18.dp))
+            .border(1.2.dp, borderColor, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1339,7 +1848,8 @@ private fun SetupOptionCard(
             Text(
                 text = subtitle,
                 color = Color.White.copy(alpha = 0.68f),
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                lineHeight = 16.sp
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
@@ -1359,7 +1869,7 @@ private fun SetupOptionCard(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color(0xFF04111D),
+                    tint = Color(0xFF03111E),
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -1377,7 +1887,7 @@ private fun SetupSegment(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+            .background(if (selected) Color.White.copy(alpha = 0.24f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(vertical = 11.dp),
         contentAlignment = Alignment.Center
@@ -1397,14 +1907,14 @@ private fun SetupToggleRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    accentIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    accentIcon: ImageVector? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
             .clickable { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1416,12 +1926,20 @@ private fun SetupToggleRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (accentIcon != null) {
-                Icon(
-                    imageVector = accentIcon,
-                    contentDescription = null,
-                    tint = Color(0xFF63E6BE),
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF63E6BE).copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = accentIcon,
+                        contentDescription = null,
+                        tint = Color(0xFF63E6BE),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -1448,6 +1966,26 @@ private fun SetupToggleRow(
                 uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
                 uncheckedTrackColor = Color.White.copy(alpha = 0.2f)
             )
+        )
+    }
+}
+
+@Composable
+private fun SetupGlassPillAction(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White.copy(alpha = 0.09f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.88f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }

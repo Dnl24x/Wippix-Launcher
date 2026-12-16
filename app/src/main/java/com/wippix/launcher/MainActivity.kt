@@ -933,7 +933,12 @@ class MainActivity : ComponentActivity() {
     private fun refreshWallpaper() {
         val generation = ++wallpaperRefreshGeneration
         lifecycleScope.launch {
-            val image = withContext(Dispatchers.IO) { loadCurrentWallpaper() }
+            val image = withContext(Dispatchers.IO) {
+                val loaded = loadCurrentWallpaper()
+                // Pre-compute frosted glass backdrop cache on IO thread so Frame 1 never stutters on fresh install!
+                if (loaded != null) runCatching { LiquidGlassBackdropStore.getOrCreate(loaded) }
+                loaded
+            }
             if (generation == wallpaperRefreshGeneration) wallpaperImage = image
         }
     }
@@ -1054,19 +1059,25 @@ class MainActivity : ComponentActivity() {
             val packageName = info.activityInfo?.packageName ?: return@forEach
             candidates.putIfAbsent(packageName, info)
         }
-        runCatching {
-            packageManager.getInstalledApplications(PackageManager.GET_META_DATA).forEach { appInfo ->
-                if (candidates.containsKey(appInfo.packageName)) return@forEach
-                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
-                    ?: return@forEach
-                @Suppress("DEPRECATION")
-                val resolved = packageManager.resolveActivity(launchIntent, PackageManager.MATCH_DEFAULT_ONLY)
-                    ?: return@forEach
-                if (resolved.activityInfo?.packageName == appInfo.packageName) {
-                    candidates[appInfo.packageName] = resolved
+        // Only run the expensive full-package fallback if the standard launcher query looks truncated
+        if (candidates.size < 8) {
+            runCatching {
+                packageManager.getInstalledApplications(0).forEach { appInfo ->
+                    if (candidates.containsKey(appInfo.packageName)) return@forEach
+                    val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
+                        ?: return@forEach
+                    @Suppress("DEPRECATION")
+                    val resolved = packageManager.resolveActivity(launchIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                        ?: return@forEach
+                    if (resolved.activityInfo?.packageName == appInfo.packageName) {
+                        candidates[appInfo.packageName] = resolved
+                    }
                 }
             }
         }
+        val customIconsJson = runCatching {
+            JSONObject(getSharedPreferences("wippix_settings", MODE_PRIVATE).getString("custom_icon_uris", "{}") ?: "{}")
+        }.getOrNull()
         return candidates.values.mapNotNull { info ->
             val activityInfo = info.activityInfo ?: return@mapNotNull null
             runCatching {
@@ -1075,7 +1086,7 @@ class MainActivity : ComponentActivity() {
                     packageName = activityInfo.packageName,
                     icon = info.loadIcon(packageManager).toLauncherBitmap(),
                     category = activityInfo.applicationInfo.category,
-                    customIconUri = runCatching { JSONObject(getSharedPreferences("wippix_settings", MODE_PRIVATE).getString("custom_icon_uris", "{}") ?: "{}").optString(activityInfo.packageName).takeIf { it.isNotBlank() } }.getOrNull()
+                    customIconUri = customIconsJson?.optString(activityInfo.packageName)?.takeIf { it.isNotBlank() }
                 )
             }.getOrNull()
         }.distinctBy { it.packageName }
@@ -2528,13 +2539,112 @@ private fun IOSHomeScreen(
         }
     }
 
+    var pendingRemoveApp by remember { mutableStateOf<LauncherApp?>(null) }
+
     fun removeAppFromHome(packageName: String) {
-        hiddenHomeApps = hiddenHomeApps + packageName
-        gridPrefs.edit().putString("home_hidden_apps", hiddenHomeApps.joinToString("|")).apply()
-        onHomeFoldersChanged(homeFolders.mapNotNull { folder ->
-            val remaining = folder.packages - packageName
-            if (remaining.size >= 2) folder.copy(packages = remaining) else null
-        })
+        runCatching {
+            hiddenHomeApps = hiddenHomeApps + packageName
+            gridPrefs.edit().putString("home_hidden_apps", hiddenHomeApps.joinToString("|")).apply()
+            onHomeFoldersChanged(homeFolders.mapNotNull { folder ->
+                val remaining = folder.packages - packageName
+                if (remaining.size >= 2) folder.copy(packages = remaining) else null
+            })
+        }
+    }
+
+    fun uninstallAppSafely(packageName: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            runCatching {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            }.onFailure {
+                Toast.makeText(context, "Couldn't open uninstall screen", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val appToRemove = pendingRemoveApp
+    if (appToRemove != null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { pendingRemoveApp = null }) {
+            LiquidGlassPanel(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp),
+                dockStyle = true,
+                cornerRadiusDp = 26f,
+                tintOverride = Color(0xFF141824),
+                tintAlphaOverride = 0.78f
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Remove \"${appToRemove.label}\"?",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Removing from Home Screen keeps the app in your App Library, or you can uninstall it completely.",
+                        color = Color.White.copy(alpha = 0.74f),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFFFF3B30))
+                            .clickable {
+                                val pkg = appToRemove.packageName
+                                pendingRemoveApp = null
+                                WippixHaptics.reject(view)
+                                uninstallAppSafely(pkg)
+                            }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Delete App (Uninstall)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable {
+                                val pkg = appToRemove.packageName
+                                pendingRemoveApp = null
+                                WippixHaptics.tap(view)
+                                removeAppFromHome(pkg)
+                            }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Remove from Home Screen", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(
+                        "Cancel",
+                        color = Color.White.copy(alpha = 0.68f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable { pendingRemoveApp = null }
+                            .padding(vertical = 6.dp)
+                    )
+                }
+            }
+        }
     }
 
     Box(
@@ -2696,6 +2806,8 @@ private fun IOSHomeScreen(
                             ) {
                                 repeat(gridColumns) { columnIndex ->
                                     val entry = visibleEntries.getOrNull(rowIndex * gridColumns + columnIndex)
+                                    val cellKey = entry?.app?.packageName ?: entry?.folder?.id?.let { "f:$it" } ?: "e:$visiblePage:$rowIndex:$columnIndex"
+                                    androidx.compose.runtime.key(cellKey) {
                                     Box(
                                         Modifier.weight(1f).fillMaxHeight(),
                                         contentAlignment = Alignment.Center
@@ -2728,7 +2840,10 @@ private fun IOSHomeScreen(
                                                 onPosition = { appBounds[app.packageName] = it },
                                                 onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
                                                 onContextMenu = { selectedHomeApp = app },
-                                                onRemoveFromHome = { packageName -> removeAppFromHome(packageName) }
+                                                onRemoveFromHome = { _ ->
+                                                    WippixHaptics.tap(view)
+                                                    pendingRemoveApp = app
+                                                }
                                             )
                                             if (selectedHomeApp?.packageName == app.packageName) {
                                                 HomeAppContextMenu(
@@ -2741,11 +2856,14 @@ private fun IOSHomeScreen(
                                                     },
                                                     onAppInfo = {
                                                         selectedHomeApp = null
-                                                        context.startActivity(
-                                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                                data = Uri.parse("package:${app.packageName}")
-                                                            }
-                                                        )
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                                    data = Uri.parse("package:${app.packageName}")
+                                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                }
+                                                            )
+                                                        }
                                                     },
                                                     onToggleProtection = {
                                                         onAppProtectionChanged(
@@ -2760,11 +2878,12 @@ private fun IOSHomeScreen(
                                                     },
                                                     onRemoveFromHome = {
                                                         selectedHomeApp = null
-                                                        removeAppFromHome(app.packageName)
+                                                        pendingRemoveApp = app
                                                     }
                                                 )
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -2944,9 +3063,12 @@ private fun IOSHomeScreen(
                                             },
                                             onAppInfo = {
                                                 selectedDockApp = null
-                                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                    data = Uri.parse("package:${app.packageName}")
-                                                })
+                                                runCatching {
+                                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                        data = Uri.parse("package:${app.packageName}")
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    })
+                                                }
                                             },
                                             onToggleProtection = {
                                                 onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
@@ -6983,7 +7105,7 @@ private fun SettingsScreen(
                             if (!accessibilityAccessEnabled) {
                                 IOSSettingsGroup {
                                     IOS27NavRow(Icons.Default.Layers, Color(0xFFFF9F0A), "Enable Accessibility Overlay", "Required for in-app swipe") {
-                                        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                                        runCatching { runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                                     }
                                 }
                             }
@@ -7101,28 +7223,28 @@ private fun SettingsScreen(
                             IOS27HeroCard(Icons.Default.VerifiedUser, Color(0xFF007AFF), "Privacy & Permissions", "All notification, media, and weather data stays strictly on your device.")
                             IOSSettingsGroup {
                                 IOSPermissionRow(Icons.Default.NotificationsActive, Color(0xFFFF3B30), "Notifications & Badges", "Live unread badges, Lock Screen & Island", notificationAccessEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.Layers, Color(0xFF1C1C1E), "Accessibility Overlay", "Dynamic Island & Control Centre in apps", accessibilityAccessEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.Bedtime, Color(0xFF5856D6), "Focus & Do Not Disturb", "Toggle Focus modes from Control Centre", notificationPolicyEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.Brightness6, Color(0xFFFF9F0A), "System Brightness", "Adjust screen brightness slider", modifySettingsEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.FlashlightOn, Color(0xFFFFCC00), "Camera & Flashlight", "Quick flashlight toggle", cameraPermissionEnabled) {
-                                    if (cameraPermissionEnabled) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                    if (cameraPermissionEnabled) runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                     else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.LocationOn, Color(0xFF34C759), "Local Weather", "Live city temperature in widgets", locationPermissionEnabled) {
-                                    if (locationPermissionEnabled) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                    if (locationPermissionEnabled) runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                     else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
                                 }
                             }
@@ -9632,7 +9754,7 @@ private fun DynamicIslandSettingsScreen(
                     .background(Color(0xFF0A84FF))
                     .clickable {
                         runCatching {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         }
                     }.padding(horizontal = 13.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -9646,7 +9768,7 @@ private fun DynamicIslandSettingsScreen(
                     .background(Color(0xFF252A35))
                     .clickable {
                         runCatching {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         }
                     }.padding(horizontal = 13.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
