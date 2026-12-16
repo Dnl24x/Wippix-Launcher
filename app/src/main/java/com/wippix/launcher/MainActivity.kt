@@ -2765,7 +2765,7 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(top = editTopInset)
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                // Pre-compose 1 neighbor page so horizontal swipes start at a locked 120fps with zero hitch.
+                // Compose only visible pages to reduce layout and icon-rendering work while swiping.
                 beyondViewportPageCount = 0,
                 flingBehavior = homePagerFling
             ) { visiblePage ->
