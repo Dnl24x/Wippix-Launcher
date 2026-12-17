@@ -2,6 +2,14 @@ name: Build and Publish Wippix Update
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/build-apk.yml'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -9,7 +17,7 @@ on:
       release_notes:
         description: "What changed in this update?"
         required: false
-        default: "Wippix Launcher 0.9.14: Major polish & bugfix pass — fixed Time Machine version sorting (0.9.14 > 0.9.13 > 0.9.124), fixed Clear/Dark/Tinted icons using your Figma iOS 26 PNGs, pinned live Dynamic Island Settings preview, fixed idle Dynamic Island tap (no fake Music player), and added Lock Screen long-press customization."
+        default: ""
         type: string
 
 permissions:
@@ -17,7 +25,7 @@ permissions:
 
 concurrency:
   group: wippix-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -30,6 +38,20 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v5
+
+      - name: Read app version & commit message
+        id: meta
+        run: |
+          APP_VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          if [ -z "$APP_VER" ]; then APP_VER="0.9.18"; fi
+          COMMIT_MSG=$(git log -1 --pretty=%B)
+          echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit_msg<<EOF_MSG"
+            echo "$COMMIT_MSG"
+            echo "EOF_MSG"
+          } >> "$GITHUB_OUTPUT"
+          echo "Detected version: $APP_VER"
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -69,6 +91,7 @@ jobs:
       - name: Build signed debug APK
         env:
           WIPPIX_KEYSTORE_PASSWORD: ${{ secrets.WIPPIX_KEYSTORE_PASSWORD }}
+          WIPPIX_KEYSTORE_ALIAS: ${{ secrets.WIPPIX_KEY_ALIAS }}
           WIPPIX_KEY_ALIAS: ${{ secrets.WIPPIX_KEY_ALIAS }}
           WIPPIX_KEY_PASSWORD: ${{ secrets.WIPPIX_KEY_PASSWORD }}
         run: |
@@ -81,7 +104,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Wippix-Launcher-update
+          name: Wippix-Launcher-${{ steps.meta.outputs.version }}-build-${{ github.run_number }}
           path: Wippix-Launcher.apk
           if-no-files-found: error
           retention-days: 30
@@ -89,10 +112,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.17-build-${{ github.run_number }}
-          name: Wippix Launcher 0.9.17 (build ${{ github.run_number }})
+          tag_name: v${{ steps.meta.outputs.version }}-build-${{ github.run_number }}
+          name: Wippix Launcher ${{ steps.meta.outputs.version }} (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.9.17: Ground-up Apple iOS 27 Settings app (clean inset grouped root + horizontal push sub-pages + iOS 27 Liquid Glass Ultraclear-to-Tinted slider + visual Light/Dark phone picker + Wallpaper pairing preview), classic Apple Lock Screen long-press 3D card carousel switcher (with Focus pill, Customize pill, and + New Wallpaper card), major 120fps engine fix (eliminated 60Hz gyroscope root recompositions & triple stacked full-screen blurs), and eliminated double Dynamic Island when Accessibility overlay is active.' }}
+            ${{ inputs.release_notes || steps.meta.outputs.commit_msg }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}
