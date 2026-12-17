@@ -91,7 +91,7 @@ import kotlin.math.roundToInt
  * Captures uncaught exceptions synchronously into wippix_settings so Daniel can inspect
  * the exact stack trace inside Settings -> Diagnostics instead of guessing why a crash happened.
  */
-object WippixCrashGuard {
+internal object WippixCrashGuard {
     private const val PREFS_NAME = "wippix_settings"
     private const val KEY_CRASH_LOG = "last_crash_log"
     private const val KEY_CRASH_TIME = "last_crash_time"
@@ -275,7 +275,7 @@ private fun buildIOS27TallDigitPath(
  * NEVER distort or fatten when stretched from 1.0x up to 2.55x — matching iOS 26/27 1:1!
  */
 @Composable
-fun IOS27LiquidGlassClock(
+internal fun IOS27LiquidGlassClock(
     timeText: String,
     stretchY: Float = 2.0f,
     weightFraction: Float = 0.42f,
@@ -468,7 +468,7 @@ fun IOS27LiquidGlassClock(
  * Authentic iOS 27 Liquid Glass Morphing Slider.
  */
 @Composable
-fun IOS27LiquidSlider(
+internal fun IOS27LiquidSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -660,7 +660,7 @@ fun IOS27LiquidSlider(
  * iOS MagSafe-style Liquid Glass Charging Ring Burst Animation.
  */
 @Composable
-fun WippixChargingBurstOverlay(
+internal fun WippixChargingBurstOverlay(
     visible: Boolean,
     batteryPct: Int,
     onDismiss: () -> Unit,
@@ -793,7 +793,7 @@ fun WippixChargingBurstOverlay(
  * Pure OLED Black iOS StandBy / CometOS Charging Screen featuring the Uniform-Stroke Stretched Liquid Glass Clock.
  */
 @Composable
-fun WippixStandByChargingScreen(
+internal fun WippixStandByChargingScreen(
     timeLine: String,
     dateLine: String,
     batteryPct: Int,
