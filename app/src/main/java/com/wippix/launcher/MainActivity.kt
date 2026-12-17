@@ -4001,7 +4001,7 @@ private fun rememberWippixWobble(enabled: Boolean, label: String): Float {
     } else 0f
     val angle by animateFloatAsState(
         targetValue = target,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 360f),
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 360f),
         label = "wobble-$label"
     )
     return angle
