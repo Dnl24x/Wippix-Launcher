@@ -1,6 +1,10 @@
 package com.wippix.launcher
 
 import android.content.Context
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -39,13 +43,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,15 +63,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -83,7 +86,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Global Crash Guard for Wippix Launcher 0.9.18.0+.
+ * Global Crash Guard for Wippix Launcher 0.9.18.1+.
  * Captures uncaught exceptions synchronously into wippix_settings so Daniel can inspect
  * the exact stack trace inside Settings -> Diagnostics instead of guessing why a crash happened.
  */
@@ -151,6 +154,183 @@ object WippixCrashGuard {
 }
 
 /**
+ * Authentic iOS 26 / iOS 27 Liquid Glass Stretched Lock Screen Clock.
+ * Renders massive, razor-sharp vertically stretched digits (1.0x to 2.6x) with:
+ * - Translucent refracting glass fill + specular rim bevel in Glass mode (matching iOS 26/27)
+ * - Crisp opaque numerals in Solid mode
+ * - Un-stretched circular Liquid Glass colon dots (so ':' never distorts into tall ovals)
+ * - 5 distinct font families + smooth weight slider (thin wireframe to bold poster)
+ */
+@Composable
+fun IOS27LiquidGlassClock(
+    timeText: String,
+    stretchY: Float = 2.05f,
+    weightFraction: Float = 0.42f,
+    fontStyle: String = "Classic",
+    tintColor: Color = Color(0xFFFFFFFF),
+    opacity: Float = 0.72f,
+    isGlass: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val clampedStretch = stretchY.coerceIn(1.0f, 2.6f)
+    val clampedWeight = weightFraction.coerceIn(0f, 1f)
+    val clampedOpacity = opacity.coerceIn(0.16f, 1.0f)
+    val baseHeightDp = (98f * clampedStretch).dp
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(baseHeightDp)
+    ) {
+        val parts = timeText.split(":")
+        val leftText = parts.getOrNull(0).orEmpty().ifBlank { "9" }
+        val rightText = parts.getOrNull(1).orEmpty().ifBlank { "41" }
+
+        val w = size.width
+        val h = size.height
+        val baseTypeface = when (fontStyle) {
+            "Rounded" -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            "Stencil" -> Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            "Serif", "Editorial" -> Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+            "Condensed", "Tall" -> Typeface.create("sans-serif-condensed-light", Typeface.NORMAL)
+            else -> Typeface.create("sans-serif-light", Typeface.NORMAL)
+        }
+        val finalTypeface = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val weightInt = (200 + (clampedWeight * 650f).roundToInt()).coerceIn(150, 900)
+            Typeface.create(baseTypeface, weightInt, false)
+        } else {
+            if (clampedWeight > 0.55f) Typeface.create(baseTypeface, Typeface.BOLD) else baseTypeface
+        }
+
+        // Compute un-stretched text size so digits fill ~82% of screen width cleanly
+        val probePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = finalTypeface
+            textSize = 100f
+            letterSpacing = -0.05f
+        }
+        val colonGapRatio = 0.24f
+        val leftW100 = probePaint.measureText(leftText)
+        val rightW100 = probePaint.measureText(rightText)
+        val totalW100 = (leftW100 + rightW100 + 100f * colonGapRatio).coerceAtLeast(1f)
+        val maxAllowedW = w * 0.86f
+        val maxAllowedH = (h / clampedStretch) * 0.94f
+        val textSizePx = minOf((maxAllowedW / totalW100) * 100f, maxAllowedH * 1.18f).coerceAtLeast(44f)
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = finalTypeface
+            textSize = textSizePx
+            letterSpacing = -0.05f
+            style = Paint.Style.FILL
+        }
+
+        val leftW = fillPaint.measureText(leftText)
+        val rightW = fillPaint.measureText(rightText)
+        val colonGap = textSizePx * colonGapRatio
+        val totalW = leftW + colonGap + rightW
+        val startX = (w - totalW) / 2f
+        val fm = fillPaint.fontMetrics
+        val glyphHeight = (-fm.ascent + fm.descent * 0.15f).coerceAtLeast(1f)
+        val unstretchedCenterY = h / (2f * clampedStretch)
+        val baselineY = unstretchedCenterY + (glyphHeight * 0.38f)
+
+        val baseArgb = tintColor.toArgb()
+        val r = android.graphics.Color.red(baseArgb)
+        val g = android.graphics.Color.green(baseArgb)
+        val b = android.graphics.Color.blue(baseArgb)
+
+        fun argb(alphaF: Float, rr: Int = r, gg: Int = g, bb: Int = b): Int =
+            android.graphics.Color.argb((alphaF.coerceIn(0f, 1f) * 255f).roundToInt(), rr, gg, bb)
+
+        val topY = baselineY - glyphHeight
+        val botY = baselineY
+
+        drawIntoCanvas { canvas ->
+            val nc = canvas.nativeCanvas
+
+            // 1. Draw vertically stretched digits (hours + minutes)
+            nc.save()
+            nc.scale(1f, clampedStretch, w / 2f, 0f)
+
+            if (isGlass) {
+                // Soft ambient shadow behind glass numerals
+                val shadowPaint = Paint(fillPaint).apply {
+                    color = argb(0.26f, 0, 0, 0)
+                    setShadowLayer(textSizePx * 0.08f, 0f, textSizePx * 0.03f, argb(0.45f, 0, 0, 0))
+                }
+                nc.drawText(leftText, startX, baselineY, shadowPaint)
+                nc.drawText(rightText, startX + leftW + colonGap, baselineY, shadowPaint)
+
+                // Translucent refracting Liquid Glass interior fill
+                fillPaint.shader = LinearGradient(
+                    0f, topY, 0f, botY,
+                    intArrayOf(
+                        argb(0.44f * clampedOpacity + 0.14f, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2),
+                        argb(0.18f * clampedOpacity + 0.05f, r, g, b),
+                        argb(0.32f * clampedOpacity + 0.10f, r, g, b),
+                        argb(0.48f * clampedOpacity + 0.12f, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2)
+                    ),
+                    floatArrayOf(0f, 0.42f, 0.78f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                nc.drawText(leftText, startX, baselineY, fillPaint)
+                nc.drawText(rightText, startX + leftW + colonGap, baselineY, fillPaint)
+
+                // Razor-sharp Liquid Glass specular rim bevel stroke
+                val rimStroke = Paint(fillPaint).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (textSizePx * 0.024f).coerceIn(2.2f, 5.2f)
+                    strokeJoin = Paint.Join.ROUND
+                    shader = LinearGradient(
+                        0f, topY, 0f, botY,
+                        intArrayOf(
+                            argb(0.92f * clampedOpacity + 0.08f, 255, 255, 255),
+                            argb(0.42f * clampedOpacity + 0.12f, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2),
+                            argb(0.28f * clampedOpacity + 0.08f, r, g, b),
+                            argb(0.78f * clampedOpacity + 0.12f, 255, 255, 255)
+                        ),
+                        floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                nc.drawText(leftText, startX, baselineY, rimStroke)
+                nc.drawText(rightText, startX + leftW + colonGap, baselineY, rimStroke)
+            } else {
+                // Solid crisp mode
+                fillPaint.shader = null
+                fillPaint.color = argb(clampedOpacity, r, g, b)
+                fillPaint.setShadowLayer(textSizePx * 0.05f, 0f, textSizePx * 0.02f, argb(0.35f, 0, 0, 0))
+                nc.drawText(leftText, startX, baselineY, fillPaint)
+                nc.drawText(rightText, startX + leftW + colonGap, baselineY, fillPaint)
+            }
+            nc.restore()
+
+            // 2. Draw perfectly circular (un-stretched!) Liquid Glass colon dots ':'
+            val colonCenterX = startX + leftW + colonGap / 2f
+            val dotRadius = (textSizePx * (0.052f + clampedWeight * 0.022f)).coerceIn(5.5f, 13.5f)
+            val stretchedCenterY = (baselineY - glyphHeight * 0.36f) * clampedStretch
+            val dotOffset = (glyphHeight * 0.20f * clampedStretch).coerceIn(dotRadius * 2.4f, h * 0.24f)
+            val dotYs = listOf(stretchedCenterY - dotOffset, stretchedCenterY + dotOffset)
+
+            val dotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = if (isGlass) argb(0.34f * clampedOpacity + 0.12f, r, g, b) else argb(clampedOpacity, r, g, b)
+            }
+            val dotRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.4f
+                color = argb(0.88f * clampedOpacity + 0.10f, 255, 255, 255)
+            }
+            dotYs.forEach { dy ->
+                nc.drawCircle(colonCenterX, dy, dotRadius, dotFill)
+                if (isGlass) {
+                    nc.drawCircle(colonCenterX, dy, dotRadius, dotRim)
+                }
+            }
+        }
+    }
+}
+
+/**
  * Authentic iOS 27 Liquid Glass Morphing Slider.
  * At rest, displays a sleek iOS pill thumb. The instant you press or drag, the thumb springs
  * into a translucent, specular-rimmed Liquid Glass droplet capsule that refracts the track beneath it.
@@ -174,7 +354,6 @@ fun IOS27LiquidSlider(
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
 
-    // Spring-animated Liquid Glass droplet morph on touch/drag
     val thumbWidth by animateDpAsState(
         targetValue = if (isDragging) 42.dp else 28.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -248,7 +427,6 @@ fun IOS27LiquidSlider(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        // Track bar
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -272,7 +450,6 @@ fun IOS27LiquidSlider(
                 size = Size(activeW, size.height),
                 cornerRadius = CornerRadius(r, r)
             )
-            // Subtle specular highlight along top of track when dragging
             if (glassMorph > 0.05f) {
                 drawRoundRect(
                     color = Color.White.copy(alpha = 0.30f * glassMorph),
@@ -283,7 +460,6 @@ fun IOS27LiquidSlider(
             }
         }
 
-        // Liquid Glass Droplet Thumb
         val thumbWPx = with(density) { thumbWidth.toPx() }
         val usableW = (trackWidthPx - thumbWPx).coerceAtLeast(0f)
         val thumbOffsetX = (usableW * fraction).roundToInt()
@@ -302,7 +478,6 @@ fun IOS27LiquidSlider(
                 .clip(CircleShape)
                 .background(
                     if (glassMorph > 0.15f) {
-                        // Active Liquid Glass droplet: crystal-clear refracting core with bright top & cool bottom rim
                         Brush.verticalGradient(
                             0f to Color.White.copy(alpha = 0.82f - 0.32f * glassMorph),
                             0.45f to Color.White.copy(alpha = 0.24f),
@@ -326,7 +501,6 @@ fun IOS27LiquidSlider(
                     shape = CircleShape
                 )
         ) {
-            // Top-left liquid caustic specular glint visible while morphing
             if (glassMorph > 0.1f) {
                 Box(
                     modifier = Modifier
@@ -352,8 +526,6 @@ fun IOS27LiquidSlider(
 
 /**
  * iOS MagSafe-style Liquid Glass Charging Ring Burst Animation.
- * Pops in with spring bounce when the charger is connected, shows animated green ring + live %,
- * and fades out cleanly after a few seconds or on tap.
  */
 @Composable
 fun WippixChargingBurstOverlay(
@@ -400,7 +572,6 @@ fun WippixChargingBurstOverlay(
                     modifier = Modifier.size(196.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Ambient emerald radial bloom
                     Box(
                         modifier = Modifier
                             .size(196.dp)
@@ -417,7 +588,6 @@ fun WippixChargingBurstOverlay(
                                 CircleShape
                             )
                     )
-                    // Frosted obsidian disc
                     Box(
                         modifier = Modifier
                             .size(152.dp)
@@ -425,7 +595,6 @@ fun WippixChargingBurstOverlay(
                             .background(Color(0xD80A0F0D))
                             .border(1.dp, Color(0x38FFFFFF), CircleShape)
                     )
-                    // Glowing green Liquid Glass progress ring
                     Canvas(modifier = Modifier.size(156.dp)) {
                         val strokeW = 10.dp.toPx()
                         val inset = strokeW / 2f
@@ -453,7 +622,6 @@ fun WippixChargingBurstOverlay(
                             style = Stroke(width = strokeW, cap = StrokeCap.Round)
                         )
                     }
-                    // Center bolt + percentage
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             imageVector = Icons.Default.Bolt,
@@ -490,17 +658,16 @@ fun WippixChargingBurstOverlay(
 }
 
 /**
- * Pure OLED Black iOS StandBy / CometOS Charging Screen.
- * Shown while charging on Lock Screen (when enabled): giant glowing stretched time,
- * date, live emerald battery arc ring, and tap/swipe up to wake back to Lock Screen.
+ * Pure OLED Black iOS StandBy / CometOS Charging Screen featuring the Stretched Liquid Glass Clock.
  */
 @Composable
 fun WippixStandByChargingScreen(
     timeLine: String,
     dateLine: String,
     batteryPct: Int,
-    clockStretchY: Float = 1.35f,
+    clockStretchY: Float = 2.0f,
     clockFontFamily: FontFamily = FontFamily.SansSerif,
+    clockFontStyle: String = "Classic",
     onWake: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -511,7 +678,6 @@ fun WippixStandByChargingScreen(
         animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "standby-ambient"
     )
-    val clampedStretch = clockStretchY.coerceIn(1f, 1.85f)
 
     Box(
         modifier = modifier
@@ -531,7 +697,6 @@ fun WippixStandByChargingScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Subtle OLED-safe emerald charging aura at bottom center
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -550,47 +715,34 @@ fun WippixStandByChargingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .padding(horizontal = 20.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top date & charging status
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 24.dp)
+                modifier = Modifier.padding(top = 18.dp)
             ) {
                 Text(
                     text = dateLine.uppercase(Locale.getDefault()),
-                    color = Color(0xAAFFFFFF),
+                    color = Color(0xBBFFFFFF),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 2.sp
                 )
-                // Giant stretched glowing OLED clock
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = timeLine,
-                    color = Color(0xF5FFFFFF),
-                    fontSize = 92.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = clockFontFamily,
-                    letterSpacing = (-4).sp,
-                    lineHeight = 96.sp,
-                    style = TextStyle(
-                        shadow = Shadow(
-                            color = Color(0x6630D158),
-                            offset = Offset(0f, 0f),
-                            blurRadius = 24f
-                        )
-                    ),
-                    modifier = Modifier.graphicsLayer {
-                        scaleY = clampedStretch
-                    }
+                Spacer(Modifier.height(6.dp))
+                IOS27LiquidGlassClock(
+                    timeText = timeLine,
+                    stretchY = clockStretchY.coerceIn(1.25f, 2.35f),
+                    weightFraction = 0.42f,
+                    fontStyle = clockFontStyle,
+                    tintColor = Color(0xFFE0FFE8),
+                    opacity = 0.82f,
+                    isGlass = true
                 )
             }
 
-            // Center-bottom emerald battery arc ring
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
