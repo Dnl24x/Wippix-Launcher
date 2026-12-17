@@ -1,46 +1,63 @@
 package com.wippix.launcher
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.os.BatteryManager
-import android.provider.AlarmClock
-import android.provider.MediaStore
-import android.provider.Settings
 import android.widget.Toast
-import org.json.JSONArray
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,16 +68,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -68,8 +93,40 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class LockNotificationItem(val app: String, val title: String, val text: String, val packageName: String)
+data class LockNotificationItem(
+    val app: String,
+    val title: String,
+    val text: String,
+    val packageName: String
+)
 
+private data class MeshColorOption(
+    val id: String,
+    val label: String,
+    val color: Color
+)
+
+private val MESH_PALETTE = listOf(
+    MeshColorOption("red", "Red", Color(0xFFFF3B30)),
+    MeshColorOption("orange", "Orange", Color(0xFFFF9500)),
+    MeshColorOption("amber", "Gold", Color(0xFFFFCC00)),
+    MeshColorOption("emerald", "Emerald", Color(0xFF34C759)),
+    MeshColorOption("teal", "Teal", Color(0xFF00C7BE)),
+    MeshColorOption("cyan", "Cyan", Color(0xFF32ADE6)),
+    MeshColorOption("blue", "Ocean", Color(0xFF007AFF)),
+    MeshColorOption("indigo", "Indigo", Color(0xFF5856D6)),
+    MeshColorOption("violet", "Violet", Color(0xFFAF52DE)),
+    MeshColorOption("pink", "Magenta", Color(0xFFFF2D55))
+)
+
+/**
+ * Full-screen interactive iOS 26 / iOS 27 Lock Screen Studio:
+ * - Wallpaper Switcher Carousel + "+" Add New Lock Screen card
+ * - Custom Multi-Color Mesh Gradient Wallpaper (toggle multiple colors on/off live, deselect red, etc.)
+ * - Tap-to-edit Clock Sheet (Font, Glass/Solid, Opacity slider down to 15% translucent glass, Color)
+ * - Draggable bottom-right corner handle on the clock to stretch it into the giant iOS 26 tall clock
+ * - "Add" -> "Set as Wallpaper Pair" confirmation sheet
+ */
 @Composable
 internal fun LockScreenCustomizer(
     wallpaper: ImageBitmap?,
@@ -77,533 +134,488 @@ internal fun LockScreenCustomizer(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+
+    // Persisted lock screen state
     var clockStyle by remember { mutableStateOf(prefs.getString("lock_clock_style", "Classic") ?: "Classic") }
-    var clockHeight by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_height", 1f).coerceIn(0.75f, 1.35f)) }
-    var clockSize by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_size", 1f).coerceIn(0.8f, 1.3f)) }
     var clockColorName by remember { mutableStateOf(prefs.getString("lock_clock_color", "White") ?: "White") }
     var glassClock by remember { mutableStateOf(prefs.getBoolean("lock_clock_glass", true)) }
-    var showWidgets by remember { mutableStateOf(prefs.getBoolean("lock_widgets_enabled", false)) }
-    var selectedWidgets by remember {
-        mutableStateOf(prefs.getStringSet("lock_widgets_selected", setOf("Weather", "Calendar"))?.toSet()
-            ?: setOf("Weather", "Calendar"))
+    var clockOpacity by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_opacity", 0.22f).coerceIn(0.10f, 1f)) }
+    var clockStretch by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_height", 1.0f).coerceIn(0.85f, 2.35f)) }
+    var clockSize by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_size", 1.0f).coerceIn(0.85f, 1.30f)) }
+
+    var useCustomMesh by remember { mutableStateOf(prefs.getBoolean("lock_use_custom_color", true)) }
+    var selectedMeshIds by remember {
+        val saved = prefs.getString("lock_custom_colors", "cyan,blue,indigo,violet")
+            .orEmpty().split(",").filter { it.isNotBlank() }.toSet()
+        mutableStateOf(if (saved.isEmpty()) setOf("cyan", "blue", "indigo", "violet") else saved)
     }
-    var showShortcuts by remember { mutableStateOf(prefs.getBoolean("lock_shortcuts_enabled", true)) }
-    var showNotifications by remember { mutableStateOf(prefs.getBoolean("lock_notifications_enabled", true)) }
-    var notificationStyle by remember { mutableStateOf(prefs.getString("lock_notification_style", "Stack") ?: "Stack") }
+
+    var showWidgets by remember { mutableStateOf(prefs.getBoolean("lock_widgets_enabled", true)) }
+    var selectedWidgets by remember {
+        mutableStateOf(
+            prefs.getStringSet("lock_widgets_selected", setOf("Weather", "Calendar"))?.toSet()
+                ?: setOf("Weather", "Calendar")
+        )
+    }
     var leftShortcut by remember { mutableStateOf(prefs.getString("lock_left_shortcut", "Flashlight") ?: "Flashlight") }
     var rightShortcut by remember { mutableStateOf(prefs.getString("lock_right_shortcut", "Camera") ?: "Camera") }
-    var showFullPreview by remember { mutableStateOf(false) }
+
+    // Editor UI modes: false = Live Fullscreen Editor, true = Switcher Carousel with "+" card
+    var inSwitcherMode by remember { mutableStateOf(false) }
+    // Active bottom sheet: null | "clock" | "colors" | "widgets" | "apply"
+    var activeSheet by remember { mutableStateOf<String?>(null) }
+
     var currentTime by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
     var currentDate by remember { mutableStateOf(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())) }
-    var batteryPercent by remember { mutableStateOf(0) }
-    var realNotifications by remember { mutableStateOf(emptyList<LockNotificationItem>()) }
-    var notificationAccessEnabled by remember { mutableStateOf(false) }
+    var batteryPercent by remember { mutableStateOf(86) }
 
     LaunchedEffect(Unit) {
         while (true) {
             val now = Date()
             currentTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
             currentDate = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now)
-            val battery = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-            batteryPercent = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
-            val enabledListeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
-            notificationAccessEnabled = enabledListeners.contains(
-                ComponentName(context, WippixNotificationListenerService::class.java).flattenToString()
-            )
-            val history = runCatching { JSONArray(prefs.getString("notification_history", "[]")) }.getOrDefault(JSONArray())
-            realNotifications = (0 until history.length()).mapNotNull { index ->
-                val item = history.optJSONObject(index) ?: return@mapNotNull null
-                val title = item.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                LockNotificationItem(
-                    app = item.optString("app", "Notification"),
-                    title = title,
-                    text = item.optString("text"),
-                    packageName = item.optString("package")
-                )
-            }.takeLast(30).reversed()
-            delay(1500)
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            batteryPercent = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 86
+            delay(5000)
         }
     }
 
-    val date = currentDate
     val clockColor = when (clockColorName) {
         "Ice" -> Color(0xFFD7EEFF)
         "Violet" -> Color(0xFFE3D8FF)
         "Mint" -> Color(0xFFD2F8E8)
         "Amber" -> Color(0xFFFFE8C2)
+        "Rose" -> Color(0xFFFFD1E3)
+        "Cyan" -> Color(0xFFB8F2FF)
         else -> Color.White
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(13.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LiquidGlassPanel(
-                    Modifier.size(38.dp).clickable(onClick = onBack),
-                    CircleShape, dockStyle = true
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("‹", color = Color.White, fontSize = 27.sp)
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("WIPPIX", color = Color(0xDDEEF2F8), fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Text("Lock Screen", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            LockScreenFace(
-                wallpaper = wallpaper, time = currentTime, date = date, clockStyle = clockStyle,
-                clockSize = clockSize, clockHeight = clockHeight, clockColor = clockColor,
-                glassClock = glassClock, showWidgets = showWidgets, selectedWidgets = selectedWidgets,
-                batteryPercent = batteryPercent, notifications = realNotifications,
-                showShortcuts = showShortcuts, showNotifications = showNotifications,
-                notificationStyle = notificationStyle, leftShortcut = leftShortcut,
-                rightShortcut = rightShortcut, modifier = Modifier.fillMaxWidth().height(430.dp)
-                    .clip(RoundedCornerShape(28.dp))
-            )
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LockActionButton("Preview Lock Screen", Modifier.weight(1f)) { showFullPreview = true }
-                LockActionButton("Choose Photo", Modifier.weight(1f), onClick = onPickWallpaper)
-            }
-
-            LockSectionTitle("CLOCK")
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                listOf("Classic", "Rounded", "Serif", "Thin", "Bold").forEach { style ->
-                    LockChoice(style, clockStyle == style, Modifier.weight(1f)) {
-                        clockStyle = style
-                        prefs.edit().putString("lock_clock_style", style).apply()
-                    }
-                }
-            }
-            LockSlider("Clock size", clockSize, 0.8f..1.3f) {
-                clockSize = it
-                prefs.edit().putFloat("lock_clock_size", it).apply()
-            }
-            LockSlider("Clock height", clockHeight, 0.75f..1.35f) {
-                clockHeight = it
-                prefs.edit().putFloat("lock_clock_height", it).apply()
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("Colour", color = Color.White, fontSize = 13.sp)
-                listOf("White", "Ice", "Violet", "Mint", "Amber").forEach { name ->
-                    val color = when (name) {
-                        "Ice" -> Color(0xFFD7EEFF)
-                        "Violet" -> Color(0xFFE3D8FF)
-                        "Mint" -> Color(0xFFD2F8E8)
-                        "Amber" -> Color(0xFFFFE8C2)
-                        else -> Color.White
-                    }
-                    Box(Modifier.size(27.dp).clip(CircleShape).background(color)
-                        .then(if (clockColorName == name) Modifier.border(2.dp, Color(0xFF4C9CFF), CircleShape) else Modifier)
-                        .clickable {
-                            clockColorName = name
-                            prefs.edit().putString("lock_clock_color", name).apply()
-                        })
-                }
-            }
-            LockToggle("Liquid Glass clock", "Subtle translucent glass behind the time", glassClock) {
-                glassClock = it
-                prefs.edit().putBoolean("lock_clock_glass", it).apply()
-            }
-
-            LockSectionTitle("WIDGETS")
-            LockToggle("Show widgets", "Display compact information beneath the clock", showWidgets) {
-                showWidgets = it
-                prefs.edit().putBoolean("lock_widgets_enabled", it).apply()
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                listOf("Weather", "Calendar", "Battery", "Activity").forEach { widget ->
-                    LockChoice(widget, widget in selectedWidgets, Modifier.weight(1f)) {
-                        selectedWidgets = if (widget in selectedWidgets) selectedWidgets - widget else selectedWidgets + widget
-                        prefs.edit().putStringSet("lock_widgets_selected", selectedWidgets).apply()
-                    }
-                }
-            }
-
-            LockSectionTitle("NOTIFICATIONS")
-            if (!notificationAccessEnabled) {
-                LockActionButton("Enable Notification Access", Modifier.fillMaxWidth()) {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                }
-            }
-            LockToggle("Show notification preview", "Display real notifications when Wippix notification access is enabled", showNotifications) {
-                showNotifications = it
-                prefs.edit().putBoolean("lock_notifications_enabled", it).apply()
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Stack", "List", "Count").forEach { style ->
-                    LockChoice(style, notificationStyle == style, Modifier.weight(1f)) {
-                        notificationStyle = style
-                        prefs.edit().putString("lock_notification_style", style).apply()
-                    }
-                }
-            }
-
-            LockSectionTitle("BOTTOM CONTROLS")
-            LockToggle("Show quick controls", "Choose which controls appear in the bottom corners", showShortcuts) {
-                showShortcuts = it
-                prefs.edit().putBoolean("lock_shortcuts_enabled", it).apply()
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LockCycleChoice("Left", leftShortcut, Modifier.weight(1f)) {
-                    leftShortcut = nextShortcut(leftShortcut)
-                    prefs.edit().putString("lock_left_shortcut", leftShortcut).apply()
-                }
-                LockCycleChoice("Right", rightShortcut, Modifier.weight(1f)) {
-                    rightShortcut = nextShortcut(rightShortcut)
-                    prefs.edit().putString("lock_right_shortcut", rightShortcut).apply()
-                }
-            }
-
-            Text("Wippix lock-screen preview and customization. Android still controls the secure device lock screen; this screen does not replace your PIN or fingerprint lock.",
-                color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 15.sp)
-        }
-
-        if (showFullPreview) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black)
-                    .pointerInput(Unit) {
-                        var dragDistance = 0f
-                        detectVerticalDragGestures(
-                            onVerticalDrag = { _, amount -> dragDistance += amount },
-                            onDragEnd = {
-                                if (dragDistance < -85f) showFullPreview = false
-                                dragDistance = 0f
-                            },
-                            onDragCancel = { dragDistance = 0f }
-                        )
-                    }
-            ) {
-                LockScreenFace(
-                    wallpaper = wallpaper, time = currentTime, date = date, clockStyle = clockStyle,
-                    clockSize = clockSize, clockHeight = clockHeight, clockColor = clockColor,
-                    glassClock = glassClock, showWidgets = showWidgets, selectedWidgets = selectedWidgets,
-                    batteryPercent = batteryPercent, notifications = realNotifications,
-                    showShortcuts = showShortcuts, showNotifications = showNotifications,
-                    notificationStyle = notificationStyle, leftShortcut = leftShortcut,
-                    rightShortcut = rightShortcut, modifier = Modifier.fillMaxSize(), fullScreen = true
-                )
-                Text("Swipe up to return", modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = 25.dp).clip(RoundedCornerShape(30.dp))
-                    .background(Color(0x33202020)).padding(horizontal = 18.dp, vertical = 9.dp)
-                    .clickable { showFullPreview = false },
-                    color = Color.White, fontSize = 12.sp)
-                Text("×", modifier = Modifier.align(Alignment.TopEnd).padding(20.dp)
-                    .size(36.dp).clip(CircleShape).background(Color(0x33000000))
-                    .clickable { showFullPreview = false }, color = Color.White,
-                    fontSize = 25.sp, textAlign = TextAlign.Center)
-            }
-        }
+    val activeMeshColors = remember(selectedMeshIds) {
+        val picked = MESH_PALETTE.filter { it.id in selectedMeshIds }.map { it.color }
+        if (picked.isEmpty()) listOf(Color(0xFF007AFF), Color(0xFF5856D6)) else picked
     }
-}
 
-@Composable
-private fun LockScreenFace(
-    wallpaper: ImageBitmap?,
-    time: String,
-    date: String,
-    clockStyle: String,
-    clockSize: Float,
-    clockHeight: Float,
-    clockColor: Color,
-    glassClock: Boolean,
-    showWidgets: Boolean,
-    selectedWidgets: Set<String>,
-    batteryPercent: Int,
-    notifications: List<LockNotificationItem>,
-    showShortcuts: Boolean,
-    showNotifications: Boolean,
-    notificationStyle: String,
-    leftShortcut: String,
-    rightShortcut: String,
-    modifier: Modifier,
-    fullScreen: Boolean = false
-) {
-    Box(modifier.border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(if (fullScreen) 0.dp else 28.dp))) {
-        if (wallpaper != null) {
-            Image(wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop)
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-                listOf(Color(0xFF426B99), Color(0xFF101B2C), Color(0xFF293F5D))
-            )))
-        }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            listOf(Color(0x22000000), Color(0x08000000), Color(0x66000000))
-        )))
-        Column(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .padding(horizontal = 22.dp).padding(top = if (fullScreen) 86.dp else 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (fullScreen) 8.dp else 4.dp)
-        ) {
-            Text("◈", color = Color(0xDDEEF2F8), fontSize = if (fullScreen) 19.sp else 13.sp)
-            Text(date, color = clockColor.copy(alpha = 0.94f),
-                fontSize = if (fullScreen) 17.sp else 12.sp, fontWeight = FontWeight.Medium)
-            if (glassClock) {
-                LiquidGlassPanel(
-                    Modifier.width(if (fullScreen) 300.dp else 260.dp)
-                        .height((if (fullScreen) 132 else 90).dp * clockHeight),
-                    RoundedCornerShape(26.dp), dockStyle = true
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(time, color = clockColor,
-                            fontSize = ((if (fullScreen) 100f else 67f) * clockSize).sp,
-                            fontWeight = when (clockStyle) {
-                                "Thin" -> FontWeight.Light
-                                "Bold" -> FontWeight.Bold
-                                else -> FontWeight.Normal
-                            },
-                            fontFamily = when (clockStyle) {
-                                "Serif" -> FontFamily.Serif
-                                "Rounded" -> FontFamily.SansSerif
-                                else -> FontFamily.Default
-                            },
-                            letterSpacing = (-3).sp, maxLines = 1)
-                    }
-                }
+    fun saveAllSettings(applyPair: Boolean) {
+        prefs.edit()
+            .putString("lock_clock_style", clockStyle)
+            .putString("lock_clock_color", clockColorName)
+            .putBoolean("lock_clock_glass", glassClock)
+            .putFloat("lock_clock_opacity", clockOpacity)
+            .putFloat("lock_clock_height", clockStretch)
+            .putFloat("lock_clock_size", clockSize)
+            .putBoolean("lock_use_custom_color", useCustomMesh)
+            .putString("lock_custom_colors", selectedMeshIds.joinToString(","))
+            .putBoolean("lock_widgets_enabled", showWidgets)
+            .putStringSet("lock_widgets_selected", selectedWidgets)
+            .putString("lock_left_shortcut", leftShortcut)
+            .putString("lock_right_shortcut", rightShortcut)
+            .putBoolean("lock_wallpaper_pair_applied", applyPair)
+            .apply()
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF05070E))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { activeSheet = null }
+            )
+    ) {
+        AnimatedContent(
+            targetState = inSwitcherMode,
+            transitionSpec = {
+                (fadeIn(tween(240)) + scaleIn(initialScale = 0.94f, animationSpec = WippixSprings.sheet())) togetherWith
+                    (fadeOut(tween(180)) + scaleOut(targetScale = 0.94f))
+            },
+            label = "lock-switcher-transition"
+        ) { switcher ->
+            if (switcher) {
+                // iOS Lock Screen Switcher Carousel with "+" Add New Card
+                LockScreenSwitcherGallery(
+                    wallpaper = wallpaper,
+                    time = currentTime,
+                    date = currentDate,
+                    activeMeshColors = activeMeshColors,
+                    useCustomMesh = useCustomMesh,
+                    clockStyle = clockStyle,
+                    clockColor = clockColor,
+                    clockOpacity = clockOpacity,
+                    clockStretch = clockStretch,
+                    onSelectPreset = { colors, stretch, opacity, useMesh ->
+                        WippixHaptics.tap(view)
+                        useCustomMesh = useMesh
+                        if (colors.isNotEmpty()) selectedMeshIds = colors
+                        clockStretch = stretch
+                        clockOpacity = opacity
+                        inSwitcherMode = false
+                    },
+                    onAddNew = {
+                        WippixHaptics.confirm(view)
+                        useCustomMesh = true
+                        selectedMeshIds = setOf("cyan", "blue", "indigo", "violet")
+                        clockOpacity = 0.15f
+                        clockStretch = 1.65f
+                        inSwitcherMode = false
+                        activeSheet = "colors"
+                    },
+                    onClose = { inSwitcherMode = false }
+                )
             } else {
-                Box(Modifier.width(if (fullScreen) 300.dp else 260.dp)
-                    .height((if (fullScreen) 132 else 90).dp * clockHeight),
-                    contentAlignment = Alignment.Center) {
-                    Text(time, color = clockColor,
-                        fontSize = ((if (fullScreen) 100f else 67f) * clockSize).sp,
-                        fontWeight = when (clockStyle) {
-                            "Thin" -> FontWeight.Light
-                            "Bold" -> FontWeight.Bold
-                            else -> FontWeight.Normal
-                        },
-                        fontFamily = when (clockStyle) {
-                            "Serif" -> FontFamily.Serif
-                            "Rounded" -> FontFamily.SansSerif
-                            else -> FontFamily.Default
-                        },
-                        letterSpacing = (-3).sp, maxLines = 1)
-                }
-            }
-            if (showWidgets && selectedWidgets.isNotEmpty()) {
-                val orderedWidgets = listOf("Weather", "Calendar", "Battery", "Activity")
-                    .filter { it in selectedWidgets }
-                val visibleWidgets = orderedWidgets.take(if (fullScreen) 3 else 2)
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    visibleWidgets.forEach { widget ->
-                        LockWidgetChip(if (widget == "Battery") "Battery $batteryPercent%" else widget, fullScreen)
-                    }
-                    val hiddenWidgetCount = orderedWidgets.size - visibleWidgets.size
-                    if (hiddenWidgetCount > 0) {
-                        Text("+$hiddenWidgetCount", color = Color.White,
-                            fontSize = if (fullScreen) 12.sp else 9.sp)
-                    }
-                }
-            }
-            if (showNotifications) {
-                val notificationGroups = notifications.groupBy { item ->
-                    item.packageName.ifBlank { item.app }
-                }.values.toList()
-                var expandedGroups by remember { mutableStateOf(emptySet<String>()) }
-                Column(
-                    Modifier.fillMaxWidth().padding(top = if (fullScreen) 18.dp else 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (notifications.isEmpty()) {
-                        LockNotificationCard("No notifications", "New notifications will appear here", fullScreen)
-                    } else if (notificationStyle == "Count") {
-                        LockNotificationCard(
-                            "${notifications.size} notifications",
-                            "From ${notificationGroups.size} apps",
-                            fullScreen
-                        )
-                    } else {
-                        val visibleGroupLimit = if (fullScreen) 5 else 2
-                        val visibleGroups = notificationGroups.take(visibleGroupLimit)
-                        visibleGroups.forEach { group ->
-                            val appName = group.first().app
-                            val groupKey = group.first().packageName.ifBlank { appName }
-                            LockNotificationGroupCard(
-                                appName = appName,
-                                notifications = group,
-                                expanded = groupKey in expandedGroups,
-                                stacked = notificationStyle == "Stack",
-                                maxExpandedItems = if (fullScreen) 6 else 2,
-                                fullScreen = fullScreen,
-                                onToggle = {
-                                    expandedGroups = if (groupKey in expandedGroups) {
-                                        expandedGroups - groupKey
-                                    } else {
-                                        expandedGroups + groupKey
+                // Live Full-Screen Lock Screen Editor
+                Box(Modifier.fillMaxSize()) {
+                    // 1. Live Wallpaper / Custom Multi-Color Mesh Backdrop
+                    LockWallpaperBackdrop(
+                        wallpaper = wallpaper,
+                        useCustomMesh = useCustomMesh,
+                        meshColors = activeMeshColors
+                    )
+
+                    // 2. Top Bar: Cancel | Gallery Switcher | Add
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassActionPill(text = "Cancel") {
+                            WippixHaptics.tick(view)
+                            onBack()
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.34f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                    .clickable {
+                                        WippixHaptics.tap(view)
+                                        activeSheet = null
+                                        inSwitcherMode = true
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ViewCarousel,
+                                    contentDescription = "Lock Screen Gallery",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF0A84FF))
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                    .clickable {
+                                        WippixHaptics.confirm(view)
+                                        activeSheet = "apply"
                                     }
-                                }
+                                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Add", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // 3. Center-Top Interactive Lock Screen Clock + Drag-to-Stretch Corner Handle
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(top = 64.dp, start = 22.dp, end = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = currentDate,
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-                        val hiddenNotificationCount = notifications.size - visibleGroups.sumOf { it.size }
-                        if (hiddenNotificationCount > 0) {
-                            Text("$hiddenNotificationCount more notifications in Notification Centre",
-                                color = Color(0xDDEEF2F8), fontSize = if (fullScreen) 11.sp else 9.sp,
-                                modifier = Modifier.padding(start = 4.dp))
-                        }
-                    }
-                }
-            }
-        }
-        if (showShortcuts) {
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = 25.dp, vertical = if (fullScreen) 48.dp else 15.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                LockShortcut(leftShortcut, fullScreen)
-                LockShortcut(rightShortcut, fullScreen)
-            }
-        }
-        if (fullScreen) {
-            Text("Swipe up to unlock", modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp), color = Color(0xDDEEF2F8), fontSize = 11.sp)
-        }
-    }
-}
 
-private fun nextShortcut(current: String): String {
-    val options = listOf("Flashlight", "Camera", "Timer", "Voice Memos")
-    return options[(options.indexOf(current).coerceAtLeast(0) + 1) % options.size]
-}
+                        Spacer(Modifier.height(10.dp))
 
-@Composable
-private fun LockSectionTitle(label: String) {
-    Text(label, color = Color(0xDDEEF2F8), fontSize = 10.sp,
-        fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-}
+                        // Interactive Clock Bounding Box with Bottom-Right Corner Stretch Handle
+                        val animatedStretch by animateFloatAsState(
+                            targetValue = clockStretch,
+                            animationSpec = WippixSprings.sheet(),
+                            label = "clock-stretch"
+                        )
+                        val boxHeightDp = (104f * animatedStretch).dp
 
-@Composable
-private fun LockWidgetChip(label: String, fullScreen: Boolean = false) {
-    LiquidGlassPanel(
-        Modifier.widthIn(min = 62.dp, max = 96.dp).height(if (fullScreen) 38.dp else 30.dp),
-        RoundedCornerShape(14.dp), dockStyle = true
-    ) {
-        Box(Modifier.padding(horizontal = if (fullScreen) 14.dp else 10.dp,
-            vertical = if (fullScreen) 10.dp else 7.dp)) {
-            Text(label, color = Color.White, fontSize = if (fullScreen) 12.sp else 9.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .height(boxHeightDp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(
+                                    if (activeSheet == "clock") Color.White.copy(alpha = 0.09f)
+                                    else Color.White.copy(alpha = 0.04f)
+                                )
+                                .border(
+                                    width = if (activeSheet == "clock") 1.8.dp else 1.1.dp,
+                                    color = Color.White.copy(alpha = if (activeSheet == "clock") 0.85f else 0.45f),
+                                    shape = RoundedCornerShape(24.dp)
+                                )
+                                .clickable {
+                                    WippixHaptics.tap(view)
+                                    activeSheet = if (activeSheet == "clock") null else "clock"
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LockClockDisplay(
+                                time = currentTime,
+                                style = clockStyle,
+                                color = clockColor,
+                                glass = glassClock,
+                                opacity = clockOpacity,
+                                sizeScale = clockSize,
+                                stretchY = animatedStretch
+                            )
 
-@Composable
-private fun LockNotificationCard(title: String, message: String, fullScreen: Boolean) {
-    LiquidGlassPanel(
-        Modifier.fillMaxWidth().height(if (fullScreen) 76.dp else 62.dp),
-        RoundedCornerShape(18.dp), dockStyle = true
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = if (fullScreen) 13.dp else 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = Color.White, fontSize = if (fullScreen) 12.sp else 10.sp,
-                fontWeight = FontWeight.SemiBold)
-            Text(message, color = Color(0xE6FFFFFF), fontSize = if (fullScreen) 11.sp else 9.sp)
-        }
-    }
-}
-
-@Composable
-private fun LockNotificationGroupCard(
-    appName: String,
-    notifications: List<LockNotificationItem>,
-    expanded: Boolean,
-    stacked: Boolean,
-    maxExpandedItems: Int,
-    fullScreen: Boolean,
-    onToggle: () -> Unit
-) {
-    val shape = RoundedCornerShape(if (fullScreen) 21.dp else 17.dp)
-    Box(Modifier.fillMaxWidth().padding(bottom = if (stacked && notifications.size > 1) 4.dp else 0.dp)) {
-        if (stacked && notifications.size > 1) {
-            LiquidGlassPanel(
-                Modifier.fillMaxWidth().padding(horizontal = 5.dp).offset(y = 5.dp)
-                    .height(if (fullScreen) 66.dp else 54.dp),
-                RoundedCornerShape(if (fullScreen) 19.dp else 15.dp),
-                dockStyle = true
-            ) { }
-            LiquidGlassPanel(
-                Modifier.fillMaxWidth().padding(horizontal = 2.dp).offset(y = 2.dp)
-                    .height(if (fullScreen) 66.dp else 54.dp),
-                RoundedCornerShape(if (fullScreen) 20.dp else 16.dp),
-                dockStyle = true
-            ) { }
-        }
-        LiquidGlassPanel(
-            Modifier.fillMaxWidth().animateContentSize(animationSpec = tween(260)),
-            shape,
-            dockStyle = true
-        ) {
-            Column(Modifier.fillMaxWidth().padding(
-                horizontal = if (fullScreen) 16.dp else 13.dp,
-                vertical = if (fullScreen) 12.dp else 9.dp
-            )) {
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = onToggle),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        Modifier.size(if (fullScreen) 27.dp else 23.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x33FFFFFF)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(appName.take(1).uppercase(), color = Color.White,
-                            fontSize = if (fullScreen) 13.sp else 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Text(appName, color = Color.White, fontSize = if (fullScreen) 12.sp else 10.sp,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-                        maxLines = 1)
-                    if (notifications.size > 1) {
-                        Text(notifications.size.toString(), color = Color(0xDFFFFFFF),
-                            fontSize = if (fullScreen) 11.sp else 9.sp)
-                    }
-                    Text(if (expanded) "⌃" else "⌄", color = Color(0xEFFFFFFF),
-                        fontSize = if (fullScreen) 17.sp else 15.sp)
-                }
-                val latest = notifications.first()
-                Column(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(latest.title, color = Color.White,
-                        fontSize = if (fullScreen) 12.sp else 10.sp,
-                        fontWeight = FontWeight.Medium, maxLines = if (expanded) 2 else 1)
-                    if (latest.text.isNotBlank()) {
-                        Text(latest.text, color = Color(0xE6FFFFFF),
-                            fontSize = if (fullScreen) 11.sp else 9.sp,
-                            maxLines = if (expanded) 3 else 2)
-                    }
-                }
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(240)),
-                    exit = shrinkVertically(tween(180)) + fadeOut(tween(130))
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val olderNotifications = notifications.drop(1)
-                        olderNotifications.take(maxExpandedItems).forEach { item ->
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(item.title, color = Color.White,
-                                    fontSize = if (fullScreen) 11.sp else 9.sp,
-                                    fontWeight = FontWeight.Medium, maxLines = 2)
-                                if (item.text.isNotBlank()) {
-                                    Text(item.text, color = Color(0xDFFFFFFF),
-                                        fontSize = if (fullScreen) 10.sp else 8.sp, maxLines = 3)
+                            // Signature iOS 26 Draggable Bottom-Right Corner Handle (drag down to stretch!)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(44.dp)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures(
+                                            onDragStart = { WippixHaptics.tick(view) },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                val delta = dragAmount.y / with(density) { 120.dp.toPx() }
+                                                clockStretch = (clockStretch + delta).coerceIn(0.85f, 2.35f)
+                                            },
+                                            onDragEnd = {
+                                                WippixHaptics.tap(view)
+                                                prefs.edit().putFloat("lock_clock_height", clockStretch).apply()
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.BottomEnd
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .size(22.dp)
+                                ) {
+                                    drawArc(
+                                        color = Color.White,
+                                        startAngle = 0f,
+                                        sweepAngle = 90f,
+                                        useCenter = false,
+                                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                                    )
                                 }
                             }
                         }
-                        if (olderNotifications.size > maxExpandedItems) {
-                            Text("${olderNotifications.size - maxExpandedItems} older notifications hidden",
-                                color = Color(0xBBDDEEFF), fontSize = if (fullScreen) 10.sp else 8.sp)
+
+                        Text(
+                            text = "Tap clock for font & opacity · Drag corner down to stretch (${(clockOpacity * 100).toInt()}%)",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+
+                        // Lock Screen Widgets Row
+                        if (showWidgets && selectedWidgets.isNotEmpty()) {
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        WippixHaptics.tap(view)
+                                        activeSheet = if (activeSheet == "widgets") null else "widgets"
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                selectedWidgets.forEach { w ->
+                                    LockMiniWidgetBadge(label = w, battery = batteryPercent)
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Bottom Shortcuts + Floating Customization Dock (hidden while a sheet is open)
+                    if (activeSheet == null) {
+                        Column(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                        ) {
+                            // Bottom Left & Right Shortcut Circles (tap to cycle)
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                LockShortcutCircle(label = leftShortcut) {
+                                    WippixHaptics.tick(view)
+                                    leftShortcut = nextLockShortcut(leftShortcut)
+                                }
+                                LockShortcutCircle(label = rightShortcut) {
+                                    WippixHaptics.tick(view)
+                                    rightShortcut = nextLockShortcut(rightShortcut)
+                                }
+                            }
+
+                            // Bottom iOS Studio Tool Bar
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(26.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StudioToolChip(
+                                    icon = Icons.Rounded.ColorLens,
+                                    label = "Custom Color",
+                                    active = useCustomMesh
+                                ) {
+                                    WippixHaptics.tap(view)
+                                    useCustomMesh = true
+                                    activeSheet = "colors"
+                                }
+                                StudioToolChip(
+                                    icon = Icons.Rounded.Image,
+                                    label = "Photo",
+                                    active = !useCustomMesh
+                                ) {
+                                    WippixHaptics.tap(view)
+                                    useCustomMesh = false
+                                    onPickWallpaper()
+                                }
+                                StudioToolChip(
+                                    icon = Icons.Rounded.Schedule,
+                                    label = "Clock",
+                                    active = false
+                                ) {
+                                    WippixHaptics.tap(view)
+                                    activeSheet = "clock"
+                                }
+                                StudioToolChip(
+                                    icon = Icons.Rounded.Widgets,
+                                    label = "Widgets",
+                                    active = showWidgets
+                                ) {
+                                    WippixHaptics.tap(view)
+                                    activeSheet = "widgets"
+                                }
+                            }
+                        }
+                    }
+
+                    // 5. Animated Bottom Sheets (Clock Font/Opacity, Multi-Color Mesh Picker, Widgets, Apply Pair)
+                    AnimatedVisibility(
+                        visible = activeSheet != null,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        enter = slideInVertically(WippixSprings.sheet()) { it } + fadeIn(tween(180)),
+                        exit = slideOutVertically(WippixSprings.sheet()) { it } + fadeOut(tween(150))
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                                .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                                .background(Color(0xE8121622))
+                                .border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.18f),
+                                    RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+                                )
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 18.dp)
+                        ) {
+                            when (activeSheet) {
+                                "clock" -> ClockEditorSheet(
+                                    clockStyle = clockStyle,
+                                    onStyleChange = { WippixHaptics.tick(view); clockStyle = it },
+                                    glassClock = glassClock,
+                                    onGlassChange = { WippixHaptics.tick(view); glassClock = it },
+                                    opacity = clockOpacity,
+                                    onOpacityChange = { clockOpacity = it },
+                                    stretch = clockStretch,
+                                    onStretchChange = { clockStretch = it },
+                                    colorName = clockColorName,
+                                    onColorChange = { WippixHaptics.tick(view); clockColorName = it },
+                                    onClose = { activeSheet = null }
+                                )
+
+                                "colors" -> CustomColorMeshSheet(
+                                    selectedIds = selectedMeshIds,
+                                    onToggleColor = { id ->
+                                        WippixHaptics.tick(view)
+                                        selectedMeshIds = if (id in selectedMeshIds) {
+                                            if (selectedMeshIds.size > 1) selectedMeshIds - id else selectedMeshIds
+                                        } else {
+                                            selectedMeshIds + id
+                                        }
+                                    },
+                                    onClose = { activeSheet = null }
+                                )
+
+                                "widgets" -> LockWidgetsSheet(
+                                    showWidgets = showWidgets,
+                                    onShowWidgetsChange = { WippixHaptics.tick(view); showWidgets = it },
+                                    selectedWidgets = selectedWidgets,
+                                    onToggleWidget = { w ->
+                                        WippixHaptics.tick(view)
+                                        selectedWidgets = if (w in selectedWidgets) selectedWidgets - w else selectedWidgets + w
+                                    },
+                                    onClose = { activeSheet = null }
+                                )
+
+                                "apply" -> ApplyWallpaperPairSheet(
+                                    onSetPair = {
+                                        WippixHaptics.confirm(view)
+                                        saveAllSettings(applyPair = true)
+                                        Toast.makeText(context, "Set as Wallpaper Pair ✓", Toast.LENGTH_SHORT).show()
+                                        activeSheet = null
+                                        onBack()
+                                    },
+                                    onLockOnly = {
+                                        WippixHaptics.tap(view)
+                                        saveAllSettings(applyPair = false)
+                                        Toast.makeText(context, "Lock Screen saved ✓", Toast.LENGTH_SHORT).show()
+                                        activeSheet = null
+                                        onBack()
+                                    },
+                                    onCancel = { activeSheet = null }
+                                )
+                            }
                         }
                     }
                 }
@@ -613,82 +625,59 @@ private fun LockNotificationGroupCard(
 }
 
 @Composable
-private fun LockShortcut(label: String, fullScreen: Boolean = false) {
-    val context = LocalContext.current
-    LiquidGlassPanel(
-        Modifier.size(if (fullScreen) 54.dp else 42.dp).clickable {
-            val intent = when (label) {
-                "Camera" -> Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-                "Timer" -> Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, 60)
-                    .putExtra(AlarmClock.EXTRA_MESSAGE, "Wippix timer").putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-                "Voice Memos" -> Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION)
-                else -> null
+private fun LockWallpaperBackdrop(
+    wallpaper: ImageBitmap?,
+    useCustomMesh: Boolean,
+    meshColors: List<Color>
+) {
+    if (!useCustomMesh && wallpaper != null) {
+        Image(
+            bitmap = wallpaper,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0x28000000), Color(0x0E000000), Color(0x52000000))
+                    )
+                )
+        )
+    } else {
+        // Multi-color glowing mesh gradient (blends any combination of selected swatches seamlessly)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawRect(Color(0xFF070A14))
+
+            val anchors = listOf(
+                Offset(w * 0.18f, h * 0.18f),
+                Offset(w * 0.84f, h * 0.24f),
+                Offset(w * 0.24f, h * 0.62f),
+                Offset(w * 0.80f, h * 0.78f),
+                Offset(w * 0.50f, h * 0.45f),
+                Offset(w * 0.50f, h * 0.88f)
+            )
+            meshColors.forEachIndexed { idx, color ->
+                val center = anchors[idx % anchors.size]
+                val radius = w * (0.95f - (idx % 3) * 0.10f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(color.copy(alpha = 0.86f), color.copy(alpha = 0.30f), Color.Transparent),
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
+                )
             }
-            if (intent != null) runCatching { context.startActivity(intent) }
-            else Toast.makeText(context, "Use Android Quick Settings for the flashlight", Toast.LENGTH_SHORT).show()
-        }, CircleShape, dockStyle = true
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(when (label) {
-                "Flashlight" -> "◉"
-                "Camera" -> "⌁"
-                "Timer" -> "◷"
-                else -> "◌"
-            }, color = Color.White, fontSize = if (fullScreen) 22.sp else 18.sp)
-        }
-    }
-}
-
-@Composable
-private fun LockActionButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    LiquidGlassPanel(modifier.clickable(onClick = onClick), RoundedCornerShape(15.dp), dockStyle = true) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-private fun LockChoice(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    LiquidGlassPanel(modifier.clickable(onClick = onClick), RoundedCornerShape(12.dp), dockStyle = true) {
-        Box(Modifier.fillMaxWidth()
-            .background(if (selected) Color(0x383B8EFF) else Color.Transparent)
-            .padding(horizontal = 6.dp, vertical = 11.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = Color.White, fontSize = 10.sp, maxLines = 1,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-        }
-    }
-}
-
-@Composable
-private fun LockCycleChoice(label: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    LiquidGlassPanel(modifier.clickable(onClick = onClick), RoundedCornerShape(14.dp), dockStyle = true) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label, color = Color(0xBBDDEEFF), fontSize = 10.sp)
-            Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Tap to change", color = Color(0xBBDDEEFF), fontSize = 9.sp)
-        }
-    }
-}
-
-@Composable
-private fun LockSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), dockStyle = true) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text((value * 100).toInt().toString() + "%", color = Color(0xDDEEF2F8), fontSize = 11.sp)
-            }
-            Slider(
-                value = value,
-                onValueChange = onChange,
-                valueRange = range,
-                colors = androidx.compose.material3.SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color(0xFF007AFF),
-                    inactiveTrackColor = Color(0x38FFFFFF)
+            // Subtle bottom contrast vignette
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color(0x14000000), Color.Transparent, Color(0x45000000))
                 )
             )
         }
@@ -696,15 +685,662 @@ private fun LockSlider(label: String, value: Float, range: ClosedFloatingPointRa
 }
 
 @Composable
-private fun LockToggle(label: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), dockStyle = true) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(description, color = Color(0xDDEEF2F8), fontSize = 10.sp, lineHeight = 14.sp)
+private fun LockClockDisplay(
+    time: String,
+    style: String,
+    color: Color,
+    glass: Boolean,
+    opacity: Float,
+    sizeScale: Float,
+    stretchY: Float
+) {
+    val fontFamily = when (style) {
+        "Serif" -> FontFamily.Serif
+        "Rounded", "Thin" -> FontFamily.SansSerif
+        else -> FontFamily.Default
+    }
+    val fontWeight = when (style) {
+        "Thin" -> FontWeight.Thin
+        "Bold", "Tall" -> FontWeight.Black
+        "Rounded" -> FontWeight.ExtraBold
+        else -> FontWeight.Bold
+    }
+
+    val effectiveAlpha = if (glass) opacity.coerceIn(0.10f, 0.95f) else 1f
+
+    Box(contentAlignment = Alignment.Center) {
+        // Soft glass rim glow behind translucent numbers
+        if (glass) {
+            Text(
+                text = time,
+                color = Color.White.copy(alpha = (opacity * 0.45f).coerceIn(0.08f, 0.40f)),
+                fontSize = (78f * sizeScale).sp,
+                fontFamily = fontFamily,
+                fontWeight = fontWeight,
+                letterSpacing = (-2.5).sp,
+                modifier = Modifier.graphicsLayer {
+                    scaleY = stretchY
+                    transformOrigin = TransformOrigin.Center
+                }
+            )
+        }
+        Text(
+            text = time,
+            color = color.copy(alpha = effectiveAlpha),
+            fontSize = (78f * sizeScale).sp,
+            fontFamily = fontFamily,
+            fontWeight = fontWeight,
+            letterSpacing = (-2.5).sp,
+            modifier = Modifier.graphicsLayer {
+                scaleY = stretchY
+                transformOrigin = TransformOrigin.Center
             }
-            IOSSettingsSwitch(checked = checked, onCheckedChange = onChange)
+        )
+    }
+}
+
+@Composable
+private fun ClockEditorSheet(
+    clockStyle: String,
+    onStyleChange: (String) -> Unit,
+    glassClock: Boolean,
+    onGlassChange: (Boolean) -> Unit,
+    opacity: Float,
+    onOpacityChange: (Float) -> Unit,
+    stretch: Float,
+    onStretchChange: (Float) -> Unit,
+    colorName: String,
+    onColorChange: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SheetHeader(title = "Font & Color", onClose = onClose)
+
+        // Font selector row
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("Classic", "Rounded", "Serif", "Thin", "Bold", "Tall").forEach { style ->
+                val selected = clockStyle == style
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.09f))
+                        .border(
+                            1.dp,
+                            if (selected) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { onStyleChange(style) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(style, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Glass vs Solid toggle + Quick 15% preset
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("Glass" to true, "Solid" to false).forEach { (label, isGlass) ->
+                val active = glassClock == isGlass
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (active) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
+                        .clickable { onGlassChange(isGlass) }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF32ADE6).copy(alpha = 0.24f))
+                    .border(1.dp, Color(0xFF66D1FF).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    .clickable {
+                        onGlassChange(true)
+                        onOpacityChange(0.15f)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Text("15% Glass", color = Color(0xFF9BE7FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Opacity Slider (10% - 100%)
+        Column {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Glass Opacity", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("${(opacity * 100).toInt()}%", color = Color(0xFF66D1FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            IOS27LiquidSlider(
+                value = opacity,
+                onValueChange = { onGlassChange(true); onOpacityChange(it) },
+                valueRange = 0.10f..1.0f,
+                accentColor = Color(0xFF0A84FF),
+                darkTrack = true
+            )
+        }
+
+        // Clock Stretch Height Slider (mirrors corner drag handle)
+        Column {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Tall Clock Stretch", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("${String.format(Locale.US, "%.2f", stretch)}x", color = Color(0xFF66D1FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            IOS27LiquidSlider(
+                value = stretch,
+                onValueChange = onStretchChange,
+                valueRange = 0.85f..2.35f,
+                accentColor = Color(0xFF0A84FF),
+                darkTrack = true
+            )
+        }
+
+        // Clock Color Swatches
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(
+                "White" to Color.White,
+                "Ice" to Color(0xFFD7EEFF),
+                "Cyan" to Color(0xFFB8F2FF),
+                "Violet" to Color(0xFFE3D8FF),
+                "Mint" to Color(0xFFD2F8E8),
+                "Amber" to Color(0xFFFFE8C2),
+                "Rose" to Color(0xFFFFD1E3)
+            ).forEach { (name, swatch) ->
+                val selected = colorName == name
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(swatch)
+                        .border(
+                            width = if (selected) 2.5.dp else 1.dp,
+                            color = if (selected) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.35f),
+                            shape = CircleShape
+                        )
+                        .clickable { onColorChange(name) }
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun CustomColorMeshSheet(
+    selectedIds: Set<String>,
+    onToggleColor: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SheetHeader(title = "Custom Color Wallpaper", onClose = onClose)
+        Text(
+            text = "Tap multiple colors to blend your custom mesh wallpaper (tap a selected color to remove it).",
+            color = Color.White.copy(alpha = 0.72f),
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            MESH_PALETTE.forEach { option ->
+                val selected = option.id in selectedIds
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.clickable { onToggleColor(option.id) }
+                ) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(option.color)
+                            .border(
+                                width = if (selected) 3.dp else 1.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = option.label,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LockWidgetsSheet(
+    showWidgets: Boolean,
+    onShowWidgetsChange: (Boolean) -> Unit,
+    selectedWidgets: Set<String>,
+    onToggleWidget: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SheetHeader(title = "Lock Screen Widgets", onClose = onClose)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Show Widgets Row", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (showWidgets) Color(0xFF34C759) else Color.White.copy(alpha = 0.16f))
+                    .clickable { onShowWidgetsChange(!showWidgets) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(if (showWidgets) "ON" else "OFF", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Weather", "Calendar", "Battery", "Activity").forEach { widget ->
+                val active = widget in selectedWidgets
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (active) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.08f))
+                        .clickable { onToggleWidget(widget) }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(widget, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApplyWallpaperPairSheet(
+    onSetPair: () -> Unit,
+    onLockOnly: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            "Set as Wallpaper Pair",
+            color = Color.White,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Apply your customized clock, glass opacity, and wallpaper to your Lock Screen and Home Screen.",
+            color = Color.White.copy(alpha = 0.72f),
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF0A84FF))
+                .clickable(onClick = onSetPair)
+                .padding(vertical = 15.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Set as Wallpaper Pair", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.11f))
+                .clickable(onClick = onLockOnly)
+                .padding(vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Customize Lock Screen Only", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Text(
+            "Cancel",
+            color = Color.White.copy(alpha = 0.65f),
+            fontSize = 14.sp,
+            modifier = Modifier
+                .clickable(onClick = onCancel)
+                .padding(vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun LockScreenSwitcherGallery(
+    wallpaper: ImageBitmap?,
+    time: String,
+    date: String,
+    activeMeshColors: List<Color>,
+    useCustomMesh: Boolean,
+    clockStyle: String,
+    clockColor: Color,
+    clockOpacity: Float,
+    clockStretch: Float,
+    onSelectPreset: (Set<String>, Float, Float, Boolean) -> Unit,
+    onAddNew: () -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Lock Screens", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            GlassActionPill(text = "Done", onClick = onClose)
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Card 1: Current Lock Screen
+            SwitcherPreviewCard(
+                title = "Current",
+                wallpaper = wallpaper,
+                useCustomMesh = useCustomMesh,
+                meshColors = activeMeshColors,
+                time = time,
+                date = date,
+                clockStyle = clockStyle,
+                clockColor = clockColor,
+                clockOpacity = clockOpacity,
+                clockStretch = clockStretch,
+                onClick = onClose
+            )
+
+            // Card 2: iOS 26 Viral 15% Tall Glass Preset (Cyan/Blue/Indigo/Violet, no red!)
+            SwitcherPreviewCard(
+                title = "Liquid Glass Tall",
+                wallpaper = null,
+                useCustomMesh = true,
+                meshColors = listOf(Color(0xFF32ADE6), Color(0xFF007AFF), Color(0xFF5856D6), Color(0xFFAF52DE)),
+                time = time,
+                date = date,
+                clockStyle = "Bold",
+                clockColor = Color.White,
+                clockOpacity = 0.15f,
+                clockStretch = 1.85f,
+                onClick = { onSelectPreset(setOf("cyan", "blue", "indigo", "violet"), 1.85f, 0.15f, true) }
+            )
+
+            // Card 3: Emerald Aurora Preset
+            SwitcherPreviewCard(
+                title = "Aurora Mint",
+                wallpaper = null,
+                useCustomMesh = true,
+                meshColors = listOf(Color(0xFF34C759), Color(0xFF00C7BE), Color(0xFF007AFF)),
+                time = time,
+                date = date,
+                clockStyle = "Rounded",
+                clockColor = Color(0xFFD2F8E8),
+                clockOpacity = 0.25f,
+                clockStretch = 1.45f,
+                onClick = { onSelectPreset(setOf("emerald", "teal", "blue"), 1.45f, 0.25f, true) }
+            )
+
+            // Card 4: "+" Add New Lock Screen Card
+            Box(
+                Modifier
+                    .width(220.dp)
+                    .height(430.dp)
+                    .clip(RoundedCornerShape(34.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(34.dp))
+                    .clickable(onClick = onAddNew),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(62.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0A84FF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "Add New",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    Text("Add New", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Text(
+            "Swipe to switch presets or tap + to design a new Lock Screen",
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun SwitcherPreviewCard(
+    title: String,
+    wallpaper: ImageBitmap?,
+    useCustomMesh: Boolean,
+    meshColors: List<Color>,
+    time: String,
+    date: String,
+    clockStyle: String,
+    clockColor: Color,
+    clockOpacity: Float,
+    clockStretch: Float,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            Modifier
+                .width(220.dp)
+                .height(430.dp)
+                .clip(RoundedCornerShape(34.dp))
+                .border(1.5.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(34.dp))
+                .clickable(onClick = onClick)
+        ) {
+            LockWallpaperBackdrop(wallpaper = wallpaper, useCustomMesh = useCustomMesh, meshColors = meshColors)
+            Column(
+                Modifier.fillMaxSize().padding(top = 42.dp, start = 14.dp, end = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(date, color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(10.dp))
+                LockClockDisplay(
+                    time = time,
+                    style = clockStyle,
+                    color = clockColor,
+                    glass = true,
+                    opacity = clockOpacity,
+                    sizeScale = 0.58f,
+                    stretchY = clockStretch
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 18.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+            ) {
+                Text("Customize", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Text(title, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun SheetHeader(title: String, onClose: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable(onClick = onClose),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun GlassActionPill(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.36f))
+            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun StudioToolChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) Color(0xFF66D1FF) else Color.White,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            color = if (active) Color(0xFF66D1FF) else Color.White.copy(alpha = 0.85f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun LockMiniWidgetBadge(label: String, battery: Int) {
+    val icon = when (label) {
+        "Weather" -> Icons.Rounded.WbSunny
+        "Calendar" -> Icons.Rounded.CalendarToday
+        "Battery" -> Icons.Rounded.BatteryChargingFull
+        else -> Icons.Rounded.AutoAwesome
+    }
+    val text = when (label) {
+        "Weather" -> "22°"
+        "Battery" -> "$battery%"
+        "Calendar" -> "Today"
+        else -> "Active"
+    }
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.28f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun LockShortcutCircle(label: String, onClick: () -> Unit) {
+    val icon = when (label) {
+        "Camera" -> Icons.Rounded.CameraAlt
+        "Wippix AI" -> Icons.Rounded.AutoAwesome
+        else -> Icons.Rounded.FlashlightOn
+    }
+    Box(
+        Modifier
+            .size(50.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.36f))
+            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
+    }
+}
+
+private fun nextLockShortcut(current: String): String {
+    val options = listOf("Flashlight", "Camera", "Wippix AI")
+    val idx = options.indexOf(current)
+    return options[(idx + 1) % options.size]
 }
