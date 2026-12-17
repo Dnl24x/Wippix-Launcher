@@ -2729,13 +2729,14 @@ private fun IOSHomeScreen(
         }
     }
 
+    val currentEditing by androidx.compose.runtime.rememberUpdatedState(editing)
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(editing) {
+            .pointerInput(Unit) {
                 detectTapGestures(
                     onLongPress = {
-                        if (!editing) {
+                        if (!currentEditing) {
                             WippixHaptics.longPress(view)
                             editing = true
                         }
@@ -3193,47 +3194,42 @@ private fun IOSHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassPanel(
-                    modifier = Modifier.wrapContentWidth().height(34.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 17f
+                Row(
+                    Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x88181C24))
+                        .border(0.9.dp, Color(0x55FFFFFF), CircleShape)
+                        .clickable {
+                            WippixHaptics.tick(view)
+                            showEditMenu = !showEditMenu
+                        }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(
-                        Modifier
-                            .fillMaxHeight()
-                            .clickable { showEditMenu = !showEditMenu }
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Edit", tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text("Edit", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    Icon(Icons.Default.Add, contentDescription = "Edit", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text("Edit", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                LiquidGlassPanel(
-                    modifier = Modifier.wrapContentWidth().height(34.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 17f,
-                    tintOverride = Color(0xFF0A84FF),
-                    tintAlphaOverride = 0.58f
+                Box(
+                    Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xDD0A84FF))
+                        .border(0.9.dp, Color(0x70FFFFFF), CircleShape)
+                        .clickable {
+                            WippixHaptics.confirm(view)
+                            showEditMenu = false
+                            showQuickCustomizeSheet = false
+                            selectedHomeApp = null
+                            selectedDockApp = null
+                            editing = false
+                        }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .clickable {
-                                showEditMenu = false
-                                selectedHomeApp = null
-                                selectedDockApp = null
-                                editing = false
-                            }
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -4000,16 +3996,13 @@ private fun EditTrayAction(icon: ImageVector, label: String, onClick: () -> Unit
 
 @Composable
 private fun rememberWippixWobble(enabled: Boolean, label: String): Float {
-    if (!enabled) return 0f
-    val transition = rememberInfiniteTransition(label = label)
-    val angle by transition.animateFloat(
-        initialValue = -1.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(170, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "$label-angle"
+    val target = if (enabled) {
+        if ((label.hashCode() and 1) == 0) 1.4f else -1.4f
+    } else 0f
+    val angle by animateFloatAsState(
+        targetValue = target,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 360f),
+        label = "wobble-$label"
     )
     return angle
 }
@@ -5525,7 +5518,7 @@ private fun WippixUpdateExperience(
                     .padding(horizontal = 14.dp, vertical = 5.dp)
             ) {
                 Text(
-                    "WIPPIX ${updateState.availableVersionName ?: "0.9.17.1"}",
+                    "WIPPIX ${updateState.availableVersionName ?: "0.9.18.2"}",
                     color = if (isReady) Color(0xFF63E6BE) else Color(0xFF66D1FF),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -10542,8 +10535,6 @@ private fun AppLibrary(
                                             Text(category, color = libraryPrimary, fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold, maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                            Text(categoryApps.size.toString(), color = libraryMuted,
-                                                fontSize = 10.sp, fontWeight = FontWeight.Medium)
                                         }
                                         categoryApps.take(4).chunked(2).forEach { rowApps ->
                                             Row(
@@ -10586,7 +10577,6 @@ private fun AppLibrary(
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(if (searchQuery.isNotBlank()) "INSTANT RESULTS" else "APPLICATIONS", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
-                        Text(visibleApps.size.toString(), color = libraryMuted, fontSize = 11.sp)
                     }
                     LazyVerticalGrid(columns = GridCells.Adaptive(70.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(visibleApps, key = { it.packageName }, contentType = { "library-app" }) { app ->
