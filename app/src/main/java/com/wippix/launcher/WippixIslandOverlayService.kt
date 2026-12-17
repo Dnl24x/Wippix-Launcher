@@ -88,13 +88,25 @@ class WippixIslandOverlayService : AccessibilityService() {
                 }
                 return
             }
+            if (intent?.action == Intent.ACTION_POWER_CONNECTED) {
+                val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+                val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: -1
+                chargingText = if (pct >= 0) "⚡ Charging · $pct%" else "⚡ Charging"
+                refreshIsland(true)
+                return
+            }
+            if (intent?.action == Intent.ACTION_POWER_DISCONNECTED) {
+                chargingText = ""
+                refreshIsland(false)
+                return
+            }
             if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
                 val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
                 val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
                 val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
                 val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
                     status == android.os.BatteryManager.BATTERY_STATUS_FULL
-                chargingText = if (charging && level >= 0) "Charging · ${(level * 100) / scale}%" else ""
+                chargingText = if (charging && level >= 0) "⚡ Charging · ${(level * 100) / scale}%" else ""
             }
             if (intent?.action == ACTION_SETTINGS_UPDATED) {
                 val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
@@ -118,6 +130,8 @@ class WippixIslandOverlayService : AccessibilityService() {
             addAction(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
             addAction(ACTION_SETTINGS_UPDATED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= 33) {
