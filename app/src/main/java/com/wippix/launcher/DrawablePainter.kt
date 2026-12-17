@@ -22,23 +22,36 @@ private class DrawablePainter(private val drawable: Drawable) : Painter() {
     private var cachedBitmap: ImageBitmap? = null
     private var cachedWidth = 0
     private var cachedHeight = 0
+    private var drawFailed = false
 
     override fun DrawScope.onDraw() {
-        val width = size.width.toInt().coerceAtLeast(1)
-        val height = size.height.toInt().coerceAtLeast(1)
-        val bitmap = if (cachedBitmap != null && cachedWidth == width && cachedHeight == height) {
-            cachedBitmap!!
+        if (drawFailed) return
+        val dstW = size.width.toInt().coerceAtLeast(1)
+        val dstH = size.height.toInt().coerceAtLeast(1)
+        // Cap rasterized bitmap dimensions at 256px to prevent OOM / corrupt oversized drawable crashes
+        val renderW = dstW.coerceIn(1, 256)
+        val renderH = dstH.coerceIn(1, 256)
+        val bitmap = if (cachedBitmap != null && cachedWidth == renderW && cachedHeight == renderH) {
+            cachedBitmap
         } else {
-            val rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(rendered)
-            drawable.setBounds(0, 0, width, height)
-            drawable.draw(canvas)
-            rendered.asImageBitmap().also {
-                cachedBitmap = it
-                cachedWidth = width
-                cachedHeight = height
+            runCatching {
+                val rendered = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(rendered)
+                drawable.setBounds(0, 0, renderW, renderH)
+                drawable.draw(canvas)
+                rendered.asImageBitmap().also {
+                    cachedBitmap = it
+                    cachedWidth = renderW
+                    cachedHeight = renderH
+                }
+            }.onFailure {
+                drawFailed = true
+            }.getOrNull()
+        }
+        if (bitmap != null) {
+            runCatching {
+                drawImage(bitmap, dstSize = IntSize(dstW, dstH))
             }
         }
-        drawImage(bitmap, dstSize = IntSize(width, height))
     }
 }
