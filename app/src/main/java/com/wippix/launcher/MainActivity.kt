@@ -7554,13 +7554,30 @@ private fun NotificationCentreScreen(
     }
     val standbyEnabled = remember(now) { lockPrefs.getBoolean("lock_standby_charging_enabled", true) }
     var standbyDismissed by remember { mutableStateOf(false) }
-    val savedClockStretch = remember(now) { lockPrefs.getFloat("lock_clock_height", 1.38f).coerceIn(0.85f, 2.25f) }
-    val savedClockOpacity = remember(now) { lockPrefs.getFloat("lock_clock_opacity", 0.78f).coerceIn(0.15f, 1.0f) }
-    val savedClockStyle = remember(now) { lockPrefs.getString("lock_clock_style", "Classic").orEmpty() }
+    var savedClockStretch by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_height", 2.05f).coerceIn(1.0f, 2.6f)) }
+    var savedClockWeight by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_weight", 0.42f).coerceIn(0f, 1f)) }
+    var savedClockOpacity by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_opacity", 0.72f).coerceIn(0.18f, 1.0f)) }
+    var savedClockGlass by remember { mutableStateOf(lockPrefs.getBoolean("lock_clock_glass", true)) }
+    var savedClockStyle by remember { mutableStateOf(lockPrefs.getString("lock_clock_style", "Classic").orEmpty().ifBlank { "Classic" }) }
+    var savedClockColorArgb by remember { mutableIntStateOf(lockPrefs.getInt("lock_clock_color_argb", android.graphics.Color.WHITE)) }
+    DisposableEffect(lockPrefs) {
+        val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            when (key) {
+                "lock_clock_height" -> savedClockStretch = sp.getFloat(key, 2.05f).coerceIn(1.0f, 2.6f)
+                "lock_clock_weight" -> savedClockWeight = sp.getFloat(key, 0.42f).coerceIn(0f, 1f)
+                "lock_clock_opacity" -> savedClockOpacity = sp.getFloat(key, 0.72f).coerceIn(0.18f, 1.0f)
+                "lock_clock_glass" -> savedClockGlass = sp.getBoolean(key, true)
+                "lock_clock_style" -> savedClockStyle = sp.getString(key, "Classic").orEmpty().ifBlank { "Classic" }
+                "lock_clock_color_argb" -> savedClockColorArgb = sp.getInt(key, android.graphics.Color.WHITE)
+            }
+        }
+        lockPrefs.registerOnSharedPreferenceChangeListener(l)
+        onDispose { lockPrefs.unregisterOnSharedPreferenceChangeListener(l) }
+    }
     val savedClockFontFamily = remember(savedClockStyle) {
         when (savedClockStyle) {
             "Serif", "Editorial" -> androidx.compose.ui.text.font.FontFamily.Serif
-            "Mono", "Technical" -> androidx.compose.ui.text.font.FontFamily.Monospace
+            "Stencil", "Mono", "Technical" -> androidx.compose.ui.text.font.FontFamily.Monospace
             else -> androidx.compose.ui.text.font.FontFamily.SansSerif
         }
     }
@@ -7661,6 +7678,7 @@ private fun NotificationCentreScreen(
                 batteryPct = batteryPct,
                 clockStretchY = savedClockStretch,
                 clockFontFamily = savedClockFontFamily,
+                clockFontStyle = savedClockStyle,
                 onWake = { standbyDismissed = true }
             )
             return@Box
@@ -7957,26 +7975,18 @@ private fun NotificationCentreScreen(
                     style = TextStyle(shadow = Shadow(Color(0x66000000), Offset(0f, 1f), 6f))
                 )
             }
-            // Translucent iOS 27 Liquid Glass Stretched Clock numerals (live-styled by LockScreenCustomizer!)
-            val extraStretchPad = ((savedClockStretch - 1f).coerceAtLeast(0f) * 34f).dp
-            Box(
-                modifier = Modifier.padding(vertical = extraStretchPad / 2f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    timeLine,
-                    color = activeClockColor.copy(alpha = savedClockOpacity.coerceIn(0.20f, 1.0f)),
-                    fontSize = activeClockSize,
-                    fontWeight = activeClockWeight,
-                    fontFamily = savedClockFontFamily,
-                    letterSpacing = (-3.5).sp,
-                    lineHeight = 94.sp,
-                    style = TextStyle(shadow = Shadow(Color(0x78FFFFFF), Offset(0f, 0f), 16f)),
-                    modifier = Modifier.graphicsLayer {
-                        scaleY = savedClockStretch
-                    }
-                )
-            }
+            // Authentic iOS 26 / iOS 27 Liquid Glass Stretched Clock (full-width glass numerals + circular colon)
+            Spacer(Modifier.height(4.dp))
+            IOS27LiquidGlassClock(
+                timeText = timeLine,
+                stretchY = savedClockStretch,
+                weightFraction = savedClockWeight,
+                fontStyle = savedClockStyle,
+                tintColor = Color(savedClockColorArgb),
+                opacity = savedClockOpacity,
+                isGlass = savedClockGlass,
+                modifier = Modifier.fillMaxWidth()
+            )
             if (isChargingNow) {
                 Spacer(Modifier.height(6.dp))
                 Row(
