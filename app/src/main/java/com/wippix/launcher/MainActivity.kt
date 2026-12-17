@@ -322,6 +322,7 @@ class MainActivity : ComponentActivity() {
     private var lockWallpaperImage by mutableStateOf<ImageBitmap?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        WippixCrashGuard.install(this)
         super.onCreate(savedInstanceState)
         DiscordAuthManager.handleCallbackIntent(this, intent)
         requestHighRefreshRate()
@@ -1386,9 +1387,12 @@ class MainActivity : ComponentActivity() {
                 isBusy = false,
                 updateFlowActive = false
             )
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-            )
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
             return
         }
 
@@ -1398,12 +1402,14 @@ class MainActivity : ComponentActivity() {
             updateFlowActive = false,
             downloadProgress = 100
         )
-        val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(apkUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(installIntent)
         }
-        startActivity(installIntent)
     }
 }
 
@@ -1717,6 +1723,68 @@ private fun WippixLauncher(
     // Keep the produced value in a stable local for smart-casting below.
     val cachedFrostedWallpaper = cachedFrostedWallpaperState.value
 
+    // Live Perspective Motion (iPhone 4 / iOS Tilt Parallax) preferences synced in real time
+    val rootPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var parallaxEnabled by remember { mutableStateOf(rootPrefs.getBoolean("parallax_motion_enabled", true)) }
+    var parallaxStrength by remember { mutableFloatStateOf(rootPrefs.getFloat("parallax_strength", 1.0f).coerceIn(0.2f, 2.0f)) }
+    DisposableEffect(rootPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            if (key == "parallax_motion_enabled") parallaxEnabled = sp.getBoolean(key, true)
+            if (key == "parallax_strength") parallaxStrength = sp.getFloat(key, 1.0f).coerceIn(0.2f, 2.0f)
+        }
+        rootPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { rootPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    // Live iOS MagSafe-style Charging Ring Burst when charger is plugged in
+    var showChargingBurst by remember { mutableStateOf(false) }
+    var liveChargePct by remember {
+        mutableIntStateOf(
+            runCatching {
+                (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+                    .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+            }.getOrDefault(80)
+        )
+    }
+    DisposableEffect(context) {
+        val chargeReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_POWER_CONNECTED -> {
+                        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                        val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100)
+                        if (pct != null && pct >= 0) liveChargePct = pct
+                        showChargingBurst = true
+                    }
+                    Intent.ACTION_POWER_DISCONNECTED -> {
+                        showChargingBurst = false
+                    }
+                    Intent.ACTION_BATTERY_CHANGED -> {
+                        val lvl = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        val scl = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                        if (lvl >= 0) liveChargePct = ((lvl * 100) / scl).coerceIn(0, 100)
+                    }
+                }
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(chargeReceiver, f, Context.RECEIVER_EXPORTED)
+            else @Suppress("DEPRECATION") context.registerReceiver(chargeReceiver, f)
+        }
+        onDispose { runCatching { context.unregisterReceiver(chargeReceiver) } }
+    }
+    LaunchedEffect(showChargingBurst) {
+        if (showChargingBurst) {
+            delay(2800L)
+            showChargingBurst = false
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         if (wallpaper != null) {
             Image(
@@ -1726,12 +1794,13 @@ private fun WippixLauncher(
                     .fillMaxSize()
                     .graphicsLayer {
                         val tilt = tiltState.value
-                        val depthScale = 1.10f + effectiveDepth * 0.05f
+                        val useParallax = parallaxEnabled && !reduceMotionSetting && !liteModeSetting
+                        val depthScale = (if (useParallax) 1.12f else 1.04f) + effectiveDepth * 0.05f
                         scaleX = depthScale
                         scaleY = depthScale
                         translationX = (-wallpaperParallaxPages * 18.dp.toPx()).coerceIn(-48.dp.toPx(), 48.dp.toPx()) +
-                            (if (reduceMotionSetting || liteModeSetting) 0f else tilt.x * 16.dp.toPx())
-                        translationY = if (reduceMotionSetting || liteModeSetting) 0f else tilt.y * 12.dp.toPx()
+                            (if (useParallax) tilt.x * 28.dp.toPx() * parallaxStrength else 0f)
+                        translationY = if (useParallax) tilt.y * 20.dp.toPx() * parallaxStrength else 0f
                     },
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
             )
@@ -1832,8 +1901,9 @@ private fun WippixLauncher(
                     val homeScale = 1f - effectiveDepth * 0.065f
                     scaleX = homeScale
                     scaleY = homeScale
-                    translationX = if (reduceMotionSetting || liteModeSetting || effectiveDepth > 0.1f) 0f else -homeTilt.x * 4.dp.toPx()
-                    translationY = if (reduceMotionSetting || liteModeSetting || effectiveDepth > 0.1f) 0f else -homeTilt.y * 3.dp.toPx()
+                    val useHomeParallax = parallaxEnabled && !reduceMotionSetting && !liteModeSetting && effectiveDepth <= 0.1f
+                    translationX = if (useHomeParallax) -homeTilt.x * 6.5.dp.toPx() * parallaxStrength else 0f
+                    translationY = if (useHomeParallax) -homeTilt.y * 4.5.dp.toPx() * parallaxStrength else 0f
                     alpha = if (showNotificationCentre) 0f else (1f - effectiveDepth * 1.12f).coerceIn(0f, 1f)
                 }
                 .pointerInput(blockHomeTouches) {
@@ -2264,6 +2334,11 @@ private fun WippixLauncher(
                     .padding(top = 6.dp, start = 10.dp, end = 10.dp)
             )
         }
+        WippixChargingBurstOverlay(
+            visible = showChargingBurst && !setupRequired,
+            batteryPct = liveChargePct,
+            onDismiss = { showChargingBurst = false }
+        )
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixIconAppearance provides iconAppearance,
@@ -4018,7 +4093,10 @@ private fun HomeWidgetsSection(
                     if (info != null) {
                         androidx.compose.runtime.key(widgetId) {
                             AndroidView(
-                                factory = { appWidgetHost.createView(it, widgetId, info) },
+                                factory = { ctx ->
+                                    runCatching { appWidgetHost.createView(ctx, widgetId, info) }
+                                        .getOrElse { android.widget.FrameLayout(ctx) }
+                                },
                                 modifier = Modifier.fillMaxSize().padding(3.dp)
                                     .clip(RoundedCornerShape(17.dp))
                             )
@@ -4461,7 +4539,7 @@ private fun WeatherWidgetCard(modifier: Modifier) {
                         )
                     }
                     Text(
-                        if (weather != null) "${weather!!.temperature}°" else if (loading) "…" else "—°",
+                        weather?.let { "${it.temperature}°" } ?: if (loading) "…" else "—°",
                         color = Color.White,
                         fontSize = 44.sp,
                         fontWeight = FontWeight.Light,
@@ -4488,8 +4566,8 @@ private fun WeatherWidgetCard(modifier: Modifier) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        if (weather != null) "H:${weather!!.temperature + 3}°  L:${weather!!.temperature - 3}°"
-                        else if (!locationAllowed) "Location required" else "Tap to refresh",
+                        weather?.let { "H:${it.temperature + 3}°  L:${it.temperature - 3}°" }
+                        ?: if (!locationAllowed) "Location required" else "Tap to refresh",
                         color = Color(0xE0FFFFFF),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -6498,7 +6576,7 @@ private fun SettingsScreen(
                                             ) {
                                                 Text(
                                                     text = if (discordState.isSignedIn && discordState.username.isNotBlank()) {
-                                                        discordState.username.first().uppercase()
+                                                        (discordState.username.firstOrNull()?.uppercase() ?: "D")
                                                     } else "D",
                                                     color = Color.White,
                                                     fontSize = 19.sp,
@@ -6945,14 +7023,14 @@ private fun SettingsScreen(
                                         Text("${(glassOpacityPref * 100).toInt()}%", color = settingsPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         Text("Tinted", color = settingsSecondary, fontSize = 11.sp)
                                     }
-                                    Slider(
+                                    IOS27LiquidSlider(
                                         value = glassOpacityPref,
                                         onValueChange = {
                                             glassOpacityPref = it
                                             settingsPrefs.edit().putFloat("glass_opacity", it).apply()
                                         },
                                         valueRange = 0.35f..1f,
-                                        colors = iosBlueSlider
+                                        accentColor = Color(0xFF0A84FF)
                                     )
                                 }
                             }
@@ -7060,7 +7138,7 @@ private fun SettingsScreen(
                                         Text("Default Widget Height", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                         Text("${homeWidgetHeightDp.toInt()} dp", color = settingsSecondary, fontSize = 13.sp)
                                     }
-                                    Slider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f, colors = iosBlueSlider)
+                                    IOS27LiquidSlider(value = homeWidgetHeightDp.coerceIn(100f, 230f), onValueChange = onWidgetHeightChanged, valueRange = 100f..230f, accentColor = Color(0xFF0A84FF))
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf("Small" to 110f, "Medium" to 160f, "Large" to 220f).forEach { (label, h) ->
                                             val sel = kotlin.math.abs(homeWidgetHeightDp - h) < 12f
@@ -7204,7 +7282,7 @@ private fun SettingsScreen(
                                         Text("Animation Duration", color = settingsPrimary, fontSize = 14.sp)
                                         Text("${(animationSpeed * 100).toInt()}%", color = settingsSecondary, fontSize = 13.sp)
                                     }
-                                    Slider(
+                                    IOS27LiquidSlider(
                                         value = animationSpeed,
                                         onValueChange = {
                                             animationSpeed = it
@@ -7212,8 +7290,95 @@ private fun SettingsScreen(
                                             onMotionSettingsChanged(reduceMotion, animationSpeed)
                                         },
                                         valueRange = 0.5f..1.5f,
-                                        colors = iosBlueSlider
+                                        accentColor = Color(0xFF0A84FF)
                                     )
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                var parallaxEnabledPref by remember { mutableStateOf(settingsPrefs.getBoolean("parallax_motion_enabled", true)) }
+                                var parallaxStrengthPref by remember { mutableFloatStateOf(settingsPrefs.getFloat("parallax_strength", 1.0f).coerceIn(0.2f, 2.0f)) }
+                                var standbyChargingPref by remember { mutableStateOf(settingsPrefs.getBoolean("lock_standby_charging_enabled", true)) }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text("Home Perspective Motion", color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                        Text("iPhone-style wallpaper & icon parallax when tilting", color = settingsSecondary, fontSize = 12.sp)
+                                    }
+                                    IOSSettingsSwitch(checked = parallaxEnabledPref, onCheckedChange = {
+                                        parallaxEnabledPref = it
+                                        settingsPrefs.edit().putBoolean("parallax_motion_enabled", it).apply()
+                                    })
+                                }
+                                if (parallaxEnabledPref) {
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Perspective Depth", color = settingsPrimary, fontSize = 14.sp)
+                                            Text("${(parallaxStrengthPref * 100).toInt()}%", color = settingsSecondary, fontSize = 13.sp)
+                                        }
+                                        IOS27LiquidSlider(
+                                            value = parallaxStrengthPref,
+                                            onValueChange = {
+                                                parallaxStrengthPref = it
+                                                settingsPrefs.edit().putFloat("parallax_strength", it).apply()
+                                            },
+                                            valueRange = 0.2f..2.0f,
+                                            accentColor = Color(0xFF34C759)
+                                        )
+                                    }
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text("StandBy OLED Charging Screen", color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                        Text("Pure black CometOS / iOS charging screen on Lock Screen", color = settingsSecondary, fontSize = 12.sp)
+                                    }
+                                    IOSSettingsSwitch(checked = standbyChargingPref, onCheckedChange = {
+                                        standbyChargingPref = it
+                                        settingsPrefs.edit().putBoolean("lock_standby_charging_enabled", it).apply()
+                                    })
+                                }
+                            }
+                            // Wippix Crash Guard Diagnostics Card
+                            var crashLogText by remember { mutableStateOf(WippixCrashGuard.getLastCrash(context)) }
+                            val crashLogTime = remember(crashLogText) { WippixCrashGuard.getLastCrashTime(context) }
+                            IOSSettingsGroup {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("CRASH GUARD DIAGNOSTICS", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                                        Box(
+                                            Modifier.clip(CircleShape)
+                                                .background(if (crashLogText.isBlank()) Color(0x2834C759) else Color(0x28FF9F0A))
+                                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                if (crashLogText.isBlank()) "Healthy · 0 crashes" else "Log saved",
+                                                color = if (crashLogText.isBlank()) Color(0xFF34C759) else Color(0xFFFF9F0A),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    if (crashLogText.isBlank()) {
+                                        Text("Wippix Crash Guard is active. If an unexpected error ever happens, the full trace appears here.", color = settingsSecondary, fontSize = 12.sp)
+                                    } else {
+                                        Text("Last captured: $crashLogTime", color = settingsPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(crashLogText.take(650), color = settingsSecondary, fontSize = 10.sp, lineHeight = 14.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Box(
+                                                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x24FF3B30))
+                                                    .clickable { WippixCrashGuard.clearLastCrash(context); crashLogText = "" }
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text("Clear Log", color = Color(0xFFFF453A), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -7376,7 +7541,52 @@ private fun NotificationCentreScreen(
     val dateLine = remember(now) { SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(now) }
     val timeLine = remember(now) { SimpleDateFormat("H:mm", Locale.getDefault()).format(now) }
     val batteryPct = remember(now) {
-        batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+        runCatching { batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100) }.getOrDefault(80)
+    }
+    var isChargingNow by remember {
+        mutableStateOf(
+            runCatching {
+                val st = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val status = st?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            }.getOrDefault(false)
+        )
+    }
+    val standbyEnabled = remember(now) { lockPrefs.getBoolean("lock_standby_charging_enabled", true) }
+    var standbyDismissed by remember { mutableStateOf(false) }
+    val savedClockStretch = remember(now) { lockPrefs.getFloat("lock_clock_height", 1.38f).coerceIn(0.85f, 2.25f) }
+    val savedClockOpacity = remember(now) { lockPrefs.getFloat("lock_clock_opacity", 0.78f).coerceIn(0.15f, 1.0f) }
+    val savedClockStyle = remember(now) { lockPrefs.getString("lock_clock_style", "Classic").orEmpty() }
+    val savedClockFontFamily = remember(savedClockStyle) {
+        when (savedClockStyle) {
+            "Serif", "Editorial" -> androidx.compose.ui.text.font.FontFamily.Serif
+            "Mono", "Technical" -> androidx.compose.ui.text.font.FontFamily.Monospace
+            else -> androidx.compose.ui.text.font.FontFamily.SansSerif
+        }
+    }
+    DisposableEffect(context) {
+        val lockBatRecv = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                when (i?.action) {
+                    Intent.ACTION_POWER_CONNECTED -> { isChargingNow = true; standbyDismissed = false }
+                    Intent.ACTION_POWER_DISCONNECTED -> { isChargingNow = false; standbyDismissed = false }
+                    Intent.ACTION_BATTERY_CHANGED -> {
+                        val s = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                        isChargingNow = s == BatteryManager.BATTERY_STATUS_CHARGING || s == BatteryManager.BATTERY_STATUS_FULL
+                    }
+                }
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(lockBatRecv, f, Context.RECEIVER_EXPORTED)
+            else @Suppress("DEPRECATION") context.registerReceiver(lockBatRecv, f)
+        }
+        onDispose { runCatching { context.unregisterReceiver(lockBatRecv) } }
     }
 
     val groups = remember(notificationJson) {
@@ -7444,6 +7654,17 @@ private fun NotificationCentreScreen(
                 )
         )
 
+        if (isChargingNow && standbyEnabled && !standbyDismissed && !switcherMode) {
+            WippixStandByChargingScreen(
+                timeLine = timeLine,
+                dateLine = dateLine,
+                batteryPct = batteryPct,
+                clockStretchY = savedClockStretch,
+                clockFontFamily = savedClockFontFamily,
+                onWake = { standbyDismissed = true }
+            )
+            return@Box
+        }
         if (switcherMode) {
             // Classic Apple iOS Lock Screen Long-Press Carousel Switcher UI!
             val switcherPagerState = androidx.compose.foundation.pager.rememberPagerState(
@@ -7736,16 +7957,47 @@ private fun NotificationCentreScreen(
                     style = TextStyle(shadow = Shadow(Color(0x66000000), Offset(0f, 1f), 6f))
                 )
             }
-            // Translucent iOS 27 Liquid Glass Clock numerals (live-styled by your chosen Lock Screen card!)
-            Text(
-                timeLine,
-                color = activeClockColor,
-                fontSize = activeClockSize,
-                fontWeight = activeClockWeight,
-                letterSpacing = (-3.5).sp,
-                lineHeight = 94.sp,
-                style = TextStyle(shadow = Shadow(Color(0x66FFFFFF), Offset(0f, 0f), 14f))
-            )
+            // Translucent iOS 27 Liquid Glass Stretched Clock numerals (live-styled by LockScreenCustomizer!)
+            val extraStretchPad = ((savedClockStretch - 1f).coerceAtLeast(0f) * 34f).dp
+            Box(
+                modifier = Modifier.padding(vertical = extraStretchPad / 2f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    timeLine,
+                    color = activeClockColor.copy(alpha = savedClockOpacity.coerceIn(0.20f, 1.0f)),
+                    fontSize = activeClockSize,
+                    fontWeight = activeClockWeight,
+                    fontFamily = savedClockFontFamily,
+                    letterSpacing = (-3.5).sp,
+                    lineHeight = 94.sp,
+                    style = TextStyle(shadow = Shadow(Color(0x78FFFFFF), Offset(0f, 0f), 16f)),
+                    modifier = Modifier.graphicsLayer {
+                        scaleY = savedClockStretch
+                    }
+                )
+            }
+            if (isChargingNow) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x3830D158))
+                        .border(1.dp, Color(0x8030D158), CircleShape)
+                        .clickable { standbyDismissed = false }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Default.Bolt, null, tint = Color(0xFF5CFF8A), modifier = Modifier.size(14.dp))
+                    Text(
+                        "Charging · $batteryPct% · Tap for StandBy",
+                        color = Color(0xFFD8FFE3),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
             // 3-Widget iOS 27 Lock Screen Row: Weather · Circular Battery Gauge · Liquid Glass Sunset/Notif Orb
             Row(
@@ -9419,26 +9671,26 @@ private fun DockSettingsScreen(
                     Text("Icon size", color = primary, fontSize = 13.sp)
                     Text("${iconSize.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = iconSize, onValueChange = { iconSize = it; saveDock("dock_icon_size", it) },
-                    valueRange = 42f..58f, colors = dockSliderColors)
+                IOS27LiquidSlider(value = iconSize, onValueChange = { iconSize = it; saveDock("dock_icon_size", it) },
+                    valueRange = 42f..58f, accentColor = Color(0xFF0A84FF))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Icon spacing", color = primary, fontSize = 13.sp)
                     Text("${spacing.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = spacing, onValueChange = { spacing = it; saveDock("dock_spacing", it) },
-                    valueRange = 0f..10f, colors = dockSliderColors)
+                IOS27LiquidSlider(value = spacing, onValueChange = { spacing = it; saveDock("dock_spacing", it) },
+                    valueRange = 0f..10f, accentColor = Color(0xFF0A84FF))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Glass opacity", color = primary, fontSize = 13.sp)
                     Text("${(opacity * 100).toInt()}%", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = opacity, onValueChange = { opacity = it; saveDock("dock_opacity", it) },
-                    valueRange = 0.55f..1f, colors = dockSliderColors)
+                IOS27LiquidSlider(value = opacity, onValueChange = { opacity = it; saveDock("dock_opacity", it) },
+                    valueRange = 0.55f..1f, accentColor = Color(0xFF0A84FF))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Corner roundness", color = primary, fontSize = 13.sp)
                     Text("${corner.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = corner, onValueChange = { corner = it; saveDock("dock_corner", it) },
-                    valueRange = 22f..40f, colors = dockSliderColors)
+                IOS27LiquidSlider(value = corner, onValueChange = { corner = it; saveDock("dock_corner", it) },
+                    valueRange = 22f..40f, accentColor = Color(0xFF0A84FF))
                 Box(Modifier.fillMaxWidth().height(66.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.fillMaxWidth().height(58.dp).graphicsLayer { alpha = opacity }) {
                         LiquidGlassPanel(Modifier.fillMaxSize(), RoundedCornerShape(corner.dp), dockStyle = true) {
@@ -9601,15 +9853,34 @@ private fun DynamicIslandSettingsScreen(
                     Text("${islandWidthDp.toInt()} × ${islandHeightDp.toInt()} dp · X:${islandOffsetXDp.toInt()} Y:${islandOffsetYDp.toInt()}",
                         color = primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
+                val sysOverlayOn = remember(context, enabled) {
+                    runCatching {
+                        Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                            .orEmpty().contains("WippixIslandOverlayService", ignoreCase = true)
+                    }.getOrDefault(false)
+                }
                 Box(
                     Modifier
                         .clip(CircleShape)
-                        .background(if (enabled) Color(0x2834C759) else Color(0x24FF3B30))
+                        .background(if (enabled && sysOverlayOn) Color(0x2834C759) else if (enabled) Color(0x28FF9F0A) else Color(0x24FF3B30))
+                        .clickable {
+                            if (!sysOverlayOn) {
+                                runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }
+                        }
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        if (enabled) "Live at top" else "Off",
-                        color = if (enabled) Color(0xFF34C759) else Color(0xFFFF3B30),
+                        when {
+                            !enabled -> "Off"
+                            sysOverlayOn -> "Everywhere · Active"
+                            else -> "Tap to Enable Everywhere"
+                        },
+                        color = when {
+                            !enabled -> Color(0xFFFF3B30)
+                            sysOverlayOn -> Color(0xFF34C759)
+                            else -> Color(0xFFFF9F0A)
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -9711,42 +9982,42 @@ private fun DynamicIslandSettingsScreen(
                     Text("Width", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandWidthDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = islandWidthDp.coerceIn(72f, 180f), onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 72f..180f, colors = iosSliderColors)
+                IOS27LiquidSlider(value = islandWidthDp.coerceIn(72f, 180f), onValueChange = { onSizeChange(it, islandHeightDp) }, valueRange = 72f..180f, accentColor = Color(0xFF0A84FF))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Height", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("${islandHeightDp.toInt()} dp", color = secondary, fontSize = 12.sp)
                 }
-                Slider(value = islandHeightDp.coerceIn(24f, 46f), onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 24f..46f, colors = iosSliderColors)
+                IOS27LiquidSlider(value = islandHeightDp.coerceIn(24f, 46f), onValueChange = { onSizeChange(islandWidthDp, it) }, valueRange = 24f..46f, accentColor = Color(0xFF0A84FF))
                 Text("Stretched width · preview", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Expanded width", color = secondary, fontSize = 11.sp)
                     Text("${previewExpandedWidth.toInt()} dp", color = secondary, fontSize = 11.sp)
                 }
-                Slider(
+                IOS27LiquidSlider(
                     value = previewExpandedWidth,
                     onValueChange = { previewExpandedWidth = it },
                     onValueChangeFinished = { onExpandedSizeChange(previewExpandedWidth, previewExpandedHeight) },
                     valueRange = 218f..420f,
-                    colors = iosSliderColors
+                    accentColor = Color(0xFF0A84FF)
                 )
                 Text("Stretched height · preview", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Expanded height", color = secondary, fontSize = 11.sp)
                     Text("${previewExpandedHeight.toInt()} dp", color = secondary, fontSize = 11.sp)
                 }
-                Slider(
+                IOS27LiquidSlider(
                     value = previewExpandedHeight,
                     onValueChange = { previewExpandedHeight = it },
                     onValueChangeFinished = { onExpandedSizeChange(previewExpandedWidth, previewExpandedHeight) },
                     valueRange = 48f..140f,
-                    colors = iosSliderColors
+                    accentColor = Color(0xFF0A84FF)
                 )
                 Text("The live Dynamic Island at the top of your screen updates in real time as you drag.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
                 Text("Position · horizontal", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f, colors = iosSliderColors)
+                IOS27LiquidSlider(value = islandOffsetXDp, onValueChange = { onPositionChange(it, islandOffsetYDp) }, valueRange = -100f..100f, accentColor = Color(0xFF0A84FF))
                 Text("Position · vertical", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Slider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -48f..100f, colors = iosSliderColors)
+                IOS27LiquidSlider(value = islandOffsetYDp, onValueChange = { onPositionChange(islandOffsetXDp, it) }, valueRange = -48f..100f, accentColor = Color(0xFF0A84FF))
                 Text("Move it above the screen edge to centre the capsule over your front camera, or lower it as needed.",
                     color = secondary, fontSize = 11.sp, lineHeight = 16.sp)
             }
