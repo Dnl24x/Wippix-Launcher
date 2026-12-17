@@ -1511,6 +1511,86 @@ private fun SetupPreferencesPage(
             onCheckedChange = onPerformanceLiteMode,
             accentIcon = Icons.Rounded.Speed
         )
+
+        // iOS 27 & CometOS Flagship Controls (persisted live into wippix_settings)
+        val setupContext = androidx.compose.ui.platform.LocalContext.current
+        val setupPrefs = remember(setupContext) {
+            setupContext.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
+        }
+        var parallaxEnabled by remember { mutableStateOf(setupPrefs.getBoolean("parallax_motion_enabled", true)) }
+        var parallaxDepth by remember { mutableFloatStateOf(setupPrefs.getFloat("parallax_strength", 1.0f).coerceIn(0.2f, 2.0f)) }
+        var glassIntensity by remember { mutableFloatStateOf(setupPrefs.getFloat("glass_opacity", 0.72f).coerceIn(0.35f, 1.0f)) }
+        var standbyCharging by remember { mutableStateOf(setupPrefs.getBoolean("lock_standby_charging_enabled", true)) }
+        var stretchedClock by remember { mutableStateOf(setupPrefs.getFloat("lock_clock_height", 1.38f) > 1.15f) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("LIQUID GLASS INTENSITY", color = Color.White.copy(alpha = 0.68f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                Text("${(glassIntensity * 100).toInt()}%", color = Color(0xFF66D1FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            IOS27LiquidSlider(
+                value = glassIntensity,
+                onValueChange = {
+                    glassIntensity = it
+                    setupPrefs.edit().putFloat("glass_opacity", it).apply()
+                },
+                valueRange = 0.35f..1.0f,
+                accentColor = Color(0xFF0A84FF),
+                darkTrack = true
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("PARALLAX PERSPECTIVE DEPTH", color = Color.White.copy(alpha = 0.68f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                Text("${(parallaxDepth * 100).toInt()}%", color = Color(0xFF66D1FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            IOS27LiquidSlider(
+                value = parallaxDepth,
+                onValueChange = {
+                    parallaxDepth = it
+                    setupPrefs.edit().putFloat("parallax_strength", it).apply()
+                },
+                valueRange = 0.2f..2.0f,
+                accentColor = Color(0xFF34C759),
+                darkTrack = true
+            )
+        }
+
+        SetupToggleRow(
+            title = "Home Perspective Motion",
+            subtitle = "iPhone-style wallpaper & icon parallax when you tilt your phone",
+            checked = parallaxEnabled,
+            onCheckedChange = {
+                parallaxEnabled = it
+                setupPrefs.edit().putBoolean("parallax_motion_enabled", it).apply()
+            }
+        )
+
+        SetupToggleRow(
+            title = "iOS 27 Stretched Lock Clock",
+            subtitle = "Tall, glass-styled Lock Screen numerals (long-press Lock Screen to customize)",
+            checked = stretchedClock,
+            onCheckedChange = {
+                stretchedClock = it
+                setupPrefs.edit().putFloat("lock_clock_height", if (it) 1.42f else 1.0f).apply()
+            }
+        )
+
+        SetupToggleRow(
+            title = "StandBy OLED Charging Screen",
+            subtitle = "Pure black CometOS / iOS charging screen with glowing clock & green battery ring",
+            checked = standbyCharging,
+            onCheckedChange = {
+                standbyCharging = it
+                setupPrefs.edit().putBoolean("lock_standby_charging_enabled", it).apply()
+            }
+        )
     }
 }
 
