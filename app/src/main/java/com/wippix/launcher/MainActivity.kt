@@ -448,6 +448,7 @@ class MainActivity : ComponentActivity() {
                     setupRequired = false
                 },
                 onChooseBuiltinWallpaper = ::applyBuiltinWallpaper,
+                onChooseBundledWallpaper = ::applyBundledWallpaper,
                 iconAppearance = iconAppearance,
                 settingsTheme = settingsTheme,
                 onSettingsThemeChanged = { theme -> settingsTheme = theme; islandPrefs.edit().putString("settings_theme", theme).apply() },
@@ -779,6 +780,23 @@ class MainActivity : ComponentActivity() {
                 "Couldn't apply Wippix Pearl wallpaper.",
                 android.widget.Toast.LENGTH_LONG
             ).show()
+        }
+    }
+
+    private fun applyBundledWallpaper(resId: Int) {
+        runCatching {
+            val bmp = BitmapFactory.decodeResource(resources, resId)
+                ?: throw IllegalStateException("Bundled wallpaper missing")
+            val file = File(filesDir, "wippix-bundled-wallpaper.png")
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 96, it) }
+            bmp.recycle()
+            getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                .putString("custom_wallpaper_path", file.absolutePath)
+                .remove("custom_wallpaper_uri")
+                .apply()
+            refreshWallpaper()
+        }.onFailure {
+            android.widget.Toast.makeText(this, "Couldn't apply wallpaper.", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1456,6 +1474,7 @@ private fun WippixLauncher(
     onRerunSetup: () -> Unit = {},
     onSetupFinished: (String, String, Boolean) -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
+    onChooseBundledWallpaper: (Int) -> Unit = {},
     iconAppearance: String,
     onIconAppearanceChanged: (String) -> Unit,
     settingsTheme: String,
@@ -2128,6 +2147,7 @@ private fun WippixLauncher(
                         onDownloadUpdate = onDownloadUpdate,
                         onInstallUpdate = onInstallUpdate,
                         onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
+                        onChooseBundledWallpaper = onChooseBundledWallpaper,
                         onPickWallpaper = onPickWallpaper,
                         onResetWallpaper = onResetWallpaper,
                         onPickLockWallpaper = onPickLockWallpaper,
@@ -5828,6 +5848,7 @@ private fun SettingsScreen(
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
+    onChooseBundledWallpaper: (Int) -> Unit = {},
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
     onPickLockWallpaper: () -> Unit = {},
@@ -7108,6 +7129,12 @@ private fun SettingsScreen(
                                 }
                             }
                             IOSSettingsGroup {
+                                IOS27NavRow(Icons.Default.AutoAwesome, Color(0xFF38BDF8), "iPhone Air Wallpaper", "Figma Asset", showDivider = true) {
+                                    onChooseBundledWallpaper(R.drawable.wp_iphone_air)
+                                }
+                                IOS27NavRow(Icons.Default.Wallpaper, Color(0xFF007AFF), "iPhone 17 Wallpaper", "Figma Asset", showDivider = true) {
+                                    onChooseBundledWallpaper(R.drawable.wp_iphone_17)
+                                }
                                 IOS27NavRow(Icons.Default.AutoAwesome, Color(0xFFC8A98E), "Wippix Pearl Wallpaper", "Built-in", showDivider = true, onClick = onChooseBuiltinWallpaper)
                                 IOS27NavRow(Icons.Default.Lock, Color(0xFF5856D6), "Choose Lock Screen Photo", "Separate", showDivider = true, onClick = onPickLockWallpaper)
                                 IOS27NavRow(Icons.Default.RestartAlt, Color(0xFF8E8E93), "Use Android System Wallpaper", "Reset", showDivider = false, onClick = onResetWallpaper)
@@ -7767,7 +7794,21 @@ private fun NotificationCentreScreen(
                                         switcherMode = false
                                     }
                             ) {
-                                if (lockWallpaper != null) {
+                                if (cardIndex == 1) {
+                                    Image(
+                                        painter = painterResource(R.drawable.wp_iphone_air),
+                                        contentDescription = "iPhone Air",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                    )
+                                } else if (cardIndex == 2) {
+                                    Image(
+                                        painter = painterResource(R.drawable.wp_iphone_17),
+                                        contentDescription = "iPhone 17",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                    )
+                                } else if (lockWallpaper != null) {
                                     Image(
                                         bitmap = lockWallpaper,
                                         contentDescription = null,
@@ -9997,6 +10038,12 @@ private fun DynamicIslandSettingsScreen(
                         "iPhone 18 Pro (Default)",
                         "Sleek smaller capsule · 96 × 30 dp",
                         96f, 30f, 332f, 88f, null
+                    ),
+                    IslandPresetOption(
+                        "iphone_17_air",
+                        "iPhone 17 / iPhone Air",
+                        "Official Figma iPhone 17 & Air capsule · 112 × 32 dp",
+                        112f, 32f, 340f, 92f, null
                     ),
                     IslandPresetOption(
                         WippixIslandOverlayService.PRESET_IPHONE_CLASSIC,
