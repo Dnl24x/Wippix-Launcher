@@ -31,6 +31,12 @@ android {
                 signingConfig = signingConfigs.getByName("ciDebug")
             }
         }
+        getByName("release") {
+            // GitHub Actions places the persistent CI keystore at this path before
+            // assembling the release. Signing gives the APK the expected app-release.apk
+            // filename instead of app-release-unsigned.apk.
+            signingConfig = signingConfigs.getByName("ciDebug")
+        }
     }
 
     buildFeatures {
