@@ -255,26 +255,27 @@ internal fun WippixAIOverlay(
                 )
         ) {
             val hasAnswer = result != null
-            val cardShape = RoundedCornerShape(if (hasAnswer) 38.dp else 44.dp)
+            val cardShape = if (hasAnswer) RoundedCornerShape(36.dp)
+                else RoundedCornerShape(topStart = 42.dp, topEnd = 42.dp, bottomStart = 72.dp, bottomEnd = 72.dp)
             Box(
                 Modifier
-                    .then(if (hasAnswer) Modifier.fillMaxWidth() else Modifier.width(196.dp))
+                    .then(if (hasAnswer) Modifier.fillMaxWidth() else Modifier.width(156.dp))
                     .animateContentSize(animationSpec = WippixSprings.bouncyPop())
                     .clip(cardShape)
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color(0xFF000000),
-                            0.66f to Color(0xF602040A),
-                            0.88f to Color(0xA80B1020),
-                            1.0f to Color(0x40FFFFFF)
+                            0.44f to Color(0xF804060C),
+                            0.74f to Color(0x88141A28),
+                            1.0f to Color(0x46FFFFFF)
                         )
                     )
                     .border(
-                        width = 1.dp,
+                        width = 1.1.dp,
                         brush = Brush.verticalGradient(
-                            0.0f to Color(0x38FFFFFF),
-                            0.72f to Color(0x20FFFFFF),
-                            1.0f to Color(0xAAFFFFFF)
+                            0.0f to Color(0x30FFFFFF),
+                            0.55f to Color(0x44FFFFFF),
+                            1.0f to Color(0xCCFFFFFF)
                         ),
                         shape = cardShape
                     )
@@ -282,24 +283,58 @@ internal fun WippixAIOverlay(
                 AnimatedContent(
                     targetState = result,
                     transitionSpec = {
-                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = WippixSprings.bouncyPop())) togetherWith
-                            (fadeOut(tween(130)) + scaleOut(targetScale = 0.96f))
+                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = WippixSprings.bouncyPop())) togetherWith
+                            (fadeOut(tween(130)) + scaleOut(targetScale = 0.95f))
                     },
                     label = "wippix-ai-state"
                 ) { activeResult ->
                     if (activeResult == null) {
-                        // State 1: Iconic iOS 27 Siri Rainbow Wave Pill
+                        // State 1: Exact iOS 27 Siri 3D Prismatic Liquid Glass Droplet Orb emerging from Dynamic Island!
                         Box(
-                            Modifier.fillMaxWidth().height(104.dp),
+                            Modifier.fillMaxWidth().height(136.dp),
                             contentAlignment = Alignment.Center
                         ) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val w = size.width
+                                val h = size.height
+                                drawOval(
+                                    brush = Brush.horizontalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.20f to Color(0x8838BDF8),
+                                        0.42f to Color(0xEEFFFFFF),
+                                        0.62f to Color(0xCCFB923C),
+                                        0.82f to Color(0x77F472B6),
+                                        1.0f to Color.Transparent
+                                    ),
+                                    topLeft = Offset(w * 0.04f, h * 0.42f),
+                                    size = androidx.compose.ui.geometry.Size(w * 0.92f, h * 0.14f)
+                                )
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        listOf(Color(0x5538BDF8), Color.Transparent),
+                                        center = Offset(w * 0.30f, h * 0.78f),
+                                        radius = w * 0.34f
+                                    ),
+                                    radius = w * 0.34f,
+                                    center = Offset(w * 0.30f, h * 0.78f)
+                                )
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        listOf(Color(0x55FFFFFF), Color.Transparent),
+                                        center = Offset(w * 0.70f, h * 0.78f),
+                                        radius = w * 0.30f
+                                    ),
+                                    radius = w * 0.30f,
+                                    center = Offset(w * 0.70f, h * 0.78f)
+                                )
+                            }
                             IOS27SiriWaveCanvas(
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 22.dp),
                                 reduceMotion = reduceMotion
                             )
                             Text(
                                 "Wippix AI",
-                                color = Color(0xCCFFFFFF),
+                                color = Color(0xDDFFFFFF),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 1.1.sp,

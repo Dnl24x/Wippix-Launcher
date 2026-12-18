@@ -2202,6 +2202,10 @@ private fun WippixLauncher(
                 NotificationCentreScreen(
                     notificationJson = notificationSnapshot,
                     lockWallpaper = lockWallpaper ?: wallpaper,
+                    mediaTitle = islandMediaTitle,
+                    mediaArtist = islandMediaArtist,
+                    mediaPackage = islandMediaPackage,
+                    mediaPlaying = islandMediaPlaying,
                     onBack = { showNotificationCentre = false; liveNotificationDrag = 0f },
                     onCustomizeLockScreen = {
                         showNotificationCentre = false
@@ -7496,6 +7500,10 @@ private fun SettingsScreen(
 private fun NotificationCentreScreen(
     notificationJson: String,
     lockWallpaper: ImageBitmap? = null,
+    mediaTitle: String = "",
+    mediaArtist: String = "",
+    mediaPackage: String = "",
+    mediaPlaying: Boolean = false,
     onBack: () -> Unit,
     onCustomizeLockScreen: () -> Unit = {},
     onPickLockWallpaper: () -> Unit = {},
@@ -8268,6 +8276,55 @@ private fun NotificationCentreScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Floating iOS 26/27 Liquid Glass Now Playing Media Card above Flashlight & Camera (Image 1!)
+            if (mediaTitle.isNotBlank() || mediaPlaying) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color(0x52141824))
+                        .border(0.9.dp, Color(0x55FFFFFF), RoundedCornerShape(26.dp))
+                        .clickable { if (mediaPackage.isNotBlank()) onOpenApp(mediaPackage) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                Modifier.size(44.dp).clip(RoundedCornerShape(11.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF7C3AED)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(mediaTitle.ifBlank { "Now Playing" }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(mediaArtist.ifBlank { "Audio" }, color = Color(0xCCFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Default.GraphicEq, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(20.dp))
+                        }
+                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x38FFFFFF))) {
+                            Box(Modifier.fillMaxWidth(0.38f).fillMaxHeight().clip(CircleShape).background(Color(0xEEFFFFFF)))
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.FastRewind, "Previous", tint = Color.White, modifier = Modifier.size(28.dp).clickable {
+                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "previous"))
+                            })
+                            Icon(if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(34.dp).clickable {
+                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "play_pause"))
+                            })
+                            Icon(Icons.Default.FastForward, "Next", tint = Color.White, modifier = Modifier.size(28.dp).clickable {
+                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "next"))
+                            })
                         }
                     }
                 }
@@ -10458,68 +10515,74 @@ private fun AppLibrary(
                 }
             }, label = "app-library-navigation") {
             if (!showingGrid) {
-                Column(Modifier.fillMaxSize()) {
+                // Whole-screen scrolling App Library (Suggestions + Categories scroll together under the pinned Search Bar!)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(15.dp)
+                ) {
                     if (suggestions.isNotEmpty()) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 15.dp, bottom = 8.dp)
-                                .clickable { selectedCategory = "Suggestions" },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("SUGGESTIONS", color = librarySecondary, fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("SEE ALL", color = libraryMuted, fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
-                                Icon(Icons.Default.ChevronRight, contentDescription = null,
-                                    tint = libraryMuted, modifier = Modifier.size(14.dp))
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "header-suggestions") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 2.dp)
+                                    .clickable { selectedCategory = "Suggestions" },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("SUGGESTIONS", color = librarySecondary, fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("SEE ALL", color = libraryMuted, fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                                    Icon(Icons.Default.ChevronRight, contentDescription = null,
+                                        tint = libraryMuted, modifier = Modifier.size(14.dp))
+                                }
                             }
                         }
-                        LiquidGlassPanel(
-                            Modifier.fillMaxWidth().height(106.dp),
-                            RoundedCornerShape(24.dp),
-                            dockStyle = true
-                        ) {
-                            Row(
-                                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "card-suggestions") {
+                            LiquidGlassPanel(
+                                Modifier.fillMaxWidth().height(106.dp),
+                                RoundedCornerShape(24.dp),
+                                dockStyle = true
                             ) {
-                                suggestions.forEach { app ->
-                                    Column(
-                                        Modifier.weight(1f).fillMaxHeight()
-                                            .clickable { launchApp(app.packageName) },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        IOS27AppIconTile(
-                                            bitmap = app.icon,
-                                            packageName = app.packageName,
-                                            label = app.label,
-                                            size = 48.dp,
-                                            appearance = LocalWippixIconAppearance.current
-                                        )
-                                        Spacer(Modifier.height(5.dp))
-                                        Text(app.label, color = libraryPrimary, fontSize = 9.sp,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center)
+                                Row(
+                                    Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    suggestions.forEach { app ->
+                                        Column(
+                                            Modifier.weight(1f).fillMaxHeight()
+                                                .clickable { launchApp(app.packageName) },
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            IOS27AppIconTile(
+                                                bitmap = app.icon,
+                                                packageName = app.packageName,
+                                                label = app.label,
+                                                size = 48.dp,
+                                                appearance = LocalWippixIconAppearance.current
+                                            )
+                                            Spacer(Modifier.height(5.dp))
+                                            Text(app.label, color = libraryPrimary, fontSize = 9.sp,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("CATEGORIES", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                        Text(apps.size.toString() + " APPS", color = libraryMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "header-categories") {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("CATEGORIES", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                            Text(apps.size.toString() + " APPS", color = libraryMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                        }
                     }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(top = 5.dp, bottom = 22.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(17.dp)
-                    ) {
-                        items(categoryTiles, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
+                    items(categoryTiles, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
                             val tileShape = RoundedCornerShape(25.dp)
                             Box(
                                 Modifier.fillMaxWidth().height(158.dp)
@@ -10569,7 +10632,6 @@ private fun AppLibrary(
                             }
                         }
                     }
-                }
             } else if (visibleApps.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
