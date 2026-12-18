@@ -7697,7 +7697,7 @@ private fun NotificationCentreScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xB8070A12))
+                    .background(Color(0x68050810))
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
@@ -7751,7 +7751,7 @@ private fun NotificationCentreScreen(
                                     }
                                     .shadow(24.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black)
                                     .clip(cardShape)
-                                    .background(Color(0xFF121724))
+                                    .background(if (lockWallpaper != null) Color(0xFF121724) else Color(0x280A0F1A))
                                     .border(
                                         width = if (isSelected) 2.2.dp else 1.2.dp,
                                         brush = Brush.verticalGradient(
@@ -7785,20 +7785,24 @@ private fun NotificationCentreScreen(
                                     Text(
                                         shortDate,
                                         color = Color(0xF0FFFFFF),
-                                        fontSize = 14.sp,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    Text(
-                                        timeLine,
-                                        color = cColor,
-                                        fontSize = 64.sp,
-                                        fontWeight = cWeight,
-                                        letterSpacing = (-2.5).sp
+                                    Spacer(Modifier.height(4.dp))
+                                    IOS27LiquidGlassClock(
+                                        timeText = timeLine,
+                                        stretchY = 1.48f,
+                                        weightFraction = 0.22f,
+                                        fontStyle = if (cardIndex == 1) "Serif" else "Classic",
+                                        tintColor = cColor,
+                                        opacity = 0.85f,
+                                        isGlass = true,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
-                                    Spacer(Modifier.height(10.dp))
-                                    // Mini 3-widget preview row inside card
+                                    Spacer(Modifier.weight(1f))
+                                    // Mini 3-widget preview row tucked cleanly at bottom of card (never covers wallpaper center!)
                                     Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceEvenly,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -7812,7 +7816,6 @@ private fun NotificationCentreScreen(
                                             Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                         }
                                     }
-                                    Spacer(Modifier.weight(1f))
                                     // Apple Focus pill inside bottom of Lock Screen card!
                                     Box(
                                         Modifier
@@ -8014,11 +8017,15 @@ private fun NotificationCentreScreen(
                 }
             }
 
-            // 3-Widget iOS 27 Lock Screen Row: Weather · Circular Battery Gauge · Liquid Glass Sunset/Notif Orb
+            // Keep center of wallpaper 100% open & unobstructed — push widgets + notifications to lower third like iOS 27!
+            Spacer(Modifier.weight(1f))
+
+            // 3-Widget iOS 27 Lock Screen Row tucked cleanly above Flashlight & Camera (matches Image 4!)
+            if (groups.isEmpty() && mediaTitle.isBlank() && !mediaPlaying) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+                    .padding(bottom = 8.dp, start = 12.dp, end = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -8088,8 +8095,7 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
-
-            Spacer(Modifier.weight(1f))
+            }
 
             // Stacked Liquid Glass Notification Cards anchored above bottom controls (Image 2 left!)
             if (groups.isNotEmpty()) {
