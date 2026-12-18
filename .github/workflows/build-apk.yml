@@ -43,7 +43,7 @@ jobs:
         id: meta
         run: |
           APP_VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-          if [ -z "$APP_VER" ]; then APP_VER="0.9.18"; fi
+          if [ -z "$APP_VER" ]; then APP_VER="0.9.19"; fi
           COMMIT_MSG=$(git log -1 --pretty=%B)
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
           {
@@ -88,7 +88,7 @@ jobs:
           mkdir -p app/src/main/res/drawable-nodpi
           curl --fail --location "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/Icon%20(1).png" -o app/src/main/res/drawable-nodpi/ic_launcher.png
 
-      - name: Build signed debug APK
+      - name: Build signed release APK
         env:
           WIPPIX_KEYSTORE_PASSWORD: ${{ secrets.WIPPIX_KEYSTORE_PASSWORD }}
           WIPPIX_KEYSTORE_ALIAS: ${{ secrets.WIPPIX_KEY_ALIAS }}
@@ -96,10 +96,10 @@ jobs:
           WIPPIX_KEY_PASSWORD: ${{ secrets.WIPPIX_KEY_PASSWORD }}
         run: |
           export WIPPIX_VERSION_CODE=$((1000 + ${{ github.run_number }}))
-          gradle --build-cache --parallel --configuration-cache assembleDebug
+          gradle --build-cache --parallel --configuration-cache assembleRelease
 
       - name: Prepare update APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Wippix-Launcher.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Wippix-Launcher.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
