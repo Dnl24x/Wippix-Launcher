@@ -89,10 +89,10 @@ jobs:
       - name: Publish GitHub release for in-app updates
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.17-build-${{ github.run_number }}
-          name: Wippix Launcher 0.9.17 (build ${{ github.run_number }})
+          tag_name: v0.9.18-build-${{ github.run_number }}
+          name: Wippix Launcher 0.9.18 (build ${{ github.run_number }})
           body: |
-            ${{ inputs.release_notes || 'Wippix Launcher 0.9.17: Ground-up Apple iOS 27 Settings app (clean inset grouped root + horizontal push sub-pages + iOS 27 Liquid Glass Ultraclear-to-Tinted slider + visual Light/Dark phone picker + Wallpaper pairing preview), classic Apple Lock Screen long-press 3D card carousel switcher (with Focus pill, Customize pill, and + New Wallpaper card), major 120fps engine fix (eliminated 60Hz gyroscope root recompositions & triple stacked full-screen blurs), and eliminated double Dynamic Island when Accessibility overlay is active.' }}
+            ${{ inputs.release_notes || 'Wippix Launcher 0.9.18: Major 120fps Stability & Polish Release — killed AGSL shader compilation stalls in App Library/Control Centre, fixed ColorOS blur lag, fixed App Library whole-screen scroll under pinned Search Bar & blocked background click-through, fixed Lock Screen app-hijack/delay on notification open, added tall stretched iOS 27 Lock Screen glass clock + bottom Now Playing glass card, upgraded Wippix AI to 3D prismatic Liquid Glass droplet orb, added Fullscreen Setup with Beta notice, Terms & 100% Privacy Pledge, Discord Wippix Desktop role add-on, smooth 1:1 Control Centre swipe, and crash guards on all Settings buttons.' }}
 
             Built from commit: ${{ github.sha }}
             Build: ${{ github.run_number }}

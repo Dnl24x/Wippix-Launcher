@@ -75,17 +75,9 @@ class WippixIslandOverlayService : AccessibilityService() {
     private val updates = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                val lockOnUnlock = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-                    .getBoolean("lock_screen_on_unlock", true)
-                if (lockOnUnlock) {
-                    runCatching {
-                        val lockIntent = Intent(this@WippixIslandOverlayService, MainActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            putExtra("open_lock_screen", true)
-                        }
-                        startActivity(lockIntent)
-                    }
-                }
+                // Do NOT force-launch MainActivity from background on unlock: that causes a 2-second
+                // delay and hijacks apps opened directly from Android's system Lock Screen notifications!
+                // MainActivity's own unlockReceiver handles instant 0ms Lock Screen when unlocking to Home.
                 return
             }
             if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {

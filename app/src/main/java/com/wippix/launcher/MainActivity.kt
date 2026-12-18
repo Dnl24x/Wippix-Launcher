@@ -344,7 +344,7 @@ class MainActivity : ComponentActivity() {
         }
         val islandPrefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         val setupCompletedVersion = islandPrefs.getString("setup_completed_version", "").orEmpty()
-        setupRequired = setupCompletedVersion.isBlank()
+        setupRequired = setupCompletedVersion.isBlank() || !islandPrefs.getBoolean("wippix_terms_v1_accepted", false)
         val currentVersion = getInstalledVersionLabel()
         val pendingWelcome = islandPrefs.getString("pending_update_welcome_from", "").orEmpty()
         val previousVersion = islandPrefs.getString("last_launched_version", setupCompletedVersion).orEmpty()
@@ -636,6 +636,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val dataUrl = intent.dataString.orEmpty()
+        if (dataUrl.startsWith("wippix://discord-auth")) {
+            val tok = WippixDiscordAuth.extractTokenFromUrl(dataUrl)
+            if (tok != null) {
+                lifecycleScope.launch { WippixDiscordAuth.verifyAndSaveToken(this@MainActivity, tok) }
+            }
+        }
         if (intent.getBooleanExtra("open_lock_screen", false)) {
             lockScreenTriggerCount++
         }
@@ -1632,7 +1639,7 @@ private fun WippixLauncher(
     }
 
     val view = LocalView.current
-    var wallpaperParallaxPages by remember { mutableFloatStateOf(0f) }
+    val wallpaperParallaxState = remember { mutableFloatStateOf(0f) }
     var liveSpotlightDrag by remember { mutableFloatStateOf(0f) }
     var liveControlCentreDrag by remember { mutableFloatStateOf(0f) }
     var liveLibraryDrag by remember { mutableFloatStateOf(0f) }
@@ -1688,7 +1695,7 @@ private fun WippixLauncher(
                         val depthScale = 1.10f + effectiveDepth * 0.05f
                         scaleX = depthScale
                         scaleY = depthScale
-                        translationX = (-wallpaperParallaxPages * 18.dp.toPx()).coerceIn(-48.dp.toPx(), 48.dp.toPx()) +
+                        translationX = (-wallpaperParallaxState.floatValue * 18.dp.toPx()).coerceIn(-48.dp.toPx(), 48.dp.toPx()) +
                             (if (reduceMotionSetting || liteModeSetting) 0f else tilt.x * 16.dp.toPx())
                         translationY = if (reduceMotionSetting || liteModeSetting) 0f else tilt.y * 12.dp.toPx()
                     },
@@ -1720,51 +1727,38 @@ private fun WippixLauncher(
             val controller = activity?.window?.let {
                 WindowCompat.getInsetsController(it, it.decorView)
             }
+            val fullScreenOnboarding = setupRequired || showUpdateWelcome
             val replaceStatusBar = activeScreen == "home" && !showControlCentre && !showNotificationCentre &&
-                iosStatusBarEnabled && !setupRequired && !showUpdateWelcome
-            if (replaceStatusBar) {
+                iosStatusBarEnabled && !fullScreenOnboarding
+            if (fullScreenOnboarding) {
+                controller?.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+            } else if (replaceStatusBar) {
                 controller?.systemBarsBehavior =
                     androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller?.hide(WindowInsetsCompat.Type.statusBars())
+                controller?.show(WindowInsetsCompat.Type.navigationBars())
             } else {
-                controller?.show(WindowInsetsCompat.Type.statusBars())
+                controller?.show(WindowInsetsCompat.Type.systemBars())
             }
-            onDispose { controller?.show(WindowInsetsCompat.Type.statusBars()) }
+            onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
         }
-        // Native Android 12+ hardware blur of the real system wallpaper behind Control Center,
-        // Settings, Dynamic Island Settings, App Library, and Spotlight!
-        // Sets BOTH setBackgroundBlurRadius AND FLAG_BLUR_BEHIND for full ColorOS / OxygenOS / OneUI / Pixel support.
-        DisposableEffect(showControlCentre, showNotificationCentre, showLibrary, showSpotlight, showSettings, showDynamicIslandSettings, showDockSettings, showLockScreenSettings, showCustomizeIcons, liteModeSetting, context) {
+        // Gentle, ColorOS/OxygenOS-safe system wallpaper blur (avoids heavy FLAG_BLUR_BEHIND 96px SurfaceFlinger stalls!)
+        DisposableEffect(showControlCentre, showLibrary, showSpotlight, activeOverlayScreen, liteModeSetting, context) {
             val window = (context as? ComponentActivity)?.window
             if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val anySettingsOpen = showSettings || showDynamicIslandSettings || showDockSettings || showLockScreenSettings || showCustomizeIcons
                 val blurRadius = if (liteModeSetting) 0 else when {
-                    showControlCentre -> 96
-                    showLibrary || showSpotlight || anySettingsOpen -> 84
+                    showControlCentre || showLibrary || showSpotlight || activeOverlayScreen != null -> 26
                     else -> 0
                 }
                 runCatching {
                     window.setBackgroundBlurRadius(blurRadius)
-                    val lp = window.attributes
-                    if (blurRadius > 0) {
-                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        lp.blurBehindRadius = blurRadius
-                    } else {
-                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        lp.blurBehindRadius = 0
-                    }
-                    window.attributes = lp
                 }
             }
             onDispose {
                 if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    runCatching {
-                        window.setBackgroundBlurRadius(0)
-                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        val lp = window.attributes
-                        lp.blurBehindRadius = 0
-                        window.attributes = lp
-                    }
+                    runCatching { window.setBackgroundBlurRadius(0) }
                 }
             }
         }
@@ -1810,7 +1804,7 @@ private fun WippixLauncher(
                 onSpotlightDragProgress = { liveSpotlightDrag = it },
                 onControlCentreDragProgress = { liveControlCentreDrag = it },
                 onLibraryDragProgress = { liveLibraryDrag = it },
-                onWallpaperParallax = { wallpaperParallaxPages = it },
+                onWallpaperParallax = { wallpaperParallaxState.floatValue = it },
                 dynamicIslandEnabled = dynamicIslandEnabled,
                 useIosStatusBar = iosStatusBarEnabled,
                 islandNotificationTitle = islandNotificationTitle,
@@ -1854,6 +1848,11 @@ private fun WippixLauncher(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .background(Color(0x88080D18).copy(alpha = 0.55f * dragAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* Block clicks from leaking to Home widgets/apps behind Spotlight */ }
                     .graphicsLayer {
                         alpha = dragAlpha
                         translationY = (1f - dragAlpha) * (-36.dp.toPx())
@@ -1879,6 +1878,11 @@ private fun WippixLauncher(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .background(Color(0x96080C16).copy(alpha = 0.62f * dragAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* Block clicks from leaking to Home widgets/apps behind App Library! */ }
                     .graphicsLayer {
                         alpha = dragAlpha
                         translationY = (1f - dragAlpha) * 64.dp.toPx()
@@ -1904,7 +1908,7 @@ private fun WippixLauncher(
             }
         }
 
-        // Settings & customization sub-screens with spring transitions
+        // Settings & customization sub-screens with spring transitions + solid touch shield
         AnimatedVisibility(
             visible = activeOverlayScreen != null,
             enter = if (reduceMotionSetting) fadeIn(tween(1)) else
@@ -1912,6 +1916,14 @@ private fun WippixLauncher(
             exit = if (reduceMotionSetting) fadeOut(tween(1)) else
                 fadeOut(tween(140)) + scaleOut(targetScale = 0.98f, animationSpec = WippixSprings.sheet())
         ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* Block clicks behind Settings */ }
+            ) {
             AnimatedContent(
                 targetState = activeOverlayScreen,
                 transitionSpec = {
@@ -2004,24 +2016,62 @@ private fun WippixLauncher(
                     else -> Unit
                 }
             }
+            }
         }
 
-        // Interactive Control Centre overlay (tracks top-right swipe 1:1 + spring settle)
-        AnimatedVisibility(
-            visible = showControlCentre || liveControlCentreDrag > 0.02f,
-            enter = fadeIn(tween(180)) + scaleIn(initialScale = 1.04f, animationSpec = WippixSprings.sheet()),
-            exit = fadeOut(tween(150)) + scaleOut(targetScale = 1.03f, animationSpec = WippixSprings.sheet())
-        ) {
-            val dragAlpha = if (showControlCentre) 1f else liveControlCentreDrag.coerceIn(0f, 1f)
+        // Interactive 1:1 Finger-Tracked Control Centre overlay (zero lag, tracks top-right swipe down & upward dismiss!)
+        val ccTarget = if (showControlCentre) 1f else liveControlCentreDrag.coerceIn(0f, 1f)
+        val ccProgress by animateFloatAsState(
+            targetValue = ccTarget,
+            animationSpec = if (liveControlCentreDrag > 0.005f && !showControlCentre) {
+                androidx.compose.animation.core.snap()
+            } else {
+                WippixSprings.sheet()
+            },
+            label = "control-centre-1to1"
+        )
+        if (showControlCentre || ccProgress > 0.005f) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .background(Color(0x9C070B14).copy(alpha = 0.68f * ccProgress))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* Block clicks behind Control Centre */ }
+                    .pointerInput(showControlCentre) {
+                        if (showControlCentre) {
+                            var upDrag = 0f
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, amount ->
+                                    upDrag += amount
+                                    if (upDrag < 0f) {
+                                        liveControlCentreDrag = (1f + upDrag / 220.dp.toPx()).coerceIn(0.1f, 1f)
+                                        change.consume()
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (upDrag < -52.dp.toPx()) {
+                                        WippixHaptics.tick(view)
+                                        showControlCentre = false
+                                    }
+                                    liveControlCentreDrag = 0f
+                                    upDrag = 0f
+                                },
+                                onDragCancel = {
+                                    liveControlCentreDrag = 0f
+                                    upDrag = 0f
+                                }
+                            )
+                        }
+                    }
                     .graphicsLayer {
-                        alpha = dragAlpha
-                        val s = 1.04f - dragAlpha * 0.04f
+                        val p = if (showControlCentre && liveControlCentreDrag > 0f) liveControlCentreDrag else ccProgress
+                        alpha = p.coerceIn(0f, 1f)
+                        val s = 0.94f + p * 0.06f
                         scaleX = s
                         scaleY = s
-                        translationY = (1f - dragAlpha) * (-32.dp.toPx())
+                        translationY = (1f - p) * (-96.dp.toPx())
                     }
             ) {
                 ControlCentreScreen(
@@ -2054,6 +2104,10 @@ private fun WippixLauncher(
                 NotificationCentreScreen(
                     notificationJson = notificationSnapshot,
                     lockWallpaper = lockWallpaper ?: wallpaper,
+                    mediaTitle = islandMediaTitle,
+                    mediaArtist = islandMediaArtist,
+                    mediaPackage = islandMediaPackage,
+                    mediaPlaying = islandMediaPlaying,
                     onBack = { showNotificationCentre = false; liveNotificationDrag = 0f },
                     onCustomizeLockScreen = {
                         showNotificationCentre = false
@@ -2095,26 +2149,42 @@ private fun WippixLauncher(
             )
         }
         }
-        if (!showNotificationCentre && !showControlCentre && !showWippixAI && !setupRequired) {
-            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
+        if (!showNotificationCentre && !showControlCentre && !showWippixAI && !setupRequired && activeOverlayScreen == null) {
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(34.dp)
                 .pointerInput(Unit) {
                     var drag = 0f
+                    var isTopRightCC = false
                     detectVerticalDragGestures(
+                        onDragStart = { start ->
+                            drag = 0f
+                            isTopRightCC = start.x >= size.width * 0.66f &&
+                                animationPrefs.getBoolean("control_centre_enabled", true)
+                        },
                         onVerticalDrag = { change, amount ->
                             drag = (drag + amount).coerceAtLeast(0f)
-                            liveNotificationDrag = (drag / 140.dp.toPx()).coerceIn(0f, 1f)
+                            val progress = (drag / 160.dp.toPx()).coerceIn(0f, 1f)
+                            if (isTopRightCC) {
+                                liveControlCentreDrag = progress
+                                liveNotificationDrag = 0f
+                            } else {
+                                liveNotificationDrag = progress
+                                liveControlCentreDrag = 0f
+                            }
                             change.consume()
                         },
                         onDragEnd = {
                             if (drag > 42.dp.toPx()) {
                                 WippixHaptics.confirm(view)
-                                showNotificationCentre = true
+                                if (isTopRightCC) showControlCentre = true
+                                else showNotificationCentre = true
                             }
                             liveNotificationDrag = 0f
+                            liveControlCentreDrag = 0f
                             drag = 0f
                         },
                         onDragCancel = {
                             liveNotificationDrag = 0f
+                            liveControlCentreDrag = 0f
                             drag = 0f
                         }
                     )
@@ -2244,9 +2314,9 @@ private fun IOSHomeScreen(
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     var hiddenHomeApps by remember { mutableStateOf(gridPrefs.getString("home_hidden_apps", "").orEmpty().split("|").filter { it.isNotBlank() }.toSet()) }
-    val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
-    var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val appBounds = remember { HashMap<String, androidx.compose.ui.geometry.Rect>() }
+    val dockBoundsRef = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val homeGridBoundsRef = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
     val visibleHomeApps = remember(apps, hiddenHomeApps) { apps.filterNot { it.packageName in hiddenHomeApps } }
     val orderedApps = remember(visibleHomeApps, appOrder) {
         val byPackage = visibleHomeApps.associateBy { it.packageName }
@@ -2303,8 +2373,10 @@ private fun IOSHomeScreen(
             WippixHaptics.tick(view)
         }
     }
-    LaunchedEffect(pagerState.currentPage, pagerState.currentPageOffsetFraction) {
-        onWallpaperParallax(pagerState.currentPage + pagerState.currentPageOffsetFraction)
+    LaunchedEffect(pagerState) {
+        androidx.compose.runtime.snapshotFlow {
+            pagerState.currentPage + pagerState.currentPageOffsetFraction
+        }.collect { onWallpaperParallax(it) }
     }
     LaunchedEffect(page) {
         appBounds.keys.filter { !it.startsWith("dock:") && !it.startsWith("page:") }
@@ -2337,7 +2409,7 @@ private fun IOSHomeScreen(
     fun finishDockAppMove(packageName: String, delta: Offset) {
         val source = appBounds["dock:$packageName"] ?: return
         val dropPoint = source.center + delta
-        if (dockBounds.contains(dropPoint)) {
+        if (dockBoundsRef[0].contains(dropPoint)) {
             val targetPackage = appBounds.entries.firstOrNull {
                 it.key.startsWith("dock:") && it.key != "dock:$packageName" && it.value.contains(dropPoint)
             }?.key?.removePrefix("dock:")
@@ -2351,7 +2423,7 @@ private fun IOSHomeScreen(
                 WippixHaptics.confirm(view)
                 onDockPackagesChanged(reordered.take(4))
             }
-        } else if (homeGridBounds.contains(dropPoint)) {
+        } else if (homeGridBoundsRef[0].contains(dropPoint)) {
             WippixHaptics.confirm(view)
             onDockPackagesChanged(dockPackages.filterNot { it == packageName })
         }
@@ -2378,7 +2450,7 @@ private fun IOSHomeScreen(
             moveHomeEntryToPage(packageName, pageTarget)
             return
         }
-        if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.inflate(36f).contains(dropPoint)) {
+        if (dockBoundsRef[0] != androidx.compose.ui.geometry.Rect.Zero && dockBoundsRef[0].inflate(36f).contains(dropPoint)) {
             val dockEntries = appBounds.entries.filter { it.key.startsWith("dock:") }
             val closestDockPackage = dockEntries.minByOrNull { (_, rect) ->
                 kotlin.math.abs(rect.center.x - dropPoint.x)
@@ -2564,7 +2636,7 @@ private fun IOSHomeScreen(
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(top = editTopInset)
-                    .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
+                    .onGloballyPositioned { homeGridBoundsRef[0] = it.boundsInRoot() },
                 userScrollEnabled = true,
                 // Pre-compose 1 neighbor page so horizontal swipes start at a locked 120fps with zero hitch.
                 beyondViewportPageCount = 1,
@@ -2737,7 +2809,8 @@ private fun IOSHomeScreen(
                     dockStyle = true,
                     cornerRadiusDp = 15f,
                     frostStrength = 0.20f,
-                    refractionStrength = 1.32f
+                    refractionStrength = 1.32f,
+                    useHeavyShader = true
                 ) {
                     Row(
                         Modifier
@@ -2797,7 +2870,7 @@ private fun IOSHomeScreen(
                 .fillMaxWidth()
                 .padding(bottom = 10.dp)
                 .height(92.dp)
-                .onGloballyPositioned { dockBounds = it.boundsInRoot() },
+                .onGloballyPositioned { dockBoundsRef[0] = it.boundsInRoot() },
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -2814,7 +2887,8 @@ private fun IOSHomeScreen(
                     tintOverride = Color(0xFFF8F8F8),
                     tintAlphaOverride = 0.06f,
                     frostStrength = 0.16f,
-                    refractionStrength = 1.42f
+                    refractionStrength = 1.42f,
+                    useHeavyShader = true
                 ) {
                     Row(
                         Modifier
@@ -3748,7 +3822,7 @@ private fun HomeWidgetsSection(
     val smallWidgetWidthDp = ((availableWidthDp - 21) / 2).coerceAtLeast(140)
     val fullWidgetWidthDp = (availableWidthDp - 6).coerceAtLeast(140)
     val sizeOptions = listOf("Small" to 110f, "Medium" to 160f, "Large" to 220f)
-    val widgetBounds = remember { mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+    val widgetBounds = remember { HashMap<Int, androidx.compose.ui.geometry.Rect>() }
     val currentWidgetIds by rememberUpdatedState(homeWidgetIds)
     val currentOnReorderWidgets by rememberUpdatedState(onReorderWidgets)
     val widgetSizes = remember(homeWidgetIds, widgetHeightDp) {
@@ -4870,119 +4944,111 @@ private fun WippixUpdateWelcome(
     onContinue: () -> Unit
 ) {
     val reduceMotion = LocalWippixReduceMotion.current
-    val motion = if (reduceMotion) {
-        0f to 1f
-    } else {
-        val infinite = rememberInfiniteTransition(label = "update-welcome-motion")
-        val rotation by infinite.animateFloat(0f, 360f,
-            infiniteRepeatable(tween(9000, easing = LinearEasing)), label = "welcome-orbit")
-        val pulse by infinite.animateFloat(0.98f, 1.025f,
-            infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-            label = "welcome-pulse")
-        rotation to pulse
-    }
-    val rotation = motion.first
-    val pulse = motion.second
-    val wallpaper = LocalWippixWallpaper.current
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (wallpaper != null) {
-            Image(wallpaper, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        } else {
-            Box(Modifier.fillMaxSize().background(Color(0xFF080D1B)))
+    val reveal = remember { androidx.compose.animation.core.Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            reveal.animateTo(1f, animationSpec = tween(720, easing = FastOutSlowInEasing))
         }
-        Box(Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xC9081020), Color(0xD90A1020), Color(0xF20A0D17)))
-        ))
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF050811), Color(0xFF0D172E), Color(0xFF060912))))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+        contentAlignment = Alignment.Center
+    ) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height * 0.36f)
-            drawCircle(Color(0x183E91FF), size.minDimension * 0.43f, center)
-            drawCircle(Color(0x123F6DFF), size.minDimension * 0.31f, center)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color(0x36007AFF), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.30f),
+                    radius = size.minDimension * 0.65f
+                ),
+                radius = size.minDimension * 0.65f,
+                center = Offset(size.width * 0.5f, size.height * 0.30f)
+            )
         }
         Column(
-            Modifier.fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 26.dp, vertical = 20.dp),
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp, vertical = 34.dp)
+                .graphicsLayer {
+                    val p = reveal.value
+                    alpha = p
+                    translationY = (1f - p) * 28.dp.toPx()
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
-                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 2.6.dp.toPx()
-                    drawCircle(Color(0x344E9BFF), size.minDimension * 0.45f,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                    drawArc(
-                        Brush.sweepGradient(listOf(Color(0xFF63D6FF), Color(0xFF6C83FF),
-                            Color(0xFFB18CFF), Color(0xFF63D6FF))),
-                        startAngle = rotation - 105f, sweepAngle = 245f, useCenter = false,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    )
-                    val angle = Math.toRadians(rotation.toDouble())
-                    val orbitRadius = size.minDimension * 0.45f
-                    val point = Offset(center.x + kotlin.math.cos(angle).toFloat() * orbitRadius,
-                        center.y + kotlin.math.sin(angle).toFloat() * orbitRadius)
-                    drawCircle(Color(0xFFE6F8FF), 4.dp.toPx(), point)
-                    drawCircle(Color(0x7766BFFF), 9.dp.toPx(), point)
-                }
-                this@Column.AnimatedVisibility(
-                    visible = true,
-                    enter = if (reduceMotion) fadeIn(tween(110)) else
-                        fadeIn(tween(560, delayMillis = 100)) +
-                            scaleIn(initialScale = 0.62f, animationSpec = androidx.compose.animation.core.spring(
-                                dampingRatio = 0.62f, stiffness = 230f
-                            )) +
-                            slideInVertically(tween(520, delayMillis = 80)) { it / 4 }
-                ) {
-                    LiquidGlassPanel(Modifier.size(112.dp).graphicsLayer {
-                        scaleX = pulse; scaleY = pulse
-                    }, RoundedCornerShape(36.dp), dockStyle = true) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Image(
-                                painter = painterResource(R.drawable.wippix_logo),
-                                contentDescription = "Wippix logo",
-                                modifier = Modifier.size(82.dp),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-                            )
-                        }
-                    }
-                }
-            }
-            Text("WIPPIX", color = Color(0xFFDCEBFF), fontSize = 11.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Text("Updated to WIPPIX", color = Color(0xFFD6E0F2), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            this@Column.AnimatedVisibility(
-                visible = true,
-                enter = if (reduceMotion) fadeIn(tween(110)) else
-                    fadeIn(tween(520, delayMillis = 260)) +
-                        scaleIn(initialScale = 0.76f, animationSpec = tween(560, delayMillis = 220, easing = FastOutSlowInEasing)) +
-                        slideInVertically(tween(520, delayMillis = 210, easing = FastOutSlowInEasing)) { it / 3 }
+            Box(
+                Modifier
+                    .size(96.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF1E3A8A), Color(0xFF0F172A))))
+                    .border(1.2.dp, Color(0x66FFFFFF), RoundedCornerShape(28.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Text(version, color = Color.White, fontSize = 43.sp, fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-1.8).sp,
-                    style = TextStyle(shadow = Shadow(Color(0xAA5C9DFF), Offset.Zero, 24f)))
+                Image(
+                    painter = painterResource(R.drawable.wippix_logo),
+                    contentDescription = "Wippix OS",
+                    modifier = Modifier.size(66.dp),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                )
             }
-            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), dockStyle = true) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Version $version is ready", color = Color.White, fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold)
-                    Text("Updated from $previousVersion · Your apps and settings are still here.",
-                        color = Color(0xDDEAF2FF), fontSize = 11.sp,
-                        textAlign = TextAlign.Center, lineHeight = 16.sp)
+            Spacer(Modifier.height(22.dp))
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Color(0x28007AFF))
+                    .border(0.8.dp, Color(0x664DA3FF), CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text("WIPPIX OS · PUBLIC BETA", color = Color(0xFF93C5FD), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Updated to $version",
+                color = Color.White,
+                fontSize = 36.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.1).sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "From $previousVersion · Your apps, wallpaper & layout are safe.",
+                color = Color(0xFFB8C7E0),
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(26.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0x24FFFFFF))
+                    .border(0.8.dp, Color(0x36FFFFFF), RoundedCornerShape(24.dp))
+                    .padding(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("WHAT'S NEW", color = Color(0xFF93C5FD), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    Text("• 120fps Glass Engine & instant App Library scroll", color = Color.White, fontSize = 13.sp)
+                    Text("• Tall iOS 27 Lock Screen Clock + Now Playing Glass", color = Color.White, fontSize = 13.sp)
+                    Text("• Prismatic Wippix AI Orb, Fullscreen Setup & Discord Role", color = Color.White, fontSize = 13.sp)
                 }
             }
-            LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp),
-                RoundedCornerShape(20.dp), dockStyle = true) {
-                Box(
-                    Modifier.fillMaxSize().clickable(onClick = onContinue),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
+            Spacer(Modifier.height(28.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF007AFF), Color(0xFF5856D6))))
+                    .border(1.dp, Color(0x66FFFFFF), CircleShape)
+                    .clickable(onClick = onContinue),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Continue to Home", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -6728,29 +6794,33 @@ private fun SettingsScreen(
                             IOS27HeroCard(Icons.Default.VerifiedUser, Color(0xFF007AFF), "Privacy & Permissions", "All notification, media, and weather data stays strictly on your device.")
                             IOSSettingsGroup {
                                 IOSPermissionRow(Icons.Default.NotificationsActive, Color(0xFFFF3B30), "Notifications & Badges", "Live unread badges, Lock Screen & Island", notificationAccessEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.Layers, Color(0xFF1C1C1E), "Accessibility Overlay", "Dynamic Island & Control Centre in apps", accessibilityAccessEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.Bedtime, Color(0xFF5856D6), "Focus & Do Not Disturb", "Toggle Focus modes from Control Centre", notificationPolicyEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.Brightness6, Color(0xFFFF9F0A), "System Brightness", "Adjust screen brightness slider", modifySettingsEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))) }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.FlashlightOn, Color(0xFFFFCC00), "Camera & Flashlight", "Quick flashlight toggle", cameraPermissionEnabled) {
-                                    if (cameraPermissionEnabled) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    runCatching {
+                                        if (cameraPermissionEnabled) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.LocationOn, Color(0xFF34C759), "Local Weather", "Live city temperature in widgets", locationPermissionEnabled) {
-                                    if (locationPermissionEnabled) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                                    else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                                    runCatching {
+                                        if (locationPermissionEnabled) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                        else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(20.dp))
@@ -6783,6 +6853,7 @@ private fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             IOS27SubHeader("General") { subPage = null }
+                            WippixDiscordAddonCard(darkSurface = settingsDark)
                             IOSSettingsGroup {
                                 IOS27NavRow(Icons.Default.Home, Color(0xFF007AFF), "Default Home App", "Android", showDivider = true) {
                                     runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
@@ -6837,6 +6908,10 @@ private fun SettingsScreen(
 private fun NotificationCentreScreen(
     notificationJson: String,
     lockWallpaper: ImageBitmap? = null,
+    mediaTitle: String = "",
+    mediaArtist: String = "",
+    mediaPackage: String = "",
+    mediaPlaying: Boolean = false,
     onBack: () -> Unit,
     onCustomizeLockScreen: () -> Unit = {},
     onPickLockWallpaper: () -> Unit = {},
@@ -7235,15 +7310,19 @@ private fun NotificationCentreScreen(
                     style = TextStyle(shadow = Shadow(Color(0x66000000), Offset(0f, 1f), 6f))
                 )
             }
-            // Translucent iOS 27 Liquid Glass Clock numerals (live-styled by your chosen Lock Screen card!)
+            // Exact iOS 26/27 Stretched Tall Liquid Glass Clock numerals (matched to user's reference photos!)
             Text(
                 timeLine,
                 color = activeClockColor,
-                fontSize = activeClockSize,
-                fontWeight = activeClockWeight,
-                letterSpacing = (-3.5).sp,
-                lineHeight = 94.sp,
-                style = TextStyle(shadow = Shadow(Color(0x66FFFFFF), Offset(0f, 0f), 14f))
+                fontSize = 104.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = (-4.5).sp,
+                lineHeight = 106.sp,
+                modifier = Modifier.graphicsLayer {
+                    scaleY = 1.56f
+                    scaleX = 0.92f
+                }.padding(vertical = 22.dp),
+                style = TextStyle(shadow = Shadow(Color(0x55000000), Offset(0f, 4f), 16f))
             )
 
             // 3-Widget iOS 27 Lock Screen Row: Weather · Circular Battery Gauge · Liquid Glass Sunset/Notif Orb
@@ -7508,6 +7587,55 @@ private fun NotificationCentreScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Floating iOS 26/27 Liquid Glass Now Playing Media Card above Flashlight & Camera (Image 1!)
+            if (mediaTitle.isNotBlank() || mediaPlaying) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color(0x52141824))
+                        .border(0.9.dp, Color(0x55FFFFFF), RoundedCornerShape(26.dp))
+                        .clickable { if (mediaPackage.isNotBlank()) onOpenApp(mediaPackage) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                Modifier.size(44.dp).clip(RoundedCornerShape(11.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF7C3AED)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(mediaTitle.ifBlank { "Now Playing" }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(mediaArtist.ifBlank { "Audio" }, color = Color(0xCCFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Default.GraphicEq, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(20.dp))
+                        }
+                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x38FFFFFF))) {
+                            Box(Modifier.fillMaxWidth(0.38f).fillMaxHeight().clip(CircleShape).background(Color(0xEEFFFFFF)))
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.FastRewind, "Previous", tint = Color.White, modifier = Modifier.size(28.dp).clickable {
+                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "previous"))
+                            })
+                            Icon(if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(34.dp).clickable {
+                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "play_pause"))
+                            })
+                            Icon(Icons.Default.FastForward, "Next", tint = Color.White, modifier = Modifier.size(28.dp).clickable {
+                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "next"))
+                            })
                         }
                     }
                 }
@@ -9679,68 +9807,74 @@ private fun AppLibrary(
                 }
             }, label = "app-library-navigation") {
             if (!showingGrid) {
-                Column(Modifier.fillMaxSize()) {
+                // Whole-screen scrolling App Library (Suggestions + Categories scroll together under the pinned Search Bar!)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(15.dp)
+                ) {
                     if (suggestions.isNotEmpty()) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 15.dp, bottom = 8.dp)
-                                .clickable { selectedCategory = "Suggestions" },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("SUGGESTIONS", color = librarySecondary, fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("SEE ALL", color = libraryMuted, fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
-                                Icon(Icons.Default.ChevronRight, contentDescription = null,
-                                    tint = libraryMuted, modifier = Modifier.size(14.dp))
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "header-suggestions") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 2.dp)
+                                    .clickable { selectedCategory = "Suggestions" },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("SUGGESTIONS", color = librarySecondary, fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("SEE ALL", color = libraryMuted, fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                                    Icon(Icons.Default.ChevronRight, contentDescription = null,
+                                        tint = libraryMuted, modifier = Modifier.size(14.dp))
+                                }
                             }
                         }
-                        LiquidGlassPanel(
-                            Modifier.fillMaxWidth().height(106.dp),
-                            RoundedCornerShape(24.dp),
-                            dockStyle = true
-                        ) {
-                            Row(
-                                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "card-suggestions") {
+                            LiquidGlassPanel(
+                                Modifier.fillMaxWidth().height(106.dp),
+                                RoundedCornerShape(24.dp),
+                                dockStyle = true
                             ) {
-                                suggestions.forEach { app ->
-                                    Column(
-                                        Modifier.weight(1f).fillMaxHeight()
-                                            .clickable { launchApp(app.packageName) },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        IOS27AppIconTile(
-                                            bitmap = app.icon,
-                                            packageName = app.packageName,
-                                            label = app.label,
-                                            size = 48.dp,
-                                            appearance = LocalWippixIconAppearance.current
-                                        )
-                                        Spacer(Modifier.height(5.dp))
-                                        Text(app.label, color = libraryPrimary, fontSize = 9.sp,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center)
+                                Row(
+                                    Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    suggestions.forEach { app ->
+                                        Column(
+                                            Modifier.weight(1f).fillMaxHeight()
+                                                .clickable { launchApp(app.packageName) },
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            IOS27AppIconTile(
+                                                bitmap = app.icon,
+                                                packageName = app.packageName,
+                                                label = app.label,
+                                                size = 48.dp,
+                                                appearance = LocalWippixIconAppearance.current
+                                            )
+                                            Spacer(Modifier.height(5.dp))
+                                            Text(app.label, color = libraryPrimary, fontSize = 9.sp,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("CATEGORIES", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                        Text(apps.size.toString() + " APPS", color = libraryMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "header-categories") {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("CATEGORIES", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                            Text(apps.size.toString() + " APPS", color = libraryMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                        }
                     }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(top = 5.dp, bottom = 22.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(17.dp)
-                    ) {
-                        items(categoryTiles, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
+                    items(categoryTiles, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
                             val tileShape = RoundedCornerShape(25.dp)
                             Box(
                                 Modifier.fillMaxWidth().height(158.dp)
@@ -9792,7 +9926,6 @@ private fun AppLibrary(
                             }
                         }
                     }
-                }
             } else if (visibleApps.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {

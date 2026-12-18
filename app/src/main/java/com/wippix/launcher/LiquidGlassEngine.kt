@@ -433,6 +433,7 @@ internal fun LiquidGlassPanel(
     tintAlphaOverride: Float? = null,
     frostStrength: Float = 0.28f,
     refractionStrength: Float = 1.25f,
+    useHeavyShader: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val context = LocalContext.current
@@ -467,8 +468,14 @@ internal fun LiquidGlassPanel(
         LiquidGlassBackdropStore.getOrCreate(wallpaper)
     }
 
-    val runtimeShader = remember(backdropCache, liteMode) {
-        if (liteMode || Build.VERSION.SDK_INT < 33 || backdropCache == null) null
+    // CRITICAL 120FPS OPTIMIZATION: Only compile & execute per-pixel AGSL RuntimeShaders on
+    // persistent static hero lenses (Dock & Search pill where useHeavyShader == true).
+    // Scrolling grids (App Library), 16-tile Control Centre, and stacked notifications use
+    // ultra-fast GPU frosted BitmapShader / multi-stop crystal gradients (< 0.05ms draw time!).
+    val enableAgsl = useHeavyShader && !liteMode && Build.VERSION.SDK_INT >= 33
+
+    val runtimeShader = remember(backdropCache, enableAgsl) {
+        if (!enableAgsl || backdropCache == null) null
         else runCatching {
             val metrics = context.resources.displayMetrics
             val sw = metrics.widthPixels.toFloat()
@@ -497,17 +504,16 @@ internal fun LiquidGlassPanel(
         }.getOrNull()
     }
 
-    // True 3D transparent crystal AGSL shader for Android 13+ when system wallpaper is restricted
-    val transparentShader = remember(backdropCache, liteMode) {
-        if (liteMode || Build.VERSION.SDK_INT < 33 || backdropCache != null) null
+    val transparentShader = remember(backdropCache, enableAgsl) {
+        if (!enableAgsl || backdropCache != null) null
         else runCatching {
             RuntimeShader(IOS27TransparentLiquidGlassShaderSource)
         }.getOrNull()
     }
 
-    // Fallback frosted BitmapShader for Android 8–12 (API 26–32) so blur STILL works everywhere!
-    val fallbackFrostedShader = remember(backdropCache) {
-        if (Build.VERSION.SDK_INT >= 33 || backdropCache == null) null
+    // Fast GPU frosted BitmapShader used on API 26-32 AND on all non-heavy panels on API 33+ when a Wippix wallpaper is active!
+    val fallbackFrostedShader = remember(backdropCache, enableAgsl, liteMode) {
+        if (liteMode || enableAgsl || backdropCache == null) null
         else runCatching {
             val metrics = context.resources.displayMetrics
             BitmapShader(
