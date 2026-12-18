@@ -552,10 +552,8 @@ internal fun LiquidGlassPanel(
             }
             .clip(shape)
     ) {
-        // Layer 1: Ultra-fast GPU crystal glass for scrolling tiles/dock (0.05ms, locked 120fps)
-        // and pre-blurred/AGSL glass without 60Hz gyroscope redraw storms!
-        val fastPath = liteMode || dockStyle
-        if (fastPath || (runtimeShader == null && transparentShader == null && fallbackFrostedShader == null)) {
+        // Layer 1: True frosted + refractive backdrop (or ultra-fast Lite Mode crystal glass)
+        if (liteMode || (runtimeShader == null && transparentShader == null && fallbackFrostedShader == null)) {
             val isLightGlass = (tintColor.red * 0.299f + tintColor.green * 0.587f + tintColor.blue * 0.114f) > 0.55f
             val baseAlpha = (effectiveTintAlpha + if (isLightGlass) 0.08f else 0.14f).coerceIn(0.14f, 0.92f) * glassOpacity
             Box(
@@ -573,15 +571,14 @@ internal fun LiquidGlassPanel(
             )
         }
 
-        if (!fastPath) {
+        if (!liteMode) {
         Canvas(
             Modifier
                 .matchParentSize()
                 .onGloballyPositioned { originHolder.value = it.positionInRoot() }
         ) {
             if (size.width < 1f || size.height < 1f) return@Canvas
-            // Fixed studio light direction so LiquidGlassPanel NEVER invalidates at 60Hz on gyro jitter!
-            val tilt = Offset.Zero
+            val tilt = if (liteMode) Offset.Zero else tiltState.value
             val origin = originHolder.value
             val radiusPx = cornerRadiusDp.dp.toPx().coerceIn(0f, min(size.width, size.height) / 2f)
             drawRect.set(0f, 0f, size.width, size.height)
