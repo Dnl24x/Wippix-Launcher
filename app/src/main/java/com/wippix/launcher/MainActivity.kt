@@ -3000,51 +3000,48 @@ private fun IOSHomeScreen(
             }
         }
 
-        // Compact iOS 27 page dots + floating Liquid Glass Search pill
-        Column(
-            Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        // Exact iOS 27 Page Indicator Pill (Page 2+) / Floating Liquid Glass Search Pill (Page 1)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (pageCount > 1) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            if (pageCount > 1 && page > 0) {
+                // iOS 27 frosted glass capsule enclosing page dots on Page 2+
+                LiquidGlassPanel(
+                    modifier = Modifier.wrapContentWidth().height(28.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 14f,
+                    frostStrength = 0.22f,
+                    refractionStrength = 1.28f
                 ) {
-                    repeat(pageCount) { index ->
-                        val active = page == index
-                        val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
-                            targetValue = if (active) 7.dp else 6.dp,
-                            animationSpec = androidx.compose.animation.core.spring(
-                                dampingRatio = 0.82f, stiffness = 520f
-                            ),
-                            label = "home-page-indicator-width"
-                        )
-                        val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
-                            targetValue = if (active) 1f else 0.40f,
-                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                            label = "home-page-indicator-alpha"
-                        )
-                        Box(
-                            Modifier.size(16.dp)
-                                .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() },
-                            contentAlignment = Alignment.Center
-                        ) {
+                    Row(
+                        Modifier
+                            .fillMaxHeight()
+                            .clickable(onClick = onOpenSpotlight)
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(pageCount) { index ->
+                            val active = page == index
+                            val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                targetValue = if (active) 1f else 0.40f,
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                label = "home-page-indicator-alpha"
+                            )
                             Box(
-                                Modifier.width(indicatorWidth).height(6.dp)
+                                Modifier
+                                    .size(if (active) 7.dp else 6.dp)
+                                    .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() }
                                     .clip(CircleShape)
                                     .background(Color.White.copy(alpha = indicatorAlpha))
                             )
                         }
                     }
                 }
-            }
-
-            // Authentic compact centered iOS 27 Liquid Glass Search pill + Wippix AI Sparkle pill
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            } else {
+                // Page 1: compact centered iOS 27 Liquid Glass Search pill
                 LiquidGlassPanel(
                     modifier = Modifier.wrapContentWidth().height(30.dp),
                     shape = CircleShape,
@@ -3075,32 +3072,32 @@ private fun IOSHomeScreen(
                         )
                     }
                 }
-                LiquidGlassPanel(
-                    modifier = Modifier.size(30.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 15f,
-                    tintOverride = Color(0xFF10182C),
-                    tintAlphaOverride = 0.26f,
-                    frostStrength = 0.20f,
-                    refractionStrength = 1.32f
+            }
+            LiquidGlassPanel(
+                modifier = Modifier.size(30.dp),
+                shape = CircleShape,
+                dockStyle = true,
+                cornerRadiusDp = 15f,
+                tintOverride = Color(0xFF10182C),
+                tintAlphaOverride = 0.26f,
+                frostStrength = 0.20f,
+                refractionStrength = 1.32f
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable {
+                            WippixHaptics.tap(view)
+                            onOpenWippixAI()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .clickable {
-                                WippixHaptics.tap(view)
-                                onOpenWippixAI()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.AutoAwesome,
-                            contentDescription = "Open Wippix AI",
-                            tint = Color(0xFF93E5FF),
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
+                    Icon(
+                        Icons.Default.AutoAwesome,
+                        contentDescription = "Open Wippix AI",
+                        tint = Color(0xFF93E5FF),
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }
@@ -3218,42 +3215,54 @@ private fun IOSHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    Modifier
-                        .height(36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x88181C24))
-                        .border(0.9.dp, Color(0x55FFFFFF), CircleShape)
-                        .clickable {
-                            WippixHaptics.tick(view)
-                            showEditMenu = !showEditMenu
-                        }
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                LiquidGlassPanel(
+                    modifier = Modifier.height(36.dp).wrapContentWidth(),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 18f,
+                    tintOverride = Color(0xFFFFFFFF),
+                    tintAlphaOverride = 0.22f
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Edit", tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text("Edit", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        Modifier
+                            .fillMaxHeight()
+                            .clickable {
+                                WippixHaptics.tick(view)
+                                showEditMenu = !showEditMenu
+                            }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Edit", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("Edit", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
 
-                Box(
-                    Modifier
-                        .height(36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xDD0A84FF))
-                        .border(0.9.dp, Color(0x70FFFFFF), CircleShape)
-                        .clickable {
-                            WippixHaptics.confirm(view)
-                            showEditMenu = false
-                            showQuickCustomizeSheet = false
-                            selectedHomeApp = null
-                            selectedDockApp = null
-                            editing = false
-                        }
-                        .padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.Center
+                // Exact iOS 27 circular glass checkmark pill (top-right)
+                LiquidGlassPanel(
+                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 18f,
+                    tintOverride = Color(0xFFFFFFFF),
+                    tintAlphaOverride = 0.26f
                 ) {
-                    Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clickable {
+                                WippixHaptics.confirm(view)
+                                showEditMenu = false
+                                showQuickCustomizeSheet = false
+                                selectedHomeApp = null
+                                selectedDockApp = null
+                                editing = false
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
                 }
             }
 
@@ -3304,155 +3313,304 @@ private fun IOSHomeScreen(
         }
     }
 
-    // Authentic Apple iOS 27 Live Floating Customize Bottom Sheet (updates Home icons & Liquid Glass LIVE!)
+    // Exact Apple iOS 27 Floating "Customise" Bottom Sheet (matches sheet4.jpg 1:1!)
     AnimatedVisibility(
         visible = showQuickCustomizeSheet,
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         enter = fadeIn(tween(160)) + slideInVertically(WippixSprings.bouncyPop()) { it / 2 },
         exit = fadeOut(tween(130)) + slideOutVertically(WippixSprings.sheet()) { it / 2 }
     ) {
         val currentAppearance = LocalWippixIconAppearance.current
+        var clearToneMode by remember { mutableStateOf("Light") }
+        var darkScheduleMode by remember { mutableStateOf("Always") }
+        var tintHue by remember { mutableFloatStateOf(0.58f) }
+        var dimWallpaper by remember { mutableStateOf(gridPrefs.getBoolean("dim_wallpaper", false)) }
+
         LiquidGlassPanel(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(30.dp),
+            shape = RoundedCornerShape(32.dp),
             dockStyle = true,
-            cornerRadiusDp = 30f,
-            tintOverride = Color(0xFF101522),
-            tintAlphaOverride = 0.62f,
-            frostStrength = 0.28f
+            cornerRadiusDp = 32f,
+            tintOverride = Color(0xFF141822),
+            tintAlphaOverride = 0.56f,
+            frostStrength = 0.30f
         ) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Top Row: Sun wallpaper-dim button (left) · Customise (center) · Large/Small toggle + Check (right)
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Customize", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Custom PNGs",
-                            color = Color(0xFF7DD3FC),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0x22FFFFFF))
-                                .clickable {
-                                    showQuickCustomizeSheet = false
-                                    onOpenCustomizeIcons()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (dimWallpaper) Color(0xE6FFFFFF) else Color(0x28FFFFFF))
+                            .clickable {
+                                WippixHaptics.tick(view)
+                                dimWallpaper = !dimWallpaper
+                                gridPrefs.edit().putBoolean("dim_wallpaper", dimWallpaper).apply()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.WbSunny,
+                            contentDescription = "Dim Wallpaper",
+                            tint = if (dimWallpaper) Color(0xFF111216) else Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xFF0A84FF))
-                                .clickable {
-                                    WippixHaptics.confirm(view)
-                                    showQuickCustomizeSheet = false
-                                }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
                     }
-                }
 
-                // Icon Style Selector (Default / Dark / Clear / Tinted)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "iOS 27 Glass" to "Default",
-                        "Dark Icons" to "Dark",
-                        "Clear Glass" to "Clear",
-                        "Tinted · Blue" to "Tinted"
-                    ).forEach { (value, label) ->
-                        val active = if (value.startsWith("Tinted")) currentAppearance.startsWith("Tinted") else currentAppearance == value
+                    Text("Customise", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(if (active) Color(0xE8FFFFFF) else Color(0x22FFFFFF))
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (hideHomeLabels) Color(0xE6FFFFFF) else Color(0x28FFFFFF))
                                 .clickable {
-                                    WippixHaptics.confirm(view)
-                                    onIconAppearanceChanged(value)
-                                }
-                                .padding(vertical = 9.dp),
+                                    WippixHaptics.tick(view)
+                                    hideHomeLabels = !hideHomeLabels
+                                    gridPrefs.edit().putBoolean("home_hide_labels", hideHomeLabels).apply()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                label,
-                                color = if (active) Color(0xFF111216) else Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Icon(
+                                Icons.Default.GridView,
+                                contentDescription = "Toggle Large Icons",
+                                tint = if (hideHomeLabels) Color(0xFF111216) else Color.White,
+                                modifier = Modifier.size(17.dp)
                             )
+                        }
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x36FFFFFF))
+                                .clickable {
+                                    WippixHaptics.confirm(view)
+                                    showQuickCustomizeSheet = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
 
-                // Tinted color swatches when Tinted is active
-                if (currentAppearance.startsWith("Tinted")) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        listOf(
-                            "Tinted · Blue" to Color(0xFF4BA3FF),
-                            "Tinted · Violet" to Color(0xFFA882FF),
-                            "Tinted · Mint" to Color(0xFF4BE0B8),
-                            "Tinted · Rose" to Color(0xFFFF7FA3),
-                            "Tinted · Gold" to Color(0xFFFFC45E)
-                        ).forEach { (opt, swatch) ->
-                            val picked = currentAppearance == opt
+                // 4 Visual iOS 27 Weather-Tile Preview Cards (Default / Dark / Clear / Tinted)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    data class StyleCardSpec(val value: String, val label: String, val bg: Brush, val sunTint: Color, val cloudTint: Color)
+                    val cards = listOf(
+                        StyleCardSpec(
+                            "iOS 27 Glass", "Default",
+                            Brush.verticalGradient(listOf(Color(0xFF1E88E5), Color(0xFF64B5F6))),
+                            Color(0xFFFFD54F), Color.White
+                        ),
+                        StyleCardSpec(
+                            "Dark Icons", "Dark",
+                            Brush.verticalGradient(listOf(Color(0xFF1C1F26), Color(0xFF0E1015))),
+                            Color(0xFFFFD54F), Color(0xFFE2E8F0)
+                        ),
+                        StyleCardSpec(
+                            "Clear Glass", "Clear",
+                            Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x28FFFFFF))),
+                            Color(0xE8FFFFFF), Color(0xD8FFFFFF)
+                        ),
+                        StyleCardSpec(
+                            "Tinted · Blue", "Tinted",
+                            Brush.verticalGradient(listOf(Color(0xFF1B3A5C), Color(0xFF0F2238))),
+                            Color(0xFF7DD3FC), Color(0xFFBAE6FD)
+                        )
+                    )
+                    cards.forEach { card ->
+                        val active = if (card.value.startsWith("Tinted")) currentAppearance.startsWith("Tinted") else currentAppearance == card.value
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clickable {
+                                    WippixHaptics.confirm(view)
+                                    onIconAppearanceChanged(card.value)
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Box(
                                 Modifier
-                                    .size(30.dp)
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(card.bg)
+                                    .border(
+                                        width = if (active) 2.dp else 0.9.dp,
+                                        color = if (active) Color.White else Color(0x50FFFFFF),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.WbSunny, null, tint = card.sunTint, modifier = Modifier.size(20.dp).offset(x = (-6).dp, y = (-4).dp))
+                                Icon(Icons.Default.Cloud, null, tint = card.cloudTint, modifier = Modifier.size(24.dp).offset(x = 4.dp, y = 5.dp))
+                            }
+                            Box(
+                                Modifier
                                     .clip(CircleShape)
-                                    .background(swatch)
-                                    .border(if (picked) 2.5.dp else 1.dp, Color.White, CircleShape)
-                                    .clickable {
-                                        WippixHaptics.tick(view)
-                                        onIconAppearanceChanged(opt)
-                                    }
-                            )
+                                    .background(if (active) Color(0x38FFFFFF) else Color.Transparent)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    card.label,
+                                    color = if (active) Color.White else Color(0xCCFFFFFF),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
 
-                // Icon Size (Small vs Large) + Liquid Glass Finish row
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(if (!hideHomeLabels) Color(0xE8FFFFFF) else Color(0x22FFFFFF))
-                            .clickable {
-                                WippixHaptics.tick(view)
-                                hideHomeLabels = false
-                                gridPrefs.edit().putBoolean("home_hide_labels", false).apply()
+                // Contextual iOS 27 sub-controls per selected style
+                when {
+                    currentAppearance == "Dark Icons" -> {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(Color(0x26FFFFFF))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf("Always", "Auto").forEach { mode ->
+                                val picked = darkScheduleMode == mode
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(if (picked) Color(0xE8FFFFFF) else Color.Transparent)
+                                        .clickable { WippixHaptics.tick(view); darkScheduleMode = mode }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(mode, color = if (picked) Color(0xFF111216) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Small Icons", color = if (!hideHomeLabels) Color(0xFF111216) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(if (hideHomeLabels) Color(0xE8FFFFFF) else Color(0x22FFFFFF))
-                            .clickable {
-                                WippixHaptics.tick(view)
-                                hideHomeLabels = true
-                                gridPrefs.edit().putBoolean("home_hide_labels", true).apply()
+                    currentAppearance == "Clear Glass" -> {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(Color(0x26FFFFFF))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf("Light", "Dark", "Auto").forEach { mode ->
+                                val picked = clearToneMode == mode
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(if (picked) Color(0xE8FFFFFF) else Color.Transparent)
+                                        .clickable { WippixHaptics.tick(view); clearToneMode = mode }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(mode, color = if (picked) Color(0xFF111216) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Large (No Labels)", color = if (hideHomeLabels) Color(0xFF111216) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    currentAppearance.startsWith("Tinted") -> {
+                        // Rainbow Hue Strip + 5 Swatches matching sheet4.jpg frame 2
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(14.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xFFFF453A), Color(0xFFFF9F0A), Color(0xFFFFD60A),
+                                                Color(0xFF30D158), Color(0xFF4BA3FF), Color(0xFFA882FF), Color(0xFFFF7FA3)
+                                            )
+                                        )
+                                    )
+                            )
+                            Slider(
+                                value = tintHue,
+                                onValueChange = { h ->
+                                    tintHue = h
+                                    val opt = when {
+                                        h < 0.20f -> "Tinted · Rose"
+                                        h < 0.40f -> "Tinted · Gold"
+                                        h < 0.58f -> "Tinted · Mint"
+                                        h < 0.78f -> "Tinted · Blue"
+                                        else -> "Tinted · Violet"
+                                    }
+                                    if (opt != currentAppearance) onIconAppearanceChanged(opt)
+                                },
+                                modifier = Modifier.fillMaxWidth().height(24.dp),
+                                colors = androidx.compose.material3.SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.Transparent,
+                                    inactiveTrackColor = Color.Transparent
+                                )
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                listOf(
+                                    "Tinted · Blue" to Color(0xFF4BA3FF),
+                                    "Tinted · Violet" to Color(0xFFA882FF),
+                                    "Tinted · Mint" to Color(0xFF4BE0B8),
+                                    "Tinted · Rose" to Color(0xFFFF7FA3),
+                                    "Tinted · Gold" to Color(0xFFFFC45E)
+                                ).forEach { (opt, swatch) ->
+                                    val picked = currentAppearance == opt
+                                    Box(
+                                        Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch)
+                                            .border(if (picked) 2.5.dp else 1.dp, Color.White, CircleShape)
+                                            .clickable {
+                                                WippixHaptics.tick(view)
+                                                onIconAppearanceChanged(opt)
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Custom Icon Pack & PNGs", color = Color(0xCCFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Open ›",
+                                color = Color(0xFF7DD3FC),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0x22FFFFFF))
+                                    .clickable {
+                                        showQuickCustomizeSheet = false
+                                        onOpenCustomizeIcons()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -4497,7 +4655,10 @@ private fun WeatherWidgetCard(modifier: Modifier) {
     LaunchedEffect(locationAllowed, refresh) {
         if (locationAllowed) { loading = true; weather = loadWippixWeather(context); loading = false }
     }
-    val isDarkWidget = LocalWippixSettingsDark.current
+    val iconStyle = LocalWippixIconAppearance.current
+    val isClearWidget = iconStyle == "Clear Glass"
+    val isTintedWidget = iconStyle.startsWith("Tinted")
+    val isDarkWidget = LocalWippixSettingsDark.current || iconStyle == "Dark Icons"
     val shape = RoundedCornerShape(24.dp)
     LiquidGlassPanel(
         modifier = modifier.aspectRatio(1f).clickable {
@@ -4507,28 +4668,31 @@ private fun WeatherWidgetCard(modifier: Modifier) {
         shape = shape,
         dockStyle = true,
         cornerRadiusDp = 24f,
-        tintOverride = if (isDarkWidget) Color(0xFF0A1428) else Color(0xFF0B53B8),
-        tintAlphaOverride = if (isDarkWidget) 0.72f else 0.76f,
-        frostStrength = 0.28f,
-        refractionStrength = 1.05f
+        tintOverride = when {
+            isClearWidget -> Color(0xFFFFFFFF)
+            isTintedWidget -> Color(0xFF0E233A)
+            isDarkWidget -> Color(0xFF0A1428)
+            else -> Color(0xFF0B53B8)
+        },
+        tintAlphaOverride = when {
+            isClearWidget -> 0.16f
+            isTintedWidget -> 0.56f
+            isDarkWidget -> 0.72f
+            else -> 0.76f
+        },
+        frostStrength = if (isClearWidget) 0.18f else 0.28f,
+        refractionStrength = if (isClearWidget) 1.38f else 1.05f
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        if (isDarkWidget) {
-                            listOf(
-                                Color(0xCC091224),
-                                Color(0xBB10203E),
-                                Color(0xAA17315E)
-                            )
-                        } else {
-                            listOf(
-                                Color(0xDD0047AB),
-                                Color(0xCC1565C0),
-                                Color(0xBB2E86DE)
-                            )
+                        when {
+                            isClearWidget -> listOf(Color(0x26FFFFFF), Color(0x14FFFFFF))
+                            isTintedWidget -> listOf(Color(0xAA102A48), Color(0x990A1C32))
+                            isDarkWidget -> listOf(Color(0xCC091224), Color(0xBB10203E), Color(0xAA17315E))
+                            else -> listOf(Color(0xDD0047AB), Color(0xCC1565C0), Color(0xBB2E86DE))
                         }
                     )
                 )
@@ -4603,7 +4767,10 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
     val today = remember { Calendar.getInstance() }
     val weekday = remember { SimpleDateFormat("EEEE", Locale.getDefault()).format(Date()) }
     val dayNumber = today.get(Calendar.DAY_OF_MONTH)
-    val isDarkWidget = LocalWippixSettingsDark.current
+    val iconStyle = LocalWippixIconAppearance.current
+    val isClearWidget = iconStyle == "Clear Glass"
+    val isTintedWidget = iconStyle.startsWith("Tinted")
+    val isDarkWidget = LocalWippixSettingsDark.current || iconStyle == "Dark Icons" || isClearWidget || isTintedWidget
     val shape = RoundedCornerShape(24.dp)
     val monthName = remember { SimpleDateFormat("MMMM", Locale.getDefault()).format(Date()) }
     LiquidGlassPanel(
@@ -4615,18 +4782,32 @@ private fun InteractiveCalendarWidgetCard(modifier: Modifier) {
         shape = shape,
         dockStyle = true,
         cornerRadiusDp = 24f,
-        tintOverride = if (isDarkWidget) Color(0xFF161820) else Color(0xFFFAFAFD),
-        tintAlphaOverride = if (isDarkWidget) 0.78f else 0.86f,
-        frostStrength = 0.30f,
-        refractionStrength = 1.0f
+        tintOverride = when {
+            isClearWidget -> Color(0xFFFFFFFF)
+            isTintedWidget -> Color(0xFF102844)
+            isDarkWidget -> Color(0xFF161820)
+            else -> Color(0xFFFAFAFD)
+        },
+        tintAlphaOverride = when {
+            isClearWidget -> 0.16f
+            isTintedWidget -> 0.56f
+            isDarkWidget -> 0.78f
+            else -> 0.86f
+        },
+        frostStrength = if (isClearWidget) 0.18f else 0.30f,
+        refractionStrength = if (isClearWidget) 1.38f else 1.0f
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        if (isDarkWidget) listOf(Color(0xCC1C1E28), Color(0xCC12141C))
-                        else listOf(Color(0xE6FFFFFF), Color(0xD9F4F6FA))
+                        when {
+                            isClearWidget -> listOf(Color(0x28FFFFFF), Color(0x14FFFFFF))
+                            isTintedWidget -> listOf(Color(0xAA122C4A), Color(0x990A1C32))
+                            isDarkWidget -> listOf(Color(0xCC1C1E28), Color(0xCC12141C))
+                            else -> listOf(Color(0xE6FFFFFF), Color(0xD9F4F6FA))
+                        }
                     ),
                     shape
                 )
@@ -6487,6 +6668,7 @@ private fun SettingsScreen(
                         fun matchRow(keywords: String): Boolean =
                             q.isBlank() || keywords.contains(q, ignoreCase = true)
 
+                        Box(Modifier.fillMaxSize()) {
                         Column(
                             Modifier
                                 .fillMaxSize()
@@ -6523,48 +6705,6 @@ private fun SettingsScreen(
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.8).sp
                                 )
-                            }
-
-                            // Authentic iOS 27 Frosted Pill Search Capsule
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp)
-                                    .clip(CircleShape)
-                                    .background(if (settingsDark) Color(0x481E2536) else Color(0xB8FFFFFF))
-                                    .border(0.7.dp, if (settingsDark) Color(0x30FFFFFF) else Color(0x18000000), CircleShape)
-                                    .padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Default.Search, contentDescription = "Search", tint = settingsSecondary, modifier = Modifier.size(18.dp))
-                                    BasicTextField(
-                                        value = settingsSearch,
-                                        onValueChange = { settingsSearch = it },
-                                        modifier = Modifier.weight(1f),
-                                        singleLine = true,
-                                        textStyle = TextStyle(color = settingsPrimary, fontSize = 15.sp),
-                                        cursorBrush = SolidColor(Color(0xFF007AFF)),
-                                        decorationBox = { inner ->
-                                            if (settingsSearch.isEmpty()) {
-                                                Text("Search", color = settingsSecondary, fontSize = 15.sp)
-                                            }
-                                            inner()
-                                        }
-                                    )
-                                    if (settingsSearch.isNotEmpty()) {
-                                        Icon(
-                                            Icons.Default.Cancel,
-                                            contentDescription = "Clear",
-                                            tint = settingsSecondary,
-                                            modifier = Modifier.size(18.dp).clickable { settingsSearch = "" }
-                                        )
-                                    }
-                                }
                             }
 
                             // Discord Account & "Wippix Desktop" Server Role Card (iOS Profile Banner Style)
@@ -6928,7 +7068,61 @@ private fun SettingsScreen(
                                 }
                             }
 
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(84.dp))
+                        }
+
+                        // Exact iOS 27 Floating Bottom Frosted Glass Search Pill (matches sheet3.jpg frames 1 & 2!)
+                        LiquidGlassPanel(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 18.dp, vertical = 12.dp)
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = CircleShape,
+                            dockStyle = true,
+                            cornerRadiusDp = 23f,
+                            tintOverride = if (settingsDark) Color(0xFF1C1F28) else Color(0xFFFFFFFF),
+                            tintAlphaOverride = if (settingsDark) 0.72f else 0.88f,
+                            frostStrength = 0.28f
+                        ) {
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = "Search", tint = settingsSecondary, modifier = Modifier.size(19.dp))
+                                BasicTextField(
+                                    value = settingsSearch,
+                                    onValueChange = { settingsSearch = it },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = settingsPrimary, fontSize = 15.sp),
+                                    cursorBrush = SolidColor(Color(0xFF007AFF)),
+                                    decorationBox = { inner ->
+                                        if (settingsSearch.isEmpty()) {
+                                            Text("Search", color = settingsSecondary, fontSize = 15.sp)
+                                        }
+                                        inner()
+                                    }
+                                )
+                                if (settingsSearch.isNotEmpty()) {
+                                    Icon(
+                                        Icons.Default.Cancel,
+                                        contentDescription = "Clear",
+                                        tint = settingsSecondary,
+                                        modifier = Modifier.size(18.dp).clickable { settingsSearch = "" }
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Default.Mic,
+                                        contentDescription = null,
+                                        tint = settingsSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                         }
                     }
 
@@ -10287,26 +10481,19 @@ internal fun IOSSettingsSwitch(
 
 @Composable
 private fun IOSSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    // Cohesive iOS 27 Liquid Glass card: frosted translucent fill + luminous specular bevel rim
+    // Exact iOS 27 crisp grouped card: pure white in Light Mode, obsidian #1C1C1E in Dark Mode (matches sheet3.jpg!)
     val dark = LocalWippixSettingsDark.current
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(22.dp)
     Box(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(
-                Brush.verticalGradient(
-                    if (dark) listOf(Color(0x781A2232), Color(0x66121722))
-                    else listOf(Color(0xCCFFFFFF), Color(0xB3F4F7FC))
-                )
+                if (dark) Color(0xE81C1C1E) else Color(0xF5FFFFFF)
             )
             .border(
-                width = 0.85.dp,
-                brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (dark) 0.42f else 0.96f),
-                    0.45f to if (dark) Color(0x22FFFFFF) else Color(0x1C000000),
-                    1f to Color.White.copy(alpha = if (dark) 0.28f else 0.78f)
-                ),
+                width = 0.7.dp,
+                color = if (dark) Color(0x26FFFFFF) else Color(0x14000000),
                 shape = shape
             )
     ) {
@@ -10501,61 +10688,73 @@ private fun AppLibrary(
     val showingGrid = searchQuery.isNotBlank() || selectedCategory != null
     val screenKey = selectedCategory ?: if (searchQuery.isNotBlank()) "Search" else "Library"
 
+    // Exact iOS 27 App Library: clean floating pill search bar at top, 2-col glass pods with labels UNDERNEATH!
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(if (selectedCategory != null && searchQuery.isBlank()) selectedCategory!! else if (searchQuery.isNotBlank()) "Search Results" else "App Library",
-                    color = libraryPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (selectedCategory != null || searchQuery.isNotBlank()) {
+                LiquidGlassPanel(
+                    modifier = Modifier.size(40.dp).clickable { selectedCategory = null; query = "" },
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 20f,
+                    tintOverride = Color(0xFF1A1E28),
+                    tintAlphaOverride = 0.44f
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.ChevronLeft, "Back to App Library", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (selectedCategory != null || searchQuery.isNotBlank()) {
-                    LiquidGlassPanel(
-                        modifier = Modifier.size(38.dp).clickable { selectedCategory = null; query = "" },
-                        shape = CircleShape,
-                        dockStyle = true,
-                        cornerRadiusDp = 19f,
-                        tintOverride = Color(0xFF1A1E28),
-                        tintAlphaOverride = 0.44f
-                    ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.ChevronLeft, "Back to App Library", tint = Color.White, modifier = Modifier.size(20.dp))
+            // Centered iOS 27 frosted capsule "Q App Library" search bar
+            LiquidGlassPanel(
+                modifier = Modifier.weight(1f).height(44.dp),
+                shape = CircleShape,
+                dockStyle = true,
+                cornerRadiusDp = 22f,
+                tintOverride = Color(0xFF1A1F2B),
+                tintAlphaOverride = 0.36f,
+                frostStrength = 0.24f
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = librarySecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(7.dp))
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it; if (it.isNotBlank()) selectedCategory = null },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        textStyle = TextStyle(color = libraryPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                        cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        decorationBox = { inner ->
+                            if (query.isEmpty()) {
+                                Text(
+                                    selectedCategory ?: "App Library",
+                                    color = librarySecondary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            inner()
                         }
+                    )
+                    if (query.isNotEmpty()) {
+                        Icon(
+                            Icons.Default.Cancel,
+                            contentDescription = "Clear search",
+                            tint = libraryMuted,
+                            modifier = Modifier.size(18.dp).clickable { query = "" }
+                        )
                     }
                 }
-                LiquidGlassPanel(
-                    modifier = Modifier.size(38.dp).clickable(onClick = onOpenSettings),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 19f,
-                    tintOverride = Color(0xFF1A1E28),
-                    tintAlphaOverride = 0.44f
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Settings, "Wippix Settings", tint = Color.White, modifier = Modifier.size(19.dp))
-                    }
-                }
-                LiquidGlassPanel(
-                    modifier = Modifier.size(38.dp).clickable(onClick = onClose),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 19f,
-                    tintOverride = Color(0xFF1A1E28),
-                    tintAlphaOverride = 0.44f
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Close, "Close App Library", tint = Color.White, modifier = Modifier.size(19.dp))
-                    }
-                }
-            }
-        }
-        LiquidGlassPanel(Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(20.dp), dockStyle = true) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = libraryMuted, modifier = Modifier.size(18.dp))
-                BasicTextField(value = query, onValueChange = { query = it; if (it.isNotBlank()) selectedCategory = null }, modifier = Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = libraryPrimary, fontSize = 14.sp),
-                    cursorBrush = SolidColor(Color(0xFF1677F8)), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    decorationBox = { inner -> if (query.isEmpty()) Text("App Library", color = libraryMuted, fontSize = 14.sp); inner() })
-                if (query.isNotEmpty()) Icon(Icons.Default.Close, contentDescription = "Clear search", tint = libraryMuted, modifier = Modifier.size(18.dp).clickable { query = "" })
             }
         }
         AnimatedContent(targetState = screenKey, modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -10568,123 +10767,167 @@ private fun AppLibrary(
                 }
             }, label = "app-library-navigation") {
             if (!showingGrid) {
-                // Whole-screen scrolling App Library (Suggestions + Categories scroll together under the pinned Search Bar!)
+                // Exact iOS 27 2-column grid: Suggestions pod first, then Social, Entertainment, etc.
+                // Each pod is a square Liquid Glass squircle with 3 large icons + 2x2 mini-cluster in slot 4, label centered underneath!
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(15.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    if (suggestions.isNotEmpty()) {
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "header-suggestions") {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 2.dp)
-                                    .clickable { selectedCategory = "Suggestions" },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("SUGGESTIONS", color = librarySecondary, fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("SEE ALL", color = libraryMuted, fontSize = 9.sp,
-                                        fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
-                                    Icon(Icons.Default.ChevronRight, contentDescription = null,
-                                        tint = libraryMuted, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "card-suggestions") {
-                            LiquidGlassPanel(
-                                Modifier.fillMaxWidth().height(106.dp),
-                                RoundedCornerShape(24.dp),
-                                dockStyle = true
-                            ) {
-                                Row(
-                                    Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    suggestions.forEach { app ->
-                                        Column(
-                                            Modifier.weight(1f).fillMaxHeight()
-                                                .clickable { launchApp(app.packageName) },
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            IOS27AppIconTile(
-                                                bitmap = app.icon,
-                                                packageName = app.packageName,
-                                                label = app.label,
-                                                size = 48.dp,
-                                                appearance = LocalWippixIconAppearance.current
-                                            )
-                                            Spacer(Modifier.height(5.dp))
-                                            Text(app.label, color = libraryPrimary, fontSize = 9.sp,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }, key = "header-categories") {
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("CATEGORIES", color = librarySecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                            Text(apps.size.toString() + " APPS", color = libraryMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
-                        }
-                    }
-                    items(categoryTiles, key = { it.first }, contentType = { "app-library-category" }) { (category, categoryApps) ->
-                            val tileShape = RoundedCornerShape(25.dp)
+                    items(categories, key = { it.first }, contentType = { "app-library-pod" }) { (category, categoryApps) ->
+                        val podShape = RoundedCornerShape(28.dp)
+                        val iconStyle = LocalWippixIconAppearance.current
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
                             Box(
-                                Modifier.fillMaxWidth().height(158.dp)
-                                    .clip(tileShape)
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(podShape)
                                     .clickable { selectedCategory = category }
                             ) {
-                                LiquidGlassPanel(Modifier.fillMaxSize(), tileShape, dockStyle = true) {
+                                LiquidGlassPanel(
+                                    modifier = Modifier.fillMaxSize(),
+                                    shape = podShape,
+                                    dockStyle = true,
+                                    cornerRadiusDp = 28f,
+                                    frostStrength = 0.24f,
+                                    refractionStrength = 1.25f
+                                ) {
+                                    val showMiniCluster = categoryApps.size > 4
+                                    val mainSlots = if (showMiniCluster) categoryApps.take(3) else categoryApps.take(4)
+                                    val miniApps = if (showMiniCluster) categoryApps.drop(3).take(4) else emptyList()
                                     Column(
-                                        Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        Modifier.fillMaxSize().padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
+                                        // Top row (slots 0 & 1)
                                         Row(
-                                            Modifier.fillMaxWidth().clickable { selectedCategory = category },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            Modifier.weight(1f).fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(category, color = libraryPrimary, fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        }
-                                        categoryApps.take(4).chunked(2).forEach { rowApps ->
-                                            Row(
-                                                Modifier.weight(1f).fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                rowApps.forEach { app ->
-                                                    Box(
-                                                        Modifier.weight(1f).fillMaxHeight()
-                                                            .clickable { launchApp(app.packageName) },
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
+                                            for (i in 0..1) {
+                                                val app = mainSlots.getOrNull(i)
+                                                Box(
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .fillMaxHeight()
+                                                        .then(if (app != null) Modifier.clickable { launchApp(app.packageName) } else Modifier),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (app != null) {
                                                         IOS27AppIconTile(
                                                             bitmap = app.icon,
                                                             packageName = app.packageName,
                                                             label = app.label,
-                                                            size = 44.dp,
-                                                            appearance = LocalWippixIconAppearance.current
+                                                            size = 54.dp,
+                                                            appearance = iconStyle
                                                         )
                                                     }
                                                 }
-                                                if (rowApps.size == 1) Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                        // Bottom row (slot 2 + slot 3 or 2x2 mini-cluster)
+                                        Row(
+                                            Modifier.weight(1f).fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val app2 = mainSlots.getOrNull(2)
+                                            Box(
+                                                Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                                    .then(if (app2 != null) Modifier.clickable { launchApp(app2.packageName) } else Modifier),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (app2 != null) {
+                                                    IOS27AppIconTile(
+                                                        bitmap = app2.icon,
+                                                        packageName = app2.packageName,
+                                                        label = app2.label,
+                                                        size = 54.dp,
+                                                        appearance = iconStyle
+                                                    )
+                                                }
+                                            }
+                                            Box(
+                                                Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                                    .clickable {
+                                                        val app3 = if (!showMiniCluster) mainSlots.getOrNull(3) else null
+                                                        if (app3 != null) launchApp(app3.packageName)
+                                                        else selectedCategory = category
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (showMiniCluster) {
+                                                    // Authentic iOS 27 2x2 mini-icon cluster in bottom-right slot!
+                                                    Column(
+                                                        Modifier.size(54.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        for (r in 0..1) {
+                                                            Row(
+                                                                Modifier.weight(1f).fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                for (c in 0..1) {
+                                                                    val mini = miniApps.getOrNull(r * 2 + c)
+                                                                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                                                        if (mini != null) {
+                                                                            IOS27AppIconTile(
+                                                                                bitmap = mini.icon,
+                                                                                packageName = mini.packageName,
+                                                                                label = mini.label,
+                                                                                size = 24.dp,
+                                                                                appearance = iconStyle
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    val app3 = mainSlots.getOrNull(3)
+                                                    if (app3 != null) {
+                                                        IOS27AppIconTile(
+                                                            bitmap = app3.icon,
+                                                            packageName = app3.packageName,
+                                                            label = app3.label,
+                                                            size = 54.dp,
+                                                            appearance = iconStyle
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+                            // Centered category label underneath the glass pod (exact iOS 27 look!)
+                            Text(
+                                category,
+                                color = libraryPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 3f)),
+                                modifier = Modifier.clickable { selectedCategory = category }
+                            )
                         }
                     }
+                }
             } else if (visibleApps.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -10825,21 +11068,23 @@ private fun SpotlightSearchScreen(
             }.getOrDefault(emptyList())
         }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // Exact iOS 27 Spotlight Search: Siri Suggestions at top, floating frosted Q Search pill anchored at the bottom!
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Search", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (q.isBlank()) "Siri Suggestions" else "Top Hits",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
             IOSCircleButton(Icons.Default.Close, "Close Search", onClose)
-        }
-        LiquidGlassPanel(Modifier.fillMaxWidth().height(54.dp), RoundedCornerShape(19.dp)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Search, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focusRequester), singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    decorationBox = { inner -> if (query.isEmpty()) Text("Apps, math (12*45), contacts…", color = Color(0xBFFFFFFF)); inner() })
-                if (query.isNotEmpty()) Icon(Icons.Default.Close, "Clear", tint = Color.White, modifier = Modifier.clickable { query = "" })
-            }
         }
         val mathResult = remember(q) {
             if (q.length < 3 || !q.any { it in "+-*/×÷" } || !q.any { it.isDigit() }) null
@@ -11027,6 +11272,40 @@ private fun SpotlightSearchScreen(
                 if (appResults.isEmpty() && settingResults.isEmpty() && contacts.isEmpty()) Text("No results for “$q”", color = Color.White)
             }
             Text("Long-press an app for app info • Tap to open", color = Color(0xAFFFFFFF), fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+        // Floating iOS 27 Frosted Pill Search Bar anchored at bottom (matches sheet1.jpg frame 2!)
+        LiquidGlassPanel(
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = CircleShape,
+            dockStyle = true,
+            cornerRadiusDp = 24f,
+            frostStrength = 0.26f
+        ) {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.Search, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                BasicTextField(
+                    query,
+                    { query = it },
+                    Modifier.weight(1f).focusRequester(focusRequester),
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    decorationBox = { inner ->
+                        if (query.isEmpty()) Text("Search", color = Color(0xBFFFFFFF), fontSize = 15.sp)
+                        inner()
+                    }
+                )
+                if (query.isNotEmpty()) {
+                    Icon(Icons.Default.Cancel, "Clear", tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp).clickable { query = "" })
+                } else {
+                    Icon(Icons.Default.Mic, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                }
+            }
         }
     }
 }
