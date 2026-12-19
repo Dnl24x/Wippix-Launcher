@@ -373,6 +373,12 @@ class MainActivity : ComponentActivity() {
             showUpdateWelcome = updateWelcomeFromVersion.isNotBlank()
         }
         islandPrefs.edit().putString("last_launched_version", currentVersion).apply()
+        if (!islandPrefs.getBoolean("v0923_exact_ios27_applied", false)) {
+            islandPrefs.edit()
+                .putString("icon_appearance_choice", "iOS 27 Glass")
+                .putBoolean("v0923_exact_ios27_applied", true)
+                .apply()
+        }
         iconAppearance = islandPrefs.getString("icon_appearance_choice", "iOS 27 Glass") ?: "iOS 27 Glass"
         settingsTheme = islandPrefs.getString("settings_theme", "Light") ?: "Light"
         customIconUris = runCatching { val saved = JSONObject(islandPrefs.getString("custom_icon_uris", "{}")); saved.keys().asSequence().mapNotNull { key -> saved.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }.toMap() }.getOrDefault(emptyMap())
@@ -1019,12 +1025,11 @@ class MainActivity : ComponentActivity() {
             val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
             if (!dockConfigured) {
                 val preferred = listOfNotNull(
-                    loaded.firstOrNull { it.label.contains("phone", true) || it.label.contains("dialer", true) },
-                    loaded.firstOrNull { it.label.contains("message", true) || it.label.contains("sms", true) },
-                    loaded.firstOrNull { it.label.contains("browser", true) || it.label.contains("chrome", true) ||
-                        it.label.contains("internet", true) || it.label.contains("firefox", true) ||
-                        it.label.contains("opera", true) || it.label.contains("edge", true) || it.label.contains("brave", true) },
-                    loaded.firstOrNull { it.label.contains("camera", true) }
+                    loaded.firstOrNull { matchIOS27CoreIcon(it.packageName, it.label) == IOS27CoreIcon.PHONE },
+                    loaded.firstOrNull { matchIOS27CoreIcon(it.packageName, it.label) == IOS27CoreIcon.BROWSER },
+                    loaded.firstOrNull { matchIOS27CoreIcon(it.packageName, it.label) == IOS27CoreIcon.MESSAGES },
+                    loaded.firstOrNull { matchIOS27CoreIcon(it.packageName, it.label) == IOS27CoreIcon.MUSIC }
+                        ?: loaded.firstOrNull { matchIOS27CoreIcon(it.packageName, it.label) == IOS27CoreIcon.CAMERA }
                 )
                 dockPackages = (preferred + loaded).distinctBy { it.packageName }.take(4).map { it.packageName }
                 dockConfigured = true
@@ -2454,7 +2459,11 @@ private fun IOSHomeScreen(
     val visibleHomeApps = remember(apps, hiddenHomeApps) { apps.filterNot { it.packageName in hiddenHomeApps } }
     val orderedApps = remember(visibleHomeApps, appOrder) {
         val byPackage = visibleHomeApps.associateBy { it.packageName }
-        appOrder.mapNotNull { byPackage[it] } + visibleHomeApps.filterNot { it.packageName in appOrder }
+        val customOrdered = appOrder.mapNotNull { byPackage[it] }
+        val remaining = visibleHomeApps
+            .filterNot { it.packageName in appOrder }
+            .sortedWith(compareBy<LauncherApp> { ios27HomeSortPriority(it.packageName, it.label) }.thenBy { it.label.lowercase(Locale.ROOT) })
+        customOrdered + remaining
     }
     // Page zero reserves one compact widget row, like the iOS Home Screen.
     // Later pages use the full grid.
@@ -2493,14 +2502,31 @@ private fun IOSHomeScreen(
     }
     val contentPageCount = maxOf(1, (effectivePageAssignments.values.maxOrNull() ?: 0) + 1)
     val pageCount = maxOf(contentPageCount, homePageCount.coerceAtLeast(1))
-    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pageCount })
+    // Exact iOS 27 horizontal pager:
+    // Index 0 = Today View (swipe right from Page 1)
+    // Indices 1..pageCount = Home Screen pages
+    // Index pageCount + 1 = App Library (swipe left past the last Home Screen page!)
+    val totalPagerPages = pageCount + 2
+    val appLibraryPagerIndex = pageCount + 1
+    val pagerScope = rememberCoroutineScope()
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+        initialPage = 1,
+        pageCount = { totalPagerPages }
+    )
     val homePagerFling = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
         state = pagerState,
         pagerSnapDistance = androidx.compose.foundation.pager.PagerSnapDistance.atMost(1),
         snapAnimationSpec = WippixSprings.pageSnap()
     )
-    val page = pagerState.currentPage
-    var lastSettledHomePage by remember { mutableIntStateOf(0) }
+    val page = (pagerState.currentPage - 1).coerceIn(0, pageCount - 1)
+    val onHomeGridPage = pagerState.currentPage in 1..pageCount
+    val pagerFloatPos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+    val chromeVisibility = when {
+        pagerFloatPos < 1f -> pagerFloatPos.coerceIn(0f, 1f)
+        pagerFloatPos > pageCount.toFloat() -> (1f - (pagerFloatPos - pageCount.toFloat())).coerceIn(0f, 1f)
+        else -> 1f
+    }
+    var lastSettledHomePage by remember { mutableIntStateOf(1) }
     LaunchedEffect(pagerState.settledPage) {
         if (pagerState.settledPage != lastSettledHomePage) {
             lastSettledHomePage = pagerState.settledPage
@@ -2508,10 +2534,10 @@ private fun IOSHomeScreen(
         }
     }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+        snapshotFlow { (pagerState.currentPage - 1) + pagerState.currentPageOffsetFraction }
             .collect { offset -> onWallpaperParallax(offset) }
     }
-    LaunchedEffect(page) {
+    LaunchedEffect(pagerState.currentPage) {
         appBounds.keys.filter { !it.startsWith("dock:") && !it.startsWith("page:") }
             .forEach { appBounds.remove(it) }
     }
@@ -2788,7 +2814,7 @@ private fun IOSHomeScreen(
                     onVerticalDrag = { change, amount ->
                         verticalDistance += amount
                         val dragSpan = 160.dp.toPx()
-                        if (verticalDistance > 0f) {
+                        if (verticalDistance > 0f && onHomeGridPage) {
                             val p = (verticalDistance / dragSpan).coerceIn(0f, 1f)
                             if (startedInControlCentreCorner && gridPrefs.getBoolean("control_centre_enabled", true)) {
                                 onControlCentreDragProgress(p)
@@ -2799,8 +2825,8 @@ private fun IOSHomeScreen(
                             }
                             onLibraryDragProgress(0f)
                         } else {
-                            val p = (-verticalDistance / dragSpan).coerceIn(0f, 1f)
-                            onLibraryDragProgress(p)
+                            // iOS 27: App Library is swiped horizontally from the right, NOT from the bottom!
+                            onLibraryDragProgress(0f)
                             onSpotlightDragProgress(0f)
                             onControlCentreDragProgress(0f)
                         }
@@ -2813,12 +2839,11 @@ private fun IOSHomeScreen(
                         ) {
                             WippixHaptics.confirm(view)
                             onOpenControlCentre()
-                        } else if (verticalDistance < -triggerPx) {
-                            WippixHaptics.confirm(view)
-                            onOpenLibrary()
-                        } else if (verticalDistance > triggerPx && !startedInControlCentreCorner) {
+                        } else if (verticalDistance > triggerPx && !startedInControlCentreCorner && onHomeGridPage) {
                             WippixHaptics.confirm(view)
                             onOpenSpotlight()
+                        } else if (verticalDistance < -triggerPx && !onHomeGridPage) {
+                            pagerScope.launch { pagerState.animateScrollToPage(1) }
                         }
                         onSpotlightDragProgress(0f)
                         onControlCentreDragProgress(0f)
@@ -2871,14 +2896,37 @@ private fun IOSHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(top = editTopInset.coerceAtLeast(0.dp))
                     .onGloballyPositioned { homeGridBounds = it.boundsInRoot() },
                 userScrollEnabled = true,
-                // Compose only visible pages to reduce layout and icon-rendering work while swiping.
-                beyondViewportPageCount = 0,
+                beyondViewportPageCount = 1,
                 flingBehavior = homePagerFling
-            ) { visiblePage ->
+            ) { pagerIndex ->
+                when (pagerIndex) {
+                    0 -> {
+                        IOSTodayViewPage(onOpenSpotlight = onOpenSpotlight)
+                    }
+                    appLibraryPagerIndex -> {
+                        AppLibrary(
+                            apps = apps,
+                            onLaunch = { pkg -> onLaunch(pkg, null) },
+                            protectedAppPackages = protectedAppPackages,
+                            onAppProtectionChanged = onAppProtectionChanged,
+                            onAppInfo = { pkg ->
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.parse("package:$pkg")
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    })
+                                }
+                            },
+                            onOpenSettings = onOpenSettings,
+                            onClose = { pagerScope.launch { pagerState.animateScrollToPage(pageCount) } }
+                        )
+                    }
+                    else -> {
+                val visiblePage = pagerIndex - 1
                 val visibleEntries = entriesByPage[visiblePage].orEmpty()
                 Column(
                     Modifier.fillMaxSize().graphicsLayer {
-                        val pageOffset = ((pagerState.currentPage - visiblePage) + pagerState.currentPageOffsetFraction)
+                        val pageOffset = ((pagerState.currentPage - pagerIndex) + pagerState.currentPageOffsetFraction)
                             .coerceIn(-1f, 1f)
                         val absOffset = kotlin.math.abs(pageOffset)
                         val pageScale = 1f - absOffset * 0.055f
@@ -2997,21 +3045,31 @@ private fun IOSHomeScreen(
                         }
                     }
                 }
+                    }
+                }
             }
         }
 
-        // Exact iOS 27 Page Indicator Pill (Page 2+) / Floating Liquid Glass Search Pill (Page 1)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Exact iOS 27 Page Indicator Pill (Page 2+) / Single Centered Liquid Glass Search Pill (Page 1)
+        // Smoothly slides down & fades out when swiping into Today View (left) or App Library (right)!
+        if (chromeVisibility > 0.02f) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    alpha = chromeVisibility
+                    translationY = (1f - chromeVisibility) * 44.dp.toPx()
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+        Box(contentAlignment = Alignment.Center) {
             if (pageCount > 1 && page > 0) {
-                // iOS 27 frosted glass capsule enclosing page dots on Page 2+
                 LiquidGlassPanel(
-                    modifier = Modifier.wrapContentWidth().height(28.dp),
+                    modifier = Modifier.wrapContentWidth().height(26.dp),
                     shape = CircleShape,
                     dockStyle = true,
-                    cornerRadiusDp = 14f,
+                    cornerRadiusDp = 13f,
                     frostStrength = 0.22f,
                     refractionStrength = 1.28f
                 ) {
@@ -3032,7 +3090,7 @@ private fun IOSHomeScreen(
                             )
                             Box(
                                 Modifier
-                                    .size(if (active) 7.dp else 6.dp)
+                                    .size(if (active) 6.5.dp else 5.5.dp)
                                     .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() }
                                     .clip(CircleShape)
                                     .background(Color.White.copy(alpha = indicatorAlpha))
@@ -3041,12 +3099,11 @@ private fun IOSHomeScreen(
                     }
                 }
             } else {
-                // Page 1: compact centered iOS 27 Liquid Glass Search pill
                 LiquidGlassPanel(
-                    modifier = Modifier.wrapContentWidth().height(30.dp),
+                    modifier = Modifier.wrapContentWidth().height(28.dp),
                     shape = CircleShape,
                     dockStyle = true,
-                    cornerRadiusDp = 15f,
+                    cornerRadiusDp = 14f,
                     frostStrength = 0.20f,
                     refractionStrength = 1.32f
                 ) {
@@ -3054,15 +3111,15 @@ private fun IOSHomeScreen(
                         Modifier
                             .fillMaxHeight()
                             .clickable(onClick = onOpenSpotlight)
-                            .padding(horizontal = 14.dp),
+                            .padding(horizontal = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             Icons.Default.Search,
                             contentDescription = null,
                             tint = Color(0xF0FFFFFF),
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(12.dp)
                         )
                         Text(
                             "Search",
@@ -3071,33 +3128,6 @@ private fun IOSHomeScreen(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                }
-            }
-            LiquidGlassPanel(
-                modifier = Modifier.size(30.dp),
-                shape = CircleShape,
-                dockStyle = true,
-                cornerRadiusDp = 15f,
-                tintOverride = Color(0xFF10182C),
-                tintAlphaOverride = 0.26f,
-                frostStrength = 0.20f,
-                refractionStrength = 1.32f
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clickable {
-                            WippixHaptics.tap(view)
-                            onOpenWippixAI()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.AutoAwesome,
-                        contentDescription = "Open Wippix AI",
-                        tint = Color(0xFF93E5FF),
-                        modifier = Modifier.size(14.dp)
-                    )
                 }
             }
         }
@@ -3195,6 +3225,8 @@ private fun IOSHomeScreen(
                 }
             }
         }
+        }
+        }
     }
 
     // Dynamic Island is now rendered at the root of WippixLauncherApp so it stays visible across
@@ -3290,23 +3322,19 @@ private fun IOSHomeScreen(
                                         showEditMenu = false
                                         onClick()
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Icon(icon, contentDescription = null, tint = Color(0xE8FFFFFF), modifier = Modifier.size(18.dp))
+                                Icon(icon, contentDescription = null, tint = Color(0xF0FFFFFF), modifier = Modifier.size(19.dp))
+                                Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             }
                         }
-                        EditMenuRow("Wippix Settings & Updates", Icons.Default.Settings, onOpenSettings)
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
-                        EditMenuRow("Add Widget", Icons.Default.AddCircleOutline, onAddWidget)
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
-                        EditMenuRow("Customize", Icons.Default.Palette) { showQuickCustomizeSheet = true }
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
-                        EditMenuRow("Grid & Liquid Glass", Icons.Default.GridView) { showGridSettings = true }
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x28FFFFFF)))
+                        EditMenuRow("Add Widget", Icons.Default.AddBox, onAddWidget)
+                        EditMenuRow("Customise", Icons.Default.AutoAwesome) { showQuickCustomizeSheet = true }
+                        EditMenuRow("Edit Wallpaper", Icons.Default.Wallpaper, onOpenSettings)
                         EditMenuRow("Edit Pages", Icons.Default.ViewCarousel) { showPageManager = true }
+                        EditMenuRow("Wippix Settings", Icons.Default.Settings, onOpenSettings)
                     }
                 }
             }
@@ -3791,91 +3819,126 @@ private fun IOSHomeScreen(
         }
     }
 
+    // Exact iOS 27 Open Folder (matches 03.jpg: large bold title floating ABOVE centered 3x3 Liquid Glass squircle!)
     val openedFolder = homeFolders.firstOrNull { it.id == openedFolderId }
     if (openedFolder != null) {
         var folderNameDraft by remember(openedFolder.id) { mutableStateOf(openedFolder.name) }
         Dialog(onDismissRequest = { openedFolderId = null }) {
-            LiquidGlassPanel(Modifier.fillMaxWidth().heightIn(max = 460.dp).animateContentSize(), RoundedCornerShape(28.dp)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     if (editing) {
                         BasicTextField(
                             value = folderNameDraft,
                             onValueChange = { folderNameDraft = it.take(24) },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                            textStyle = TextStyle(color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold),
                             cursorBrush = SolidColor(Color.White),
                             decorationBox = { inner ->
-                                if (folderNameDraft.isBlank()) Text("Folder name", color = Color(0x99FFFFFF), fontSize = 20.sp)
+                                if (folderNameDraft.isBlank()) Text("Folder", color = Color(0x99FFFFFF), fontSize = 30.sp, fontWeight = FontWeight.Bold)
                                 inner()
                             }
                         )
-                        Text("Save", color = Color(0xFF80B8FF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        Text(
+                            "Done",
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clickable {
                                 val name = folderNameDraft.trim().ifBlank { "Folder" }
                                 onHomeFoldersChanged(homeFolders.map { if (it.id == openedFolder.id) it.copy(name = name) else it })
-                            }.padding(6.dp))
+                            }.padding(6.dp)
+                        )
                     } else {
-                        Text(openedFolder.name, color = Color.White, fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    }
-                    IOSCircleButton(Icons.Default.Close, "Close folder") { openedFolderId = null }
-                }
-                if (editing) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
-                        .background(Color(0x28FF453A)).clickable {
-                            onHomeFoldersChanged(homeFolders.filterNot { it.id == openedFolder.id })
-                            openedFolderId = null
-                        }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
-                        Text("Remove Folder · Keep Apps on Home Screen", color = Color(0xFFFFB4AB),
-                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            openedFolder.name,
+                            color = Color.White,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp
+                        )
                     }
                 }
-                androidx.compose.animation.AnimatedContent(
-                    targetState = openedFolder.packages,
-                    transitionSpec = {
-                        (fadeIn(tween(160)) + scaleIn(initialScale = 0.96f, animationSpec = tween(190))) togetherWith
-                            (fadeOut(tween(120)) + scaleOut(targetScale = 0.98f, animationSpec = tween(150)))
-                    },
-                    label = "folder-content-transition"
-                ) { folderPackages ->
-                val members = folderPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
-                LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(members, key = { it.packageName }) { member ->
-                        Column(Modifier.fillMaxWidth().clickable {
-                            WippixHaptics.tap(view)
-                            openedFolderId = null
-                            onLaunch(member.packageName, appBounds["folder:${openedFolder.id}"])
-                        }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            IOS27AppIconTile(
-                                bitmap = member.icon,
-                                packageName = member.packageName,
-                                label = member.label,
-                                size = 50.dp,
-                                appearance = LocalWippixIconAppearance.current
-                            )
-                            Text(member.label, color = Color.White, fontSize = 10.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                            if (editing) {
-                                Text("Remove", color = Color(0xFFFFB4AB), fontSize = 10.sp,
-                                    modifier = Modifier.clickable {
-                                        val updated = openedFolder.packages - member.packageName
-                                        val remaining = homeFolders.filterNot { it.id == openedFolder.id } +
-                                            if (updated.size >= 2) listOf(openedFolder.copy(packages = updated)) else emptyList()
-                                        onHomeFoldersChanged(remaining)
-                                        if (updated.size < 2) openedFolderId = null
-                                    })
+                LiquidGlassPanel(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 290.dp, max = 380.dp).animateContentSize(),
+                    shape = RoundedCornerShape(36.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 36f,
+                    frostStrength = 0.28f,
+                    refractionStrength = 1.28f
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val members = openedFolder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(members, key = { it.packageName }) { member ->
+                                Column(
+                                    Modifier.fillMaxWidth().clickable {
+                                        WippixHaptics.tap(view)
+                                        openedFolderId = null
+                                        onLaunch(member.packageName, appBounds["folder:${openedFolder.id}"])
+                                    }.padding(vertical = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    IOS27AppIconTile(
+                                        bitmap = member.icon,
+                                        packageName = member.packageName,
+                                        label = member.label,
+                                        size = 56.dp,
+                                        appearance = LocalWippixIconAppearance.current
+                                    )
+                                    Text(
+                                        member.label,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (editing) {
+                                        Text(
+                                            "Remove",
+                                            color = Color(0xFFFFB4AB),
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.clickable {
+                                                val updated = openedFolder.packages - member.packageName
+                                                val remaining = homeFolders.filterNot { it.id == openedFolder.id } +
+                                                    if (updated.size >= 2) listOf(openedFolder.copy(packages = updated)) else emptyList()
+                                                onHomeFoldersChanged(remaining)
+                                                if (updated.size < 2) openedFolderId = null
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (editing) {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x28FF453A)).clickable {
+                                        onHomeFoldersChanged(homeFolders.filterNot { it.id == openedFolder.id })
+                                        openedFolderId = null
+                                    }.padding(vertical = 9.dp),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text("Remove Folder", color = Color(0xFFFFB4AB), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
-                }
-            }
             }
         }
     }
@@ -4125,26 +4188,39 @@ private fun IOSFolderIcon(
         }
         .clip(RoundedCornerShape(17.dp)).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        // Exact iOS 27 3x3 mini-icon folder squircle (matches 07.jpg Utilities folder!)
         LiquidGlassPanel(
-            modifier = Modifier.size(56.dp),
-            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.size(58.dp),
+            shape = RoundedCornerShape(15.dp),
             dockStyle = true,
-            cornerRadiusDp = 14f,
+            cornerRadiusDp = 15f,
             frostStrength = 0.26f
         ) {
-            Box(Modifier.fillMaxSize().padding(6.dp)) {
-                val preview = apps.take(4)
-                preview.forEachIndexed { index, app ->
-                    val x = if (index % 2 == 0) 0.dp else 23.dp
-                    val y = if (index < 2) 0.dp else 23.dp
-                    IOS27AppIconTile(
-                        bitmap = app.icon,
-                        packageName = app.packageName,
-                        label = app.label,
-                        size = 20.dp,
-                        appearance = LocalWippixIconAppearance.current,
-                        modifier = Modifier.offset(x = x, y = y)
-                    )
+            Column(
+                Modifier.fillMaxSize().padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val preview = apps.take(9)
+                for (r in 0..2) {
+                    Row(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        for (c in 0..2) {
+                            val member = preview.getOrNull(r * 3 + c)
+                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                if (member != null) {
+                                    IOS27AppIconTile(
+                                        bitmap = member.icon,
+                                        packageName = member.packageName,
+                                        label = member.label,
+                                        size = 13.dp,
+                                        appearance = LocalWippixIconAppearance.current
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -4566,13 +4642,37 @@ private fun AppActionMenuCard(
         refractionStrength = 1.05f
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            HomeAppAction(Icons.Default.RemoveCircleOutline, removeLabel, Color(0xFFFF3B30), onRemove)
+            // Exact iOS 27 widget-size icon strip at top of App Context Menu (matches 13.jpg!)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x1C000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Apps, contentDescription = "Icon", tint = ink, modifier = Modifier.size(18.dp))
+                }
+                Icon(Icons.Default.CropSquare, contentDescription = null, tint = Color(0x8814151A), modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Crop169, contentDescription = null, tint = Color(0x8814151A), modifier = Modifier.size(19.dp))
+                Icon(Icons.Default.ViewAgenda, contentDescription = null, tint = Color(0x8814151A), modifier = Modifier.size(18.dp))
+            }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).height(0.6.dp).background(Color(0x1F000000)))
+            HomeAppAction(Icons.Default.OpenInNew, "Open", ink, onOpen)
+            HomeAppAction(Icons.Default.Edit, editLabel, ink, onEdit)
             HomeAppAction(
                 Icons.Default.Fingerprint,
                 if (protected) "Don't Require Face ID" else "Require Face ID",
                 ink,
                 onToggleProtection
             )
+            HomeAppAction(Icons.Default.RemoveCircleOutline, removeLabel, Color(0xFFFF3B30), onRemove)
             HomeAppAction(Icons.Default.PhoneIphone, editLabel, ink, onEdit)
             HomeAppAction(Icons.Default.OpenInNew, "Open ${app.label}", ink, onOpen)
             HomeAppAction(Icons.Default.Info, "App Info", ink, onAppInfo)
@@ -6651,6 +6751,7 @@ private fun SettingsScreen(
 
             AnimatedContent(
                 targetState = subPage,
+                modifier = Modifier.fillMaxSize().background(if (settingsDark) Color(0xFF000000) else Color(0xFFF2F2F7)),
                 transitionSpec = {
                     if (targetState != null) {
                         (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(180))) togetherWith
@@ -11161,47 +11262,62 @@ private fun SpotlightSearchScreen(
             }
         }
         if (q.isBlank()) {
-            Text("SUGGESTED APPS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+            // Exact iOS 27 Siri Suggestions glass card + Show More toggle (matches 02.jpg!)
+            var showMoreSuggestions by remember { mutableStateOf(false) }
             val usage = remember { runCatching { val saved = org.json.JSONObject(context.getSharedPreferences("wippix_app_library", Context.MODE_PRIVATE).getString("launch_history", "{}")); saved.keys().asSequence().associateWith { saved.optJSONObject(it)?.optLong("last", 0L) ?: 0L } }.getOrDefault(emptyMap()) }
-            val suggestedApps = remember(apps, usage) { apps.sortedByDescending { usage[it.packageName] ?: 0L }.take(4) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                suggestedApps.forEach { app ->
-                    Column(Modifier.weight(1f).clickable { onLaunch(app.packageName) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        IOS27AppIconTile(
-                            bitmap = app.icon,
-                            packageName = app.packageName,
-                            label = app.label,
-                            size = 50.dp,
-                            appearance = LocalWippixIconAppearance.current
-                        )
-                        Text(app.label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+            val suggestedApps = remember(apps, usage, showMoreSuggestions) {
+                apps.sortedByDescending { usage[it.packageName] ?: 0L }.take(if (showMoreSuggestions) 8 else 4)
             }
-            Text("QUICK SETTINGS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
-            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
-                Column {
-                    Row(
-                        Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Wippix Settings & Updates", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Text("Launcher", color = Color(0xFF64B5FF), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        Icon(Icons.Default.ChevronRight, null, tint = Color.White)
-                    }
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color(0x22FFFFFF)))
-                    listOf(settings[0], settings[2], settings[4], settings[6]).forEach { item ->
-                        Row(Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(item.third)) } }.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.first, color = Color.White, modifier = Modifier.weight(1f))
-                            Text(item.second, color = Color(0xBFFFFFFF), fontSize = 11.sp)
-                            Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Siri Suggestions", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (showMoreSuggestions) "Show Less" else "Show More",
+                    color = Color(0xD8FFFFFF),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable { showMoreSuggestions = !showMoreSuggestions }.padding(vertical = 2.dp)
+                )
+            }
+            LiquidGlassPanel(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp),
+                dockStyle = true,
+                cornerRadiusDp = 26f,
+                frostStrength = 0.26f
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    suggestedApps.chunked(4).forEach { rowApps ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rowApps.forEach { app ->
+                                Column(
+                                    Modifier.weight(1f).clickable { onLaunch(app.packageName) },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    IOS27AppIconTile(
+                                        bitmap = app.icon,
+                                        packageName = app.packageName,
+                                        label = app.label,
+                                        size = 54.dp,
+                                        appearance = LocalWippixIconAppearance.current
+                                    )
+                                    Text(app.label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
+            Text(
+                "Suggestions before and as you type are personalised. You can adjust this in Settings.",
+                color = Color(0xCCFFFFFF),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp).clickable(onClick = onOpenSettings)
+            )
             Spacer(Modifier.weight(1f))
-            Text("Search your apps, contacts and settings.", color = Color(0xAFFFFFFF), fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (appResults.isNotEmpty()) {
@@ -11304,6 +11420,160 @@ private fun SpotlightSearchScreen(
                     Icon(Icons.Default.Cancel, "Clear", tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp).clickable { query = "" })
                 } else {
                     Icon(Icons.Default.Mic, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Exact iOS 27 Today View Widgets Page (far left page when swiping right from Home Page 1 — matches 10.jpg!)
+ */
+@Composable
+private fun IOSTodayViewPage(onOpenSpotlight: () -> Unit) {
+    val context = LocalContext.current
+    val batteryPercent = remember {
+        runCatching {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+        }.getOrDefault(85)
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Wide 4-ring Batteries Liquid Glass Widget (matches top of 10.jpg!)
+        LiquidGlassPanel(
+            modifier = Modifier.fillMaxWidth().height(132.dp),
+            shape = RoundedCornerShape(26.dp),
+            dockStyle = true,
+            cornerRadiusDp = 26f,
+            frostStrength = 0.28f
+        ) {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            val stroke = 5.5.dp.toPx()
+                            drawArc(
+                                color = Color.White.copy(alpha = 0.20f),
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+                            )
+                            drawArc(
+                                color = Color(0xFF34C759),
+                                startAngle = -90f,
+                                sweepAngle = (batteryPercent / 100f) * 360f,
+                                useCenter = false,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            )
+                        }
+                        Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Text("$batteryPercent%", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+                repeat(3) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(58.dp)) {
+                            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                                drawArc(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5.5.dp.toPx())
+                                )
+                            }
+                        }
+                        Text(" ", fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+
+        // 2. Calendar + Weather side-by-side square widgets
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            InteractiveCalendarWidgetCard(Modifier.weight(1f))
+            WeatherWidgetCard(Modifier.weight(1f))
+        }
+
+        // 3. Wide Quick Search / Maps glass widget (matches middle of 10.jpg!)
+        LiquidGlassPanel(
+            modifier = Modifier.fillMaxWidth().height(116.dp).clickable(onClick = onOpenSpotlight),
+            shape = RoundedCornerShape(26.dp),
+            dockStyle = true,
+            cornerRadiusDp = 26f,
+            tintOverride = Color(0xFF1A2938),
+            tintAlphaOverride = 0.42f,
+            frostStrength = 0.24f
+        ) {
+            Row(
+                Modifier.fillMaxSize().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(Color(0x36FFFFFF)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(24.dp))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Spotlight & Maps", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Search apps, places & calculations", color = Color(0xCCFFFFFF), fontSize = 12.sp)
+                }
+            }
+        }
+
+        // 4. Notes + Single Battery Ring square widgets (matches bottom of 10.jpg!)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            LiquidGlassPanel(
+                modifier = Modifier.weight(1f).aspectRatio(1f).clickable {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_EMAIL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                },
+                shape = RoundedCornerShape(26.dp),
+                dockStyle = true,
+                cornerRadiusDp = 26f,
+                tintOverride = Color(0xFFFFC107),
+                tintAlphaOverride = 0.85f
+            ) {
+                Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                    Text("Notes", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.fillMaxWidth(0.85f).height(8.dp).clip(CircleShape).background(Color(0x55FFFFFF)))
+                        Box(Modifier.fillMaxWidth(0.65f).height(8.dp).clip(CircleShape).background(Color(0x44FFFFFF)))
+                        Box(Modifier.fillMaxWidth(0.75f).height(8.dp).clip(CircleShape).background(Color(0x33FFFFFF)))
+                    }
+                }
+            }
+            LiquidGlassPanel(
+                modifier = Modifier.weight(1f).aspectRatio(1f),
+                shape = RoundedCornerShape(26.dp),
+                dockStyle = true,
+                cornerRadiusDp = 26f,
+                frostStrength = 0.28f
+            ) {
+                Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                    Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            val stroke = 5.5.dp.toPx()
+                            drawArc(Color.White.copy(alpha = 0.20f), 0f, 360f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke))
+                            drawArc(Color(0xFF34C759), -90f, (batteryPercent / 100f) * 360f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        }
+                        Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Text("$batteryPercent%", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Light, letterSpacing = (-1).sp)
                 }
             }
         }

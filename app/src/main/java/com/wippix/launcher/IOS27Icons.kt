@@ -85,39 +85,123 @@ internal enum class IOS27CoreIcon {
     PODCASTS,
     TV,
     NEWS,
-    REMINDERS
+    REMINDERS,
+    STOCKS,
+    FIND_MY,
+    HOME,
+    BOOKS,
+    FITNESS,
+    WATCH,
+    FILES,
+    PREVIEW,
+    CONTACTS,
+    ITUNES_STORE,
+    TRANSLATE,
+    FREEFORM,
+    JOURNAL,
+    TIPS,
+    VISION,
+    VOICE_MEMOS,
+    MEASURE,
+    MAGNIFIER,
+    SHORTCUTS,
+    PASSWORDS
 }
 
 internal fun matchIOS27CoreIcon(packageName: String, label: String): IOS27CoreIcon? {
     val pkg = packageName.lowercase(Locale.ROOT)
-    val lbl = label.lowercase(Locale.ROOT)
+    val lbl = label.lowercase(Locale.ROOT).trim()
     return when {
-        pkg.contains("deskclock") || pkg.contains("clock") || lbl == "clock" -> IOS27CoreIcon.CLOCK
+        pkg.contains("deskclock") || pkg.contains("alarmclock") || pkg.contains("clock") || lbl == "clock" -> IOS27CoreIcon.CLOCK
         pkg.contains("calendar") || lbl == "calendar" -> IOS27CoreIcon.CALENDAR
-        pkg.contains("dialer") || pkg.contains("telecom") || lbl == "phone" -> IOS27CoreIcon.PHONE
+        pkg.contains("dialer") || pkg.contains("telecom") || pkg.contains("incallui") || lbl == "phone" -> IOS27CoreIcon.PHONE
         pkg.contains("messaging") || pkg.contains("mms") || lbl == "messages" -> IOS27CoreIcon.MESSAGES
-        pkg.contains("camera") && !lbl.contains("camo") || lbl == "camera" -> IOS27CoreIcon.CAMERA
+        (pkg.contains("camera") && !lbl.contains("camo") && !pkg.contains("camo")) || lbl == "camera" -> IOS27CoreIcon.CAMERA
         pkg.contains("gallery") || pkg.contains("photos") || lbl == "photos" || lbl == "gallery" -> IOS27CoreIcon.PHOTOS
-        pkg.contains("sbrowser") || pkg.contains("browser") || lbl == "safari" || lbl == "browser" || lbl == "internet" -> IOS27CoreIcon.BROWSER
+        pkg.contains("sbrowser") || pkg.contains("browser") || pkg == "com.android.chrome" ||
+            lbl == "safari" || lbl == "browser" || lbl == "internet" -> IOS27CoreIcon.BROWSER
         pkg == "com.android.settings" || lbl == "settings" -> IOS27CoreIcon.SETTINGS
         pkg.contains("calculator") || lbl == "calculator" -> IOS27CoreIcon.CALCULATOR
         pkg.contains("weather") || lbl == "weather" -> IOS27CoreIcon.WEATHER
         pkg.contains("compass") || lbl == "compass" -> IOS27CoreIcon.COMPASS
-        pkg.contains("notes") || pkg.contains("keep") || lbl == "notes" -> IOS27CoreIcon.NOTES
-        pkg.contains("music") || lbl == "music" -> IOS27CoreIcon.MUSIC
-        pkg.contains("gmail") || pkg.contains("mail") || lbl == "mail" -> IOS27CoreIcon.MAIL
+        pkg.contains("notes") || pkg.contains("keep") || pkg.contains("notepaper") || lbl == "notes" -> IOS27CoreIcon.NOTES
+        pkg.contains("music") || pkg.contains("spotify") || lbl == "music" || lbl == "yt music" -> IOS27CoreIcon.MUSIC
+        pkg.contains("gmail") || pkg.contains(".gm") || pkg.contains("mail") || lbl == "mail" || lbl == "gmail" -> IOS27CoreIcon.MAIL
         pkg.contains("maps") || lbl == "maps" -> IOS27CoreIcon.MAPS
-        pkg == "com.android.vending" || lbl == "app store" || lbl == "play store" || lbl == "app market" -> IOS27CoreIcon.APP_STORE
-        pkg.contains("wallet") || lbl == "wallet" -> IOS27CoreIcon.WALLET
-        pkg.contains("health") || pkg.contains("fitness") || lbl == "health" -> IOS27CoreIcon.HEALTH
-        pkg.contains("play.games") || lbl == "games" -> IOS27CoreIcon.GAMES
-        pkg.contains("meet") || lbl == "facetime" -> IOS27CoreIcon.FACETIME
+        pkg == "com.android.vending" || pkg.contains("heytap.market") || pkg.contains("oppo.market") ||
+            pkg.contains("appmarket") || pkg.contains("samsungapps") ||
+            lbl == "app store" || lbl == "play store" || lbl == "app market" -> IOS27CoreIcon.APP_STORE
+        pkg.contains("wallet") || pkg.contains("tapandpay") || lbl == "wallet" -> IOS27CoreIcon.WALLET
+        pkg.contains("wellbeing") || pkg.contains("shealth") || pkg.contains("health") || lbl == "health" -> IOS27CoreIcon.HEALTH
+        pkg.contains("play.games") || pkg.contains("gamespace") || pkg.contains("gamecenter") || lbl == "games" -> IOS27CoreIcon.GAMES
+        pkg.contains("meet") || pkg.contains("tachyon") || lbl == "facetime" -> IOS27CoreIcon.FACETIME
         pkg.contains("podcast") || lbl == "podcasts" -> IOS27CoreIcon.PODCASTS
-        pkg.contains("appletv") || pkg.contains("videos") || lbl == "tv" -> IOS27CoreIcon.TV
+        pkg.contains("appletv") || pkg.contains("videos") || pkg.contains("youtube") && !pkg.contains("music") ||
+            lbl == "tv" || lbl == "videos" -> IOS27CoreIcon.TV
         pkg.contains("magazines") || pkg.contains("news") || lbl == "news" -> IOS27CoreIcon.NEWS
-        pkg.contains("tasks") || pkg.contains("reminder") || lbl == "reminders" -> IOS27CoreIcon.REMINDERS
+        pkg.contains("tasks") || pkg.contains("reminder") || pkg.contains("todo") || lbl == "reminders" -> IOS27CoreIcon.REMINDERS
+        pkg.contains("stocks") || pkg.contains("finance") || lbl == "stocks" -> IOS27CoreIcon.STOCKS
+        pkg.contains("apps.adm") || pkg.contains("findmy") || pkg.contains("finddevice") || lbl == "find my" -> IOS27CoreIcon.FIND_MY
+        pkg.contains("chromecast") || pkg.contains("smarthome") || pkg.contains("oneconnect") || lbl == "home" -> IOS27CoreIcon.HOME
+        pkg.contains("books") || pkg.contains("kindle") || lbl == "books" -> IOS27CoreIcon.BOOKS
+        pkg.contains("fitness") || pkg.contains("strava") || lbl == "fitness" -> IOS27CoreIcon.FITNESS
+        pkg.contains("wearable") || pkg.contains("watch") || lbl == "watch" -> IOS27CoreIcon.WATCH
+        pkg.contains("nbu.files") || pkg.contains("filemanager") || pkg.contains("documentsui") ||
+            pkg.contains("myfiles") || lbl == "files" || lbl == "my files" || lbl == "file manager" -> IOS27CoreIcon.FILES
+        pkg.contains("ar.lens") || pkg.contains("scanner") || lbl == "preview" -> IOS27CoreIcon.PREVIEW
+        pkg.contains("contacts") || lbl == "contacts" -> IOS27CoreIcon.CONTACTS
+        pkg.contains("themestore") || pkg.contains("itunes") || lbl == "itunes store" -> IOS27CoreIcon.ITUNES_STORE
+        pkg.contains("translate") || lbl == "translate" -> IOS27CoreIcon.TRANSLATE
+        pkg.contains("freeform") || pkg.contains("whiteboard") || lbl == "freeform" -> IOS27CoreIcon.FREEFORM
+        pkg.contains("journal") || pkg.contains("diary") || lbl == "journal" -> IOS27CoreIcon.JOURNAL
+        pkg.contains("tips") || pkg.contains("feedback") || lbl == "tips" -> IOS27CoreIcon.TIPS
+        pkg.contains("soundrecorder") || pkg.contains("recorder") || lbl == "voice memos" || lbl == "recorder" -> IOS27CoreIcon.VOICE_MEMOS
+        pkg.contains("measure") || pkg.contains("ruler") || lbl == "measure" -> IOS27CoreIcon.MEASURE
+        pkg.contains("magnifier") || lbl == "magnifier" -> IOS27CoreIcon.MAGNIFIER
+        pkg.contains("clonephone") || pkg.contains("backuprestore") || pkg.contains("shortcuts") || lbl == "shortcuts" -> IOS27CoreIcon.SHORTCUTS
+        pkg.contains("authenticator") || pkg.contains("passwords") || pkg.contains("bitwarden") || lbl == "passwords" -> IOS27CoreIcon.PASSWORDS
         else -> null
     }
+}
+
+/**
+ * Exact iOS 27 Home Screen Page 1 & Page 2 ordering matching the user's reference screenshots (01.jpg & 07.jpg).
+ * Returns lower numbers for core iOS 27 Page 1 apps so Page 1 looks like iOS 27 out of the box.
+ */
+internal fun ios27HomeSortPriority(packageName: String, label: String): Int = when (matchIOS27CoreIcon(packageName, label)) {
+    IOS27CoreIcon.FACETIME -> 1
+    IOS27CoreIcon.CALENDAR -> 2
+    IOS27CoreIcon.PHOTOS -> 3
+    IOS27CoreIcon.CAMERA -> 4
+    IOS27CoreIcon.MAIL -> 5
+    IOS27CoreIcon.NOTES -> 6
+    IOS27CoreIcon.CLOCK -> 7
+    IOS27CoreIcon.MAPS -> 8
+    IOS27CoreIcon.TV -> 9
+    IOS27CoreIcon.APP_STORE -> 10
+    IOS27CoreIcon.GAMES -> 11
+    IOS27CoreIcon.HEALTH -> 12
+    IOS27CoreIcon.WALLET -> 13
+    IOS27CoreIcon.SETTINGS -> 14
+    IOS27CoreIcon.WEATHER -> 15
+    IOS27CoreIcon.FILES -> 16
+    IOS27CoreIcon.STOCKS -> 17
+    IOS27CoreIcon.FIND_MY -> 18
+    IOS27CoreIcon.HOME -> 19
+    IOS27CoreIcon.PODCASTS -> 20
+    IOS27CoreIcon.BOOKS -> 21
+    IOS27CoreIcon.FITNESS -> 22
+    IOS27CoreIcon.WATCH -> 23
+    IOS27CoreIcon.REMINDERS -> 24
+    IOS27CoreIcon.CONTACTS -> 25
+    IOS27CoreIcon.TRANSLATE -> 26
+    IOS27CoreIcon.TIPS -> 27
+    IOS27CoreIcon.CALCULATOR -> 28
+    IOS27CoreIcon.COMPASS -> 29
+    IOS27CoreIcon.VOICE_MEMOS -> 30
+    IOS27CoreIcon.SHORTCUTS -> 31
+    IOS27CoreIcon.PASSWORDS -> 32
+    else -> 100
 }
 
 internal fun tintColorForAppearance(appearance: String): Color? = when (appearance) {
@@ -130,25 +214,51 @@ internal fun tintColorForAppearance(appearance: String): Color? = when (appearan
 }
 
 internal fun figmaIOS26DrawableRes(coreIcon: IOS27CoreIcon): Int? = when (coreIcon) {
-    IOS27CoreIcon.APP_STORE -> R.drawable.ios26_app_store
-    // CALENDAR & CLOCK intentionally use live dynamic IOS27CoreIconArtwork so the date & hands stay real-time!
-    IOS27CoreIcon.CAMERA -> R.drawable.ios26_camera
-    IOS27CoreIcon.FACETIME -> R.drawable.ios26_facetime
-    IOS27CoreIcon.HEALTH -> R.drawable.ios26_health
-    IOS27CoreIcon.MAIL -> R.drawable.ios26_mail
-    IOS27CoreIcon.MAPS -> R.drawable.ios26_maps
-    IOS27CoreIcon.MESSAGES -> R.drawable.ios26_messages
-    IOS27CoreIcon.MUSIC -> R.drawable.ios26_music
+    // Exact 1:1 iOS 27 icons extracted directly from the user's reference screenshots!
+    IOS27CoreIcon.FACETIME -> R.drawable.ios27_facetime
+    // CALENDAR intentionally uses live dynamic IOS27LiveCalendarIcon so weekday & day stay real-time!
+    IOS27CoreIcon.PHOTOS -> R.drawable.ios27_photos
+    IOS27CoreIcon.CAMERA -> R.drawable.ios27_camera
+    IOS27CoreIcon.MAIL -> R.drawable.ios27_mail
+    IOS27CoreIcon.NOTES -> R.drawable.ios27_notes
+    IOS27CoreIcon.CLOCK -> R.drawable.ios27_clock_dial
+    IOS27CoreIcon.MAPS -> R.drawable.ios27_maps
+    IOS27CoreIcon.TV -> R.drawable.ios27_tv
+    IOS27CoreIcon.APP_STORE -> R.drawable.ios27_app_store
+    IOS27CoreIcon.GAMES -> R.drawable.ios27_games
+    IOS27CoreIcon.HEALTH -> R.drawable.ios27_health
+    IOS27CoreIcon.WALLET -> R.drawable.ios27_wallet
+    IOS27CoreIcon.SETTINGS -> R.drawable.ios27_settings
+    IOS27CoreIcon.PHONE -> R.drawable.ios27_phone
+    IOS27CoreIcon.BROWSER -> R.drawable.ios27_safari
+    IOS27CoreIcon.MESSAGES -> R.drawable.ios27_messages
+    IOS27CoreIcon.MUSIC -> R.drawable.ios27_music
+    IOS27CoreIcon.WEATHER -> R.drawable.ios27_weather
+    IOS27CoreIcon.STOCKS -> R.drawable.ios27_stocks
+    IOS27CoreIcon.FIND_MY -> R.drawable.ios27_find_my
+    IOS27CoreIcon.HOME -> R.drawable.ios27_home
+    IOS27CoreIcon.PODCASTS -> R.drawable.ios27_podcasts
+    IOS27CoreIcon.BOOKS -> R.drawable.ios27_books
+    IOS27CoreIcon.FITNESS -> R.drawable.ios27_fitness
+    IOS27CoreIcon.WATCH -> R.drawable.ios27_watch
+    IOS27CoreIcon.REMINDERS -> R.drawable.ios27_reminders
+    IOS27CoreIcon.FILES -> R.drawable.ios27_files
+    IOS27CoreIcon.PREVIEW -> R.drawable.ios27_preview
+    IOS27CoreIcon.CONTACTS -> R.drawable.ios27_contacts
+    IOS27CoreIcon.ITUNES_STORE -> R.drawable.ios27_itunes_store
+    IOS27CoreIcon.TRANSLATE -> R.drawable.ios27_translate
+    IOS27CoreIcon.FREEFORM -> R.drawable.ios27_freeform
+    IOS27CoreIcon.JOURNAL -> R.drawable.ios27_journal
+    IOS27CoreIcon.TIPS -> R.drawable.ios27_tips
+    IOS27CoreIcon.VISION -> R.drawable.ios27_vision
+    IOS27CoreIcon.VOICE_MEMOS -> R.drawable.ios27_voice_memos
+    IOS27CoreIcon.COMPASS -> R.drawable.ios27_compass
+    IOS27CoreIcon.MEASURE -> R.drawable.ios27_measure
+    IOS27CoreIcon.MAGNIFIER -> R.drawable.ios27_magnifier
+    IOS27CoreIcon.CALCULATOR -> R.drawable.ios27_calculator
+    IOS27CoreIcon.SHORTCUTS -> R.drawable.ios27_shortcuts
+    IOS27CoreIcon.PASSWORDS -> R.drawable.ios27_passwords
     IOS27CoreIcon.NEWS -> R.drawable.ios26_news
-    IOS27CoreIcon.NOTES -> R.drawable.ios26_notes
-    IOS27CoreIcon.PHONE -> R.drawable.ios26_phone
-    IOS27CoreIcon.PHOTOS -> R.drawable.ios26_photos
-    IOS27CoreIcon.PODCASTS -> R.drawable.ios26_podcasts
-    IOS27CoreIcon.REMINDERS -> R.drawable.ios26_reminders
-    IOS27CoreIcon.BROWSER -> R.drawable.ios26_safari
-    IOS27CoreIcon.SETTINGS -> R.drawable.ios26_settings
-    IOS27CoreIcon.TV -> R.drawable.ios26_tv
-    IOS27CoreIcon.WALLET -> R.drawable.ios26_wallet
     else -> null
 }
 
