@@ -177,10 +177,10 @@ internal val LocalWippixTilt = staticCompositionLocalOf<State<Offset>> {
 internal val LocalWippixLiteMode = compositionLocalOf { false }
 
 /**
- * Performance-optimized device tilt state:
- * - Automatically paused when Lite Mode is enabled
- * - Throttled to ~25Hz (40ms) with a 0.035f deadzone so minor hand jitter
- *   does NOT flood Compose recomposition or AGSL shader uniforms at 120Hz.
+ * Silky 60fps iPhone-style device tilt state:
+ * - Automatically paused when Lite Mode is enabled or activity is paused
+ * - Uses SENSOR_DELAY_GAME (~50-60Hz) with smooth exponential filtering and 16ms cadence
+ * - Read only inside graphicsLayer / Canvas draw scopes (ZERO Compose recompositions!).
  */
 @Composable
 internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
@@ -211,15 +211,15 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 val now = SystemClock.uptimeMillis()
-                if (now - lastEmitMs < 66L) return // Cap at 15Hz for smooth 120fps UI with live tilt glass
+                if (now - lastEmitMs < 16L) return // Silky 60fps draw-phase updates
 
                 val rawX = (event.values[0] / 9.81f).coerceIn(-1f, 1f)
                 val rawY = (event.values[1] / 9.81f).coerceIn(-1f, 1f)
-                smoothX += (rawX - smoothX) * 0.14f
-                smoothY += (rawY - smoothY) * 0.14f
+                smoothX += (rawX - smoothX) * 0.18f
+                smoothY += (rawY - smoothY) * 0.18f
 
                 val prev = tiltState.value
-                if (abs(smoothX - prev.x) > 0.055f || abs(smoothY - prev.y) > 0.055f) {
+                if (abs(smoothX - prev.x) > 0.0025f || abs(smoothY - prev.y) > 0.0025f) {
                     lastEmitMs = now
                     tiltState.value = Offset(smoothX, smoothY)
                 }
@@ -229,7 +229,7 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
         }
 
         fun register() {
-            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
         }
 
         fun unregister() {

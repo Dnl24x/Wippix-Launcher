@@ -1566,6 +1566,7 @@ private fun WippixLauncher(
     var showControlCentre by remember { mutableStateOf(false) }
     var showNotificationCentre by remember { mutableStateOf(false) }
     var showWippixAI by remember { mutableStateOf(false) }
+    var showWippixConnect by remember { mutableStateOf(false) }
     var showCursed000 by remember { mutableStateOf(false) }
     LaunchedEffect(lockScreenTriggerCount) {
         if (lockScreenTriggerCount > 0 && !setupRequired) {
@@ -2181,6 +2182,7 @@ private fun WippixLauncher(
                         onBack = { showSettings = false },
                         onOpenDynamicIsland = { showDynamicIslandSettings = true },
                         onOpenCustomizeIcons = { showCustomizeIcons = true },
+                        onOpenWippixConnect = { showSettings = false; showWippixConnect = true },
                         onCheckUpdates = onCheckUpdates,
                         onDownloadUpdate = onDownloadUpdate,
                         onInstallUpdate = onInstallUpdate,
@@ -2378,7 +2380,59 @@ private fun WippixLauncher(
                 enabledServices.contains("WippixIslandOverlayService", ignoreCase = true)
             }.getOrDefault(false)
         }
-        if (dynamicIslandEnabled && !setupRequired && !showCursed000 && !showWippixAI) {
+        // Christmas Edition live overlays (60fps GPU snowfall + subtle frosted holiday lights)
+        val christmasEnabled = remember(rootPrefs) { mutableStateOf(rootPrefs.getBoolean(WippixChristmasPrefs.KEY_ENABLED, true)) }
+        val christmasSnow = remember(rootPrefs) { mutableStateOf(rootPrefs.getBoolean(WippixChristmasPrefs.KEY_SNOW, true)) }
+        val christmasLights = remember(rootPrefs) { mutableStateOf(rootPrefs.getBoolean(WippixChristmasPrefs.KEY_LIGHTS, true)) }
+        DisposableEffect(rootPrefs) {
+            val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+                when (key) {
+                    WippixChristmasPrefs.KEY_ENABLED -> christmasEnabled.value = sp.getBoolean(key, true)
+                    WippixChristmasPrefs.KEY_SNOW -> christmasSnow.value = sp.getBoolean(key, true)
+                    WippixChristmasPrefs.KEY_LIGHTS -> christmasLights.value = sp.getBoolean(key, true)
+                }
+            }
+            rootPrefs.registerOnSharedPreferenceChangeListener(l)
+            onDispose { rootPrefs.unregisterOnSharedPreferenceChangeListener(l) }
+        }
+        if (christmasEnabled.value && christmasSnow.value && !showSettings && !showWippixConnect && !setupRequired) {
+            WippixChristmasSnowOverlay(enabled = true)
+        }
+        if (christmasEnabled.value && christmasLights.value && !showSettings && !showWippixConnect && !setupRequired) {
+            Box(Modifier.fillMaxWidth().statusBarsPadding()) {
+                WippixChristmasLightsStrand(enabled = true)
+            }
+        }
+
+        // Background Wippix Connect listener (receives live messages & pings from Wippix Desktop!)
+        LaunchedEffect(Unit) {
+            WippixConnectManager.loadSavedMessages(context)
+            while (true) {
+                val incoming = WippixConnectManager.pollOnce(context)
+                incoming.lastOrNull()?.let { latest ->
+                    rootPrefs.edit()
+                        .putString("island_notification_title", latest.device)
+                        .putString("island_notification_text", latest.text)
+                        .putString("island_notification_app", "Wippix Connect")
+                        .putString("island_notification_package", context.packageName)
+                        .putString("island_notification_key", "connect-${latest.id}")
+                        .putString("island_activity_kind", "notification")
+                        .apply()
+                    context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED).setPackage(context.packageName))
+                }
+                delay(5000L)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showWippixConnect,
+            enter = fadeIn(WippixSprings.sheet()) + slideInVertically(WippixSprings.sheet()) { it / 8 },
+            exit = fadeOut(WippixSprings.sheet()) + slideOutVertically(WippixSprings.sheet()) { it / 8 }
+        ) {
+            WippixConnectScreen(onBack = { showWippixConnect = false })
+        }
+
+        if (dynamicIslandEnabled && !setupRequired && !showCursed000 && !showWippixAI && !showWippixConnect) {
             IOS27InteractiveDynamicIsland(
                 mediaTitle = islandMediaTitle,
                 mediaArtist = islandMediaArtist,
@@ -6190,6 +6244,7 @@ private fun SettingsScreen(
     onBack: () -> Unit,
     onOpenDynamicIsland: () -> Unit,
     onOpenCustomizeIcons: () -> Unit = {},
+    onOpenWippixConnect: () -> Unit = {},
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
@@ -7117,10 +7172,25 @@ private fun SettingsScreen(
                                             iconBg = Color(0xFFAF52DE),
                                             title = "Icons & Badges",
                                             value = iconAppearance.substringBefore(" ·"),
-                                            showDivider = false,
+                                            showDivider = true,
                                             onClick = onOpenCustomizeIcons
                                         )
                                     }
+                                    IOS27NavRow(
+                                        icon = Icons.Default.AcUnit,
+                                        iconBg = Color(0xFF38BDF8),
+                                        title = "Christmas Edition",
+                                        value = if (settingsPrefs.getBoolean(WippixChristmasPrefs.KEY_ENABLED, true)) "On" else "Off",
+                                        showDivider = true
+                                    ) { subPage = "christmas" }
+                                    IOS27NavRow(
+                                        icon = Icons.Default.Computer,
+                                        iconBg = Color(0xFF34C759),
+                                        title = "Wippix Connect",
+                                        value = "Phone ↔ PC",
+                                        showDivider = false,
+                                        onClick = onOpenWippixConnect
+                                    )
                                 }
                             }
 
@@ -7411,6 +7481,105 @@ private fun SettingsScreen(
                                         accentColor = Color(0xFF0A84FF)
                                     )
                                 }
+                            }
+                            Spacer(Modifier.height(20.dp))
+                        }
+                    }
+
+                    "christmas" -> {
+                        var xmasEnabled by remember { mutableStateOf(settingsPrefs.getBoolean(WippixChristmasPrefs.KEY_ENABLED, true)) }
+                        var xmasSnow by remember { mutableStateOf(settingsPrefs.getBoolean(WippixChristmasPrefs.KEY_SNOW, true)) }
+                        var xmasLights by remember { mutableStateOf(settingsPrefs.getBoolean(WippixChristmasPrefs.KEY_LIGHTS, true)) }
+                        val xmasScope = rememberCoroutineScope()
+                        Column(
+                            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            IOS27SubHeader("Christmas Edition") { subPage = null }
+                            IOS27HeroCard(
+                                Icons.Default.AcUnit,
+                                Color(0xFF38BDF8),
+                                "Christmas Edition · ${christmasCountdownLabel()}",
+                                "Customize winter snowfall, frosted holiday glow lights, and the Christmas Aurora wallpaper."
+                            )
+                            IOSSettingsGroup {
+                                listOf(
+                                    Triple("Christmas Mode", "Enable festive holiday add-ons across Wippix", xmasEnabled to { v: Boolean ->
+                                        xmasEnabled = v
+                                        settingsPrefs.edit().putBoolean(WippixChristmasPrefs.KEY_ENABLED, v).apply()
+                                    }),
+                                    Triple("Falling Snowfall", "Silky 60fps snowflakes on Home & Lock Screen", xmasSnow to { v: Boolean ->
+                                        xmasSnow = v
+                                        if (v) xmasEnabled = true
+                                        settingsPrefs.edit()
+                                            .putBoolean(WippixChristmasPrefs.KEY_ENABLED, xmasEnabled)
+                                            .putBoolean(WippixChristmasPrefs.KEY_SNOW, v)
+                                            .apply()
+                                    }),
+                                    Triple("Holiday Glow Lights", "Subtle frosted bokeh lights along the top edge", xmasLights to { v: Boolean ->
+                                        xmasLights = v
+                                        if (v) xmasEnabled = true
+                                        settingsPrefs.edit()
+                                            .putBoolean(WippixChristmasPrefs.KEY_ENABLED, xmasEnabled)
+                                            .putBoolean(WippixChristmasPrefs.KEY_LIGHTS, v)
+                                            .apply()
+                                    })
+                                ).forEachIndexed { idx, (label, sub, togglePair) ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(label, color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                            Text(sub, color = settingsSecondary, fontSize = 12.sp)
+                                        }
+                                        Switch(
+                                            checked = togglePair.first,
+                                            onCheckedChange = togglePair.second,
+                                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF34C759))
+                                        )
+                                    }
+                                    if (idx < 2) {
+                                        Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsSecondary.copy(alpha = 0.18f)))
+                                    }
+                                }
+                            }
+                            IOSSettingsGroup {
+                                IOS27NavRow(
+                                    icon = Icons.Default.AutoAwesome,
+                                    iconBg = Color(0xFF0EA5E9),
+                                    title = "Apply Christmas Aurora Wallpaper",
+                                    value = "Winter 2026",
+                                    showDivider = true
+                                ) {
+                                    xmasScope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                val bmp = generateChristmasWallpaperBitmap()
+                                                val file = File(context.filesDir, "wippix-christmas-wallpaper.png")
+                                                file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 96, it) }
+                                                bmp.recycle()
+                                                settingsPrefs.edit()
+                                                    .putString("custom_wallpaper_path", file.absolutePath)
+                                                    .remove("custom_wallpaper_uri")
+                                                    .apply()
+                                            }
+                                        }
+                                        (context as? MainActivity)?.let {
+                                            android.widget.Toast.makeText(context, "Christmas Aurora wallpaper applied! Return home to view.", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                                IOS27NavRow(
+                                    icon = Icons.Default.Computer,
+                                    iconBg = Color(0xFF34C759),
+                                    title = "Open Wippix Connect",
+                                    value = "Phone ↔ PC",
+                                    showDivider = false,
+                                    onClick = onOpenWippixConnect
+                                )
                             }
                             Spacer(Modifier.height(20.dp))
                         }
@@ -8062,9 +8231,26 @@ private fun NotificationCentreScreen(
     // Authentic iOS Lock Screen + Apple Long-Press Card Carousel Switcher!
     // Long-press anywhere on the Lock Screen to zoom out into Apple's classic card carousel
     // with swipeable Lock Screen faces, Focus link pill, Customize pill, and blue + Wallpaper button!
+    var lockDragY by remember { mutableFloatStateOf(0f) }
+    val animatedLockDragY by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = lockDragY,
+        animationSpec = WippixSprings.sheet(),
+        label = "ios27-lock-drag-y"
+    )
+    val lockChristmasSnow = remember(lockPrefs) { WippixChristmasPrefs.isSnowEnabled(context) }
+
     Box(
         Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                if (!switcherMode && animatedLockDragY < 0f) {
+                    translationY = animatedLockDragY * 0.55f
+                    val p = (-animatedLockDragY / 620f).coerceIn(0f, 1f)
+                    alpha = 1f - p * 0.45f
+                    scaleX = 1f - p * 0.03f
+                    scaleY = 1f - p * 0.03f
+                }
+            }
             .pointerInput(switcherMode) {
                 detectTapGestures(
                     onLongPress = {
@@ -8077,11 +8263,21 @@ private fun NotificationCentreScreen(
             }
             .pointerInput(onBack, switcherMode) {
                 if (!switcherMode) {
-                    var drag = 0f
                     detectVerticalDragGestures(
-                        onVerticalDrag = { change, amount -> drag += amount; change.consume() },
-                        onDragEnd = { if (drag < -58.dp.toPx()) onBack(); drag = 0f },
-                        onDragCancel = { drag = 0f }
+                        onVerticalDrag = { change, amount ->
+                            lockDragY = (lockDragY + amount).coerceAtMost(0f)
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            if (lockDragY < -64.dp.toPx()) {
+                                WippixHaptics.confirm(view)
+                                lockDragY = 0f
+                                onBack()
+                            } else {
+                                lockDragY = 0f
+                            }
+                        },
+                        onDragCancel = { lockDragY = 0f }
                     )
                 }
             }
@@ -8105,6 +8301,9 @@ private fun NotificationCentreScreen(
                     )
                 )
         )
+        if (lockChristmasSnow && !switcherMode) {
+            WippixChristmasSnowOverlay(enabled = true, flakeCount = 42)
+        }
 
         if (isChargingNow && standbyEnabled && !standbyDismissed && !switcherMode) {
             WippixStandByChargingScreen(
@@ -8414,20 +8613,44 @@ private fun NotificationCentreScreen(
             val lockCond = remember(now) { lockPrefs.getString("weather_condition", "Clear sky").orEmpty().ifBlank { "Clear sky" } }
             val shortDateLine = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
+            // Authentic iOS 27 top Lock glyph + crisp Date & Holiday pill
+            Icon(
+                Icons.Default.Lock,
+                contentDescription = null,
+                tint = Color(0xCCFFFFFF),
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.height(6.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     if (lockCity.isNotBlank()) "$shortDateLine · $lockCity" else dateLine,
-                    color = Color(0xF2FFFFFF),
+                    color = Color(0xF5FFFFFF),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(shadow = Shadow(Color(0x66000000), Offset(0f, 1f), 6f))
+                    style = TextStyle(shadow = Shadow(Color(0x70000000), Offset(0f, 1f), 6f))
                 )
+                if (WippixChristmasPrefs.isEnabled(context)) {
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color(0x30FFFFFF))
+                            .border(0.6.dp, Color(0x55FFFFFF), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            christmasCountdownLabel(),
+                            color = Color(0xFFE0F2FE),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
-            // Authentic iOS 26 / iOS 27 Liquid Glass Stretched Clock (full-width glass numerals + circular colon)
+            // Authentic iOS 27 Liquid Glass Stretched Clock (full-width glass numerals + circular colon)
             Spacer(Modifier.height(4.dp))
             IOS27LiquidGlassClock(
                 timeText = timeLine,
@@ -8464,65 +8687,85 @@ private fun NotificationCentreScreen(
             // Keep center of wallpaper 100% open & unobstructed — push widgets + notifications to lower third like iOS 27!
             Spacer(Modifier.weight(1f))
 
-            // 3-Widget iOS 27 Lock Screen Row tucked cleanly above Flashlight & Camera (matches Image 4!)
+            // Authentic iOS 27 Liquid Glass 3-Widget Lock Screen Row
             if (groups.isEmpty() && mediaTitle.isBlank() && !mediaPlaying) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp, start = 12.dp, end = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(bottom = 10.dp, start = 8.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Inline Weather summary
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Default.WbSunny, null, tint = Color(0xF5FFFFFF), modifier = Modifier.size(16.dp))
-                        Text("${lockTemp}°", color = Color(0xF5FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(lockCond, color = Color(0xE0FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text("H:${lockTemp + 4}° L:${lockTemp - 3}°", color = Color(0xCCFFFFFF), fontSize = 11.sp)
-                }
-
-                // 2. Circular Battery Gauge Ring (matches Figma 12740:35191 center gauge)
-                Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                        val stroke = 4.2.dp.toPx()
-                        val inset = stroke / 2f
-                        val sz = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
-                        drawArc(
-                            color = Color(0x40FFFFFF),
-                            startAngle = 135f,
-                            sweepAngle = 270f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = sz,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                        )
-                        drawArc(
-                            color = Color(0xF0FFFFFF),
-                            startAngle = 135f,
-                            sweepAngle = 270f * (batteryPct / 100f),
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = sz,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                        )
-                    }
-                    Text("$batteryPct", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                // 3. Circular Liquid Glass Orb (Notifications count / All Caught Up)
+                // 1. Liquid Glass Weather Capsule
                 LiquidGlassPanel(
-                    modifier = Modifier.size(56.dp),
+                    modifier = Modifier.weight(1.35f).height(62.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 22f,
+                    tintOverride = Color(0xFFF8F8F8),
+                    tintAlphaOverride = 0.12f,
+                    frostStrength = 0.22f
+                ) {
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("${lockTemp}°", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(lockCond, color = Color(0xDDFFFFFF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD166), modifier = Modifier.size(22.dp))
+                    }
+                }
+
+                // 2. Liquid Glass Circular Battery Gauge Ring
+                LiquidGlassPanel(
+                    modifier = Modifier.size(62.dp),
                     shape = CircleShape,
                     dockStyle = true,
-                    cornerRadiusDp = 28f,
+                    cornerRadiusDp = 31f,
                     tintOverride = Color(0xFFF8F8F8),
-                    tintAlphaOverride = 0.14f,
-                    frostStrength = 0.24f
+                    tintAlphaOverride = 0.12f,
+                    frostStrength = 0.22f
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        androidx.compose.foundation.Canvas(Modifier.size(48.dp)) {
+                            val stroke = 4.dp.toPx()
+                            val inset = stroke / 2f
+                            val sz = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
+                            drawArc(
+                                color = Color(0x38FFFFFF),
+                                startAngle = 135f,
+                                sweepAngle = 270f,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = sz,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = if (isChargingNow) Color(0xFF5CFF8A) else Color(0xF5FFFFFF),
+                                startAngle = 135f,
+                                sweepAngle = 270f * (batteryPct / 100f),
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = sz,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            )
+                        }
+                        Text("$batteryPct%", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // 3. Circular Liquid Glass Orb (Notifications count)
+                LiquidGlassPanel(
+                    modifier = Modifier.size(62.dp),
+                    shape = CircleShape,
+                    dockStyle = true,
+                    cornerRadiusDp = 31f,
+                    tintOverride = Color(0xFFF8F8F8),
+                    tintAlphaOverride = 0.12f,
+                    frostStrength = 0.22f
                 ) {
                     Column(
                         Modifier.fillMaxSize(),
