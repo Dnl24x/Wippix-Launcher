@@ -1001,7 +1001,31 @@ class MainActivity : ComponentActivity() {
             }
             if (custom != null) return custom.asImageBitmap()
         }
-        val drawable = WallpaperManager.getInstance(this).drawable ?: return null
+        val wm = WallpaperManager.getInstance(this)
+        // 1. Prefer getWallpaperFile(FLAG_SYSTEM) on Android 7+ for exact, full-res system wallpaper decoding
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching {
+                wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)?.use { pfd ->
+                    val fd = pfd.fileDescriptor
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFileDescriptor(fd, null, bounds)
+                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                        var sampleSize = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 2048) sampleSize *= 2
+                        val opts = BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                        BitmapFactory.decodeFileDescriptor(fd, null, opts)?.asImageBitmap()
+                    } else null
+                }
+            }.getOrNull()?.let { return it }
+        }
+        // 2. Fallback to WallpaperManager drawable / fastDrawable / peekDrawable
+        val drawable = runCatching { wm.drawable }.getOrNull()
+            ?: runCatching { wm.fastDrawable }.getOrNull()
+            ?: runCatching { wm.peekDrawable() }.getOrNull()
+            ?: return null
         val metrics = resources.displayMetrics
         val sourceWidth = metrics.widthPixels.coerceAtLeast(1)
         val sourceHeight = metrics.heightPixels.coerceAtLeast(1)
@@ -1907,17 +1931,14 @@ private fun WippixLauncher(
         }
         val settingsDark = when (settingsTheme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
         val coreIconAssignments = remember(apps) { assignUniqueIOS27CoreIcons(apps) }
-        val effectiveGlassBackdropState = produceState<ImageBitmap?>(initialValue = wallpaper, wallpaper) {
-            val resolved = wallpaper ?: withContext(Dispatchers.IO) { buildAmbientSystemWallpaperBackdrop(context) }
-            if (resolved != null) {
-                withContext(Dispatchers.Default) { LiquidGlassBackdropStore.getOrCreate(resolved) }
+        LaunchedEffect(wallpaper) {
+            if (wallpaper != null) {
+                withContext(Dispatchers.Default) { LiquidGlassBackdropStore.getOrCreate(wallpaper) }
             }
-            value = resolved
         }
-        val effectiveGlassBackdrop = effectiveGlassBackdropState.value
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
-            LocalWippixGlassBackdrop provides effectiveGlassBackdrop,
+            LocalWippixGlassBackdrop provides wallpaper,
             LocalWippixCoreIconAssignments provides coreIconAssignments,
             LocalWippixIconAppearance provides iconAppearance,
             LocalWippixNotificationBadges provides notificationBadges,
@@ -7397,6 +7418,11 @@ private fun SettingsScreen(
 
                     "wallpaper" -> {
                         val currentWp = LocalWippixWallpaper.current
+                        val systemColorsPreview = remember(currentWp) {
+                            if (currentWp != null) null else buildAmbientSystemWallpaperBackdrop(context)
+                        }
+                        val needsSystemWpAccess = currentWp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                            !android.os.Environment.isExternalStorageManager()
                         Column(
                             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
@@ -7415,6 +7441,7 @@ private fun SettingsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
                                     ) {
                                         listOf("Lock Screen" to true, "Home Screen" to false).forEach { (caption, isLock) ->
+                                            val previewBmp = currentWp ?: systemColorsPreview
                                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Box(
                                                     Modifier
@@ -7424,9 +7451,9 @@ private fun SettingsScreen(
                                                         .background(Brush.verticalGradient(listOf(Color(0xFF1D3156), Color(0xFF0D1322))))
                                                         .border(1.dp, Color(0x48FFFFFF), RoundedCornerShape(22.dp))
                                                 ) {
-                                                    if (currentWp != null) {
+                                                    if (previewBmp != null) {
                                                         Image(
-                                                            bitmap = currentWp,
+                                                            bitmap = previewBmp,
                                                             contentDescription = null,
                                                             modifier = Modifier.fillMaxSize(),
                                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
@@ -7453,6 +7480,43 @@ private fun SettingsScreen(
                                                     }
                                                 }
                                                 Text(caption, color = settingsSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                        }
+                                    }
+                                    if (needsSystemWpAccess) {
+                                        Column(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                "Android hides your current system wallpaper until Wippix is allowed wallpaper access. Grant it once for live preview & real-time Liquid Glass on your existing wallpaper.",
+                                                color = settingsSecondary,
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Box(
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF34C759))
+                                                    .clickable {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(
+                                                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                                    Uri.parse("package:${context.packageName}")
+                                                                )
+                                                            )
+                                                        }.onFailure {
+                                                            runCatching {
+                                                                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                                            }
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                                            ) {
+                                                Text("Unlock Current Wallpaper Glass & Preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }
