@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -43,6 +44,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * Dedicated backdrop bitmap for Liquid Glass refraction.
+ * Equals LocalWippixWallpaper when available, or a WallpaperColors-matched ambient mesh
+ * when Android 13+ restricts reading the raw system wallpaper bitmap.
+ */
+internal val LocalWippixGlassBackdrop = androidx.compose.runtime.compositionLocalOf<ImageBitmap?> { null }
+
+/**
  * Cached pre-blurred wallpaper holder so every LiquidGlassPanel on screen shares
  * a single high-craft frosted backdrop texture (zero per-frame blur allocations).
  */
@@ -55,6 +63,13 @@ internal data class LiquidGlassBackdropCache(
 internal object LiquidGlassBackdropStore {
     @Volatile
     private var cached: LiquidGlassBackdropCache? = null
+
+    /** Zero-allocation synchronous lookup so scrolling panels never flash flat on frame 0. */
+    fun peekCached(wallpaper: ImageBitmap?): LiquidGlassBackdropCache? {
+        if (wallpaper == null) return null
+        val hash = System.identityHashCode(wallpaper)
+        return cached?.takeIf { it.sourceHash == hash }
+    }
 
     @Synchronized
     fun getOrCreate(wallpaper: ImageBitmap?): LiquidGlassBackdropCache? {
@@ -419,13 +434,11 @@ private fun buildWallpaperCropMatrix(bitmap: Bitmap, screenW: Float, screenH: Fl
     }
 }
 
-private class GlassOriginHolder(var value: Offset = Offset.Zero)
-
 /**
  * Unified iOS 27 Liquid Glass surface used across the entire launcher.
  * Properly wraps its content height/width (fixing Popup/Dialog stretching) while
- * rendering true frosted backdrop blur + curved-rim refraction + live tilt-reactive specular highlights
- * with zero recompositions during motion.
+ * rendering true real-time frosted backdrop blur + 3D Snell curved-rim refraction +
+ * live tilt-reactive specular highlights with zero recompositions during motion.
  */
 @Composable
 internal fun LiquidGlassPanel(
@@ -440,10 +453,12 @@ internal fun LiquidGlassPanel(
     content: @Composable BoxScope.() -> Unit
 ) {
     val context = LocalContext.current
-    val wallpaper = LocalWippixWallpaper.current
+    val glassBackdrop = LocalWippixGlassBackdrop.current ?: LocalWippixWallpaper.current
     val liteMode = LocalWippixLiteMode.current
     val tiltState = LocalWippixTilt.current
-    val originHolder = remember { GlassOriginHolder() }
+    // Read ONLY inside Canvas draw scope -> triggers pure GPU draw-phase invalidation (0 recompositions!)
+    // every single frame the panel scrolls or swipes, so liquid glass moves in real time at 120fps!
+    val originState = remember { mutableStateOf(Offset.Zero) }
     val glassPrefs = remember(context) {
         context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
     }
@@ -467,17 +482,24 @@ internal fun LiquidGlassPanel(
         else -> frostStrength.coerceIn(0.14f, 0.58f)
     }
 
-    val backdropCacheState = produceState<LiquidGlassBackdropCache?>(initialValue = null, wallpaper) {
-        value = withContext(Dispatchers.Default) {
-            LiquidGlassBackdropStore.getOrCreate(wallpaper)
+    val backdropCacheState = produceState<LiquidGlassBackdropCache?>(
+        initialValue = LiquidGlassBackdropStore.peekCached(glassBackdrop),
+        glassBackdrop
+    ) {
+        val instant = LiquidGlassBackdropStore.peekCached(glassBackdrop)
+        if (instant != null) {
+            value = instant
+        } else {
+            value = withContext(Dispatchers.Default) {
+                LiquidGlassBackdropStore.getOrCreate(glassBackdrop)
+            }
         }
     }
     // A regular local val is stable for Kotlin smart-casting; delegated properties are not.
     val backdropCache = backdropCacheState.value
 
-    // Reserve heavy per-pixel Snell/RGB-dispersion AGSL shader for hero/dock panels only;
-    // regular tiles, widgets & cards use the ultra-fast cached frosted BitmapShader for 120fps smoothness.
-    val useFullAgslShader = !liteMode && Build.VERSION.SDK_INT >= 33 && dockStyle
+    // Enable real-time 3D Snell/RGB-dispersion AGSL Liquid Glass on EVERY panel on Android 13+!
+    val useFullAgslShader = !liteMode && Build.VERSION.SDK_INT >= 33
     val runtimeShader = remember(backdropCache, useFullAgslShader) {
         if (!useFullAgslShader || backdropCache == null) null
         else runCatching {
@@ -508,7 +530,7 @@ internal fun LiquidGlassPanel(
         }.getOrNull()
     }
 
-    // True 3D transparent crystal AGSL shader for Android 13+ when system wallpaper is restricted
+    // True 3D transparent crystal AGSL shader for Android 13+ if no backdrop bitmap is available yet
     val transparentShader = remember(backdropCache, useFullAgslShader) {
         if (!useFullAgslShader || backdropCache != null) null
         else runCatching {
@@ -516,7 +538,7 @@ internal fun LiquidGlassPanel(
         }.getOrNull()
     }
 
-    // Fast cached frosted BitmapShader used on API 26–32 AND non-dock panels on API 33+ for 120fps!
+    // Fast cached frosted BitmapShader used on API 26–32 with real-time scroll tracking!
     val fallbackFrostedShader = remember(backdropCache, useFullAgslShader) {
         if (useFullAgslShader || backdropCache == null) null
         else runCatching {
@@ -575,11 +597,17 @@ internal fun LiquidGlassPanel(
         Canvas(
             Modifier
                 .matchParentSize()
-                .onGloballyPositioned { originHolder.value = it.positionInRoot() }
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInRoot()
+                    val prev = originState.value
+                    if (abs(pos.x - prev.x) > 0.5f || abs(pos.y - prev.y) > 0.5f) {
+                        originState.value = pos
+                    }
+                }
         ) {
             if (size.width < 1f || size.height < 1f) return@Canvas
             val tilt = if (liteMode) Offset.Zero else tiltState.value
-            val origin = originHolder.value
+            val origin = originState.value
             val radiusPx = cornerRadiusDp.dp.toPx().coerceIn(0f, min(size.width, size.height) / 2f)
             drawRect.set(0f, 0f, size.width, size.height)
             runCatching {
@@ -683,3 +711,73 @@ internal fun LiquidGlassPanel(
         content()
     }
 }
+
+/**
+ * Generates a high-craft ambient gradient mesh from Android's WallpaperColors API (zero permissions needed
+ * on API 27+) so even when Android 13+ restricts reading the raw system wallpaper drawable,
+ * every LiquidGlassPanel still has a rich, color-matched backdrop to refract in real time!
+ */
+internal fun buildAmbientSystemWallpaperBackdrop(context: Context): ImageBitmap? = runCatching {
+    val wm = android.app.WallpaperManager.getInstance(context)
+    val c1: Int
+    val c2: Int
+    val c3: Int
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        val wc = wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+        c1 = wc?.primaryColor?.toArgb() ?: android.graphics.Color.rgb(34, 72, 138)
+        c2 = wc?.secondaryColor?.toArgb() ?: android.graphics.Color.rgb(74, 48, 128)
+        c3 = wc?.tertiaryColor?.toArgb() ?: android.graphics.Color.rgb(22, 32, 54)
+    } else {
+        c1 = android.graphics.Color.rgb(34, 72, 138)
+        c2 = android.graphics.Color.rgb(74, 48, 128)
+        c3 = android.graphics.Color.rgb(22, 32, 54)
+    }
+    val w = 360
+    val h = 780
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(
+            0f, 0f, w.toFloat(), h.toFloat(),
+            intArrayOf(c1, c2, c3),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
+    // Add luminous organic color blooms so 3D Snell rim refraction visibly shimmers as panels scroll!
+    val bloom1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.RadialGradient(
+            w * 0.25f, h * 0.28f, w * 0.72f,
+            intArrayOf(
+                android.graphics.Color.argb(190, android.graphics.Color.red(c1), android.graphics.Color.green(c1), android.graphics.Color.blue(c1)),
+                android.graphics.Color.TRANSPARENT
+            ),
+            null, Shader.TileMode.CLAMP
+        )
+    }
+    val bloom2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.RadialGradient(
+            w * 0.80f, h * 0.62f, w * 0.68f,
+            intArrayOf(
+                android.graphics.Color.argb(185, android.graphics.Color.red(c2), android.graphics.Color.green(c2), android.graphics.Color.blue(c2)),
+                android.graphics.Color.TRANSPARENT
+            ),
+            null, Shader.TileMode.CLAMP
+        )
+    }
+    val bloom3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.RadialGradient(
+            w * 0.45f, h * 0.85f, w * 0.60f,
+            intArrayOf(
+                android.graphics.Color.argb(165, 255, 255, 255),
+                android.graphics.Color.TRANSPARENT
+            ),
+            null, Shader.TileMode.CLAMP
+        )
+    }
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bloom1)
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bloom2)
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bloom3)
+    bmp.asImageBitmap()
+}.getOrNull()

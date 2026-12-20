@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -108,60 +109,177 @@ internal enum class IOS27CoreIcon {
     PASSWORDS
 }
 
+internal val LocalWippixCoreIconAssignments = androidx.compose.runtime.compositionLocalOf<Map<String, IOS27CoreIcon>> { emptyMap() }
+
+/**
+ * Third-party social/video/media apps that must NEVER be overridden with a generic iOS core icon
+ * (for example, TikTok's package name `com.zhiliaoapp.musically` contains "music"!).
+ */
+private val EXCLUDED_THIRD_PARTY_PREFIXES = listOf(
+    "com.zhiliaoapp.musically", // TikTok
+    "com.ss.android.ugc.",      // TikTok / CapCut / ByteDance
+    "com.instagram.",
+    "com.facebook.",
+    "com.whatsapp",
+    "org.telegram.",
+    "com.discord",
+    "com.snapchat.",
+    "com.netflix.",
+    "tv.twitch.",
+    "com.reddit.",
+    "com.twitter.",
+    "com.x.",
+    "com.spotify.",
+    "com.soundcloud.",
+    "com.google.android.youtube", // Keep YouTube's own icon (except YouTube Music handled explicitly below)
+    "com.vanced.",
+    "app.revanced.",
+    "com.pinterest",
+    "com.linkedin.",
+    "com.amazon.",
+    "com.disney.",
+    "com.hulu.",
+    "com.roblox.",
+    "com.mojang.",
+    "com.supercell.",
+    "com.epicgames.",
+    "com.activision.",
+    "com.tencent.",
+    "com.ea.",
+    "com.ubisoft.",
+    "com.valve.",
+    "com.openai.",
+    "com.anthropic.",
+    "com.notion.",
+    "com.evernote",
+    "com.microsoft.office",
+    "com.microsoft.teams",
+    "com.Slack",
+    "us.zoom.",
+    "com.canva.",
+    "com.adobe."
+)
+
+private val SYSTEM_VENDOR_PREFIXES = listOf(
+    "com.google.android.",
+    "com.android.",
+    "com.samsung.android.",
+    "com.sec.android.",
+    "com.oneplus.",
+    "com.oplus.",
+    "com.coloros.",
+    "com.oppo.",
+    "com.heytap.",
+    "com.miui.",
+    "com.xiaomi.",
+    "com.huawei.",
+    "com.honor.",
+    "com.motorola.",
+    "com.sonyericsson.",
+    "com.asus.",
+    "com.nothing."
+)
+
+private fun isSystemOrOemPackage(pkg: String): Boolean =
+    SYSTEM_VENDOR_PREFIXES.any { pkg.startsWith(it) }
+
 internal fun matchIOS27CoreIcon(packageName: String, label: String): IOS27CoreIcon? {
     val pkg = packageName.lowercase(Locale.ROOT)
     val lbl = label.lowercase(Locale.ROOT).trim()
+
+    // Explicit allowlist for YouTube Music before general third-party exclusions
+    if (pkg == "com.google.android.apps.youtube.music" || lbl == "yt music" || lbl == "youtube music") {
+        return IOS27CoreIcon.MUSIC
+    }
+    // Never hijack recognizable third-party apps (TikTok, Instagram, YouTube, Spotify, etc.)
+    if (EXCLUDED_THIRD_PARTY_PREFIXES.any { pkg.startsWith(it) } ||
+        lbl == "tiktok" || lbl == "youtube" || lbl == "instagram" || lbl == "snapchat" ||
+        lbl == "whatsapp" || lbl == "discord" || lbl == "spotify" || lbl == "netflix" ||
+        lbl == "twitch" || lbl == "reddit" || lbl == "telegram" || lbl == "facebook"
+    ) {
+        return null
+    }
+
+    val isSystem = isSystemOrOemPackage(pkg)
     return when {
-        pkg.contains("deskclock") || pkg.contains("alarmclock") || pkg.contains("clock") || lbl == "clock" -> IOS27CoreIcon.CLOCK
-        pkg.contains("calendar") || lbl == "calendar" -> IOS27CoreIcon.CALENDAR
-        pkg.contains("dialer") || pkg.contains("telecom") || pkg.contains("incallui") || lbl == "phone" -> IOS27CoreIcon.PHONE
-        pkg.contains("messaging") || pkg.contains("mms") || lbl == "messages" -> IOS27CoreIcon.MESSAGES
-        (pkg.contains("camera") && !lbl.contains("camo") && !pkg.contains("camo")) || lbl == "camera" -> IOS27CoreIcon.CAMERA
-        pkg.contains("gallery") || pkg.contains("photos") || lbl == "photos" || lbl == "gallery" -> IOS27CoreIcon.PHOTOS
-        pkg.contains("sbrowser") || pkg.contains("browser") || pkg == "com.android.chrome" ||
-            lbl == "safari" || lbl == "browser" || lbl == "internet" -> IOS27CoreIcon.BROWSER
+        pkg.contains("deskclock") || pkg.contains("alarmclock") || (isSystem && pkg.contains("clock")) || lbl == "clock" -> IOS27CoreIcon.CLOCK
+        pkg == "com.google.android.calendar" || (isSystem && pkg.contains("calendar")) || lbl == "calendar" -> IOS27CoreIcon.CALENDAR
+        pkg == "com.google.android.dialer" || pkg.contains(".dialer") || pkg.contains("telecom") || pkg.contains("incallui") || lbl == "phone" -> IOS27CoreIcon.PHONE
+        pkg == "com.google.android.apps.messaging" || (isSystem && (pkg.contains("messaging") || pkg.contains(".mms"))) || lbl == "messages" -> IOS27CoreIcon.MESSAGES
+        (isSystem && pkg.contains("camera")) || lbl == "camera" -> IOS27CoreIcon.CAMERA
+        pkg == "com.google.android.apps.photos" || (isSystem && (pkg.contains("gallery") || pkg.contains("photos"))) || lbl == "photos" || lbl == "gallery" -> IOS27CoreIcon.PHOTOS
+        pkg == "com.android.chrome" || pkg == "com.sec.android.app.sbrowser" || pkg.contains("heytap.browser") ||
+            (isSystem && pkg.contains("browser")) || lbl == "safari" || lbl == "chrome" || lbl == "internet" -> IOS27CoreIcon.BROWSER
         pkg == "com.android.settings" || lbl == "settings" -> IOS27CoreIcon.SETTINGS
-        pkg.contains("calculator") || lbl == "calculator" -> IOS27CoreIcon.CALCULATOR
-        pkg.contains("weather") || lbl == "weather" -> IOS27CoreIcon.WEATHER
-        pkg.contains("compass") || lbl == "compass" -> IOS27CoreIcon.COMPASS
-        pkg.contains("notes") || pkg.contains("keep") || pkg.contains("notepaper") || lbl == "notes" -> IOS27CoreIcon.NOTES
-        pkg.contains("music") || pkg.contains("spotify") || lbl == "music" || lbl == "yt music" -> IOS27CoreIcon.MUSIC
-        pkg.contains("gmail") || pkg.contains(".gm") || pkg.contains("mail") || lbl == "mail" || lbl == "gmail" -> IOS27CoreIcon.MAIL
-        pkg.contains("maps") || lbl == "maps" -> IOS27CoreIcon.MAPS
+        pkg == "com.google.android.calculator" || (isSystem && pkg.contains("calculator")) || lbl == "calculator" -> IOS27CoreIcon.CALCULATOR
+        (isSystem && pkg.contains("weather")) || lbl == "weather" -> IOS27CoreIcon.WEATHER
+        (isSystem && pkg.contains("compass")) || lbl == "compass" -> IOS27CoreIcon.COMPASS
+        pkg == "com.google.android.keep" || (isSystem && (pkg.contains("notes") || pkg.contains("notepaper"))) || lbl == "notes" || lbl == "keep notes" -> IOS27CoreIcon.NOTES
+        pkg == "com.apple.android.music" || (isSystem && pkg.contains("music")) || lbl == "music" || lbl == "apple music" -> IOS27CoreIcon.MUSIC
+        pkg == "com.google.android.gm" || (isSystem && pkg.contains("email")) || lbl == "mail" || lbl == "gmail" -> IOS27CoreIcon.MAIL
+        pkg == "com.google.android.apps.maps" || lbl == "maps" -> IOS27CoreIcon.MAPS
         pkg == "com.android.vending" || pkg.contains("heytap.market") || pkg.contains("oppo.market") ||
             pkg.contains("appmarket") || pkg.contains("samsungapps") ||
             lbl == "app store" || lbl == "play store" || lbl == "app market" -> IOS27CoreIcon.APP_STORE
-        pkg.contains("wallet") || pkg.contains("tapandpay") || lbl == "wallet" -> IOS27CoreIcon.WALLET
-        pkg.contains("wellbeing") || pkg.contains("shealth") || pkg.contains("health") || lbl == "health" -> IOS27CoreIcon.HEALTH
-        pkg.contains("play.games") || pkg.contains("gamespace") || pkg.contains("gamecenter") || lbl == "games" -> IOS27CoreIcon.GAMES
-        pkg.contains("meet") || pkg.contains("tachyon") || lbl == "facetime" -> IOS27CoreIcon.FACETIME
-        pkg.contains("podcast") || lbl == "podcasts" -> IOS27CoreIcon.PODCASTS
-        pkg.contains("appletv") || pkg.contains("videos") || pkg.contains("youtube") && !pkg.contains("music") ||
-            lbl == "tv" || lbl == "videos" -> IOS27CoreIcon.TV
-        pkg.contains("magazines") || pkg.contains("news") || lbl == "news" -> IOS27CoreIcon.NEWS
-        pkg.contains("tasks") || pkg.contains("reminder") || pkg.contains("todo") || lbl == "reminders" -> IOS27CoreIcon.REMINDERS
-        pkg.contains("stocks") || pkg.contains("finance") || lbl == "stocks" -> IOS27CoreIcon.STOCKS
-        pkg.contains("apps.adm") || pkg.contains("findmy") || pkg.contains("finddevice") || lbl == "find my" -> IOS27CoreIcon.FIND_MY
-        pkg.contains("chromecast") || pkg.contains("smarthome") || pkg.contains("oneconnect") || lbl == "home" -> IOS27CoreIcon.HOME
-        pkg.contains("books") || pkg.contains("kindle") || lbl == "books" -> IOS27CoreIcon.BOOKS
-        pkg.contains("fitness") || pkg.contains("strava") || lbl == "fitness" -> IOS27CoreIcon.FITNESS
-        pkg.contains("wearable") || pkg.contains("watch") || lbl == "watch" -> IOS27CoreIcon.WATCH
-        pkg.contains("nbu.files") || pkg.contains("filemanager") || pkg.contains("documentsui") ||
-            pkg.contains("myfiles") || lbl == "files" || lbl == "my files" || lbl == "file manager" -> IOS27CoreIcon.FILES
-        pkg.contains("ar.lens") || pkg.contains("scanner") || lbl == "preview" -> IOS27CoreIcon.PREVIEW
-        pkg.contains("contacts") || lbl == "contacts" -> IOS27CoreIcon.CONTACTS
-        pkg.contains("themestore") || pkg.contains("itunes") || lbl == "itunes store" -> IOS27CoreIcon.ITUNES_STORE
-        pkg.contains("translate") || lbl == "translate" -> IOS27CoreIcon.TRANSLATE
-        pkg.contains("freeform") || pkg.contains("whiteboard") || lbl == "freeform" -> IOS27CoreIcon.FREEFORM
-        pkg.contains("journal") || pkg.contains("diary") || lbl == "journal" -> IOS27CoreIcon.JOURNAL
-        pkg.contains("tips") || pkg.contains("feedback") || lbl == "tips" -> IOS27CoreIcon.TIPS
-        pkg.contains("soundrecorder") || pkg.contains("recorder") || lbl == "voice memos" || lbl == "recorder" -> IOS27CoreIcon.VOICE_MEMOS
-        pkg.contains("measure") || pkg.contains("ruler") || lbl == "measure" -> IOS27CoreIcon.MEASURE
-        pkg.contains("magnifier") || lbl == "magnifier" -> IOS27CoreIcon.MAGNIFIER
-        pkg.contains("clonephone") || pkg.contains("backuprestore") || pkg.contains("shortcuts") || lbl == "shortcuts" -> IOS27CoreIcon.SHORTCUTS
-        pkg.contains("authenticator") || pkg.contains("passwords") || pkg.contains("bitwarden") || lbl == "passwords" -> IOS27CoreIcon.PASSWORDS
+        pkg == "com.google.android.apps.walletnfcrel" || pkg.contains("tapandpay") || (isSystem && pkg.contains("wallet")) || lbl == "wallet" || lbl == "google wallet" -> IOS27CoreIcon.WALLET
+        pkg.contains("wellbeing") || pkg.contains("shealth") || (isSystem && pkg.contains("health")) || lbl == "health" || lbl == "samsung health" -> IOS27CoreIcon.HEALTH
+        pkg == "com.google.android.play.games" || pkg.contains("gamespace") || pkg.contains("gamecenter") || lbl == "play games" || lbl == "games" -> IOS27CoreIcon.GAMES
+        pkg == "com.google.android.apps.tachyon" || pkg == "com.google.android.apps.meetings" || lbl == "facetime" || lbl == "meet" -> IOS27CoreIcon.FACETIME
+        pkg == "com.google.android.apps.podcasts" || lbl == "podcasts" -> IOS27CoreIcon.PODCASTS
+        pkg == "com.google.android.videos" || pkg == "com.apple.atve.androidtv.appletv" || lbl == "google tv" || lbl == "apple tv" -> IOS27CoreIcon.TV
+        pkg == "com.google.android.apps.magazines" || lbl == "google news" || lbl == "news" -> IOS27CoreIcon.NEWS
+        pkg == "com.google.android.apps.tasks" || (isSystem && pkg.contains("reminder")) || lbl == "reminders" || lbl == "tasks" -> IOS27CoreIcon.REMINDERS
+        lbl == "stocks" -> IOS27CoreIcon.STOCKS
+        pkg == "com.google.android.apps.adm" || pkg.contains("findmy") || pkg.contains("finddevice") || lbl == "find my" || lbl == "find hub" -> IOS27CoreIcon.FIND_MY
+        pkg == "com.google.android.apps.chromecast.app" || pkg.contains("oneconnect") || lbl == "home" || lbl == "google home" -> IOS27CoreIcon.HOME
+        pkg == "com.google.android.apps.books" || lbl == "books" || lbl == "play books" -> IOS27CoreIcon.BOOKS
+        pkg == "com.google.android.apps.fitness" || lbl == "fitness" || lbl == "google fit" -> IOS27CoreIcon.FITNESS
+        pkg.contains("samsung.android.app.watchmanager") || pkg.contains("wearable") || lbl == "watch" || lbl == "galaxy wearable" -> IOS27CoreIcon.WATCH
+        pkg == "com.google.android.apps.nbu.files" || pkg == "com.android.documentsui" ||
+            (isSystem && (pkg.contains("filemanager") || pkg.contains("myfiles"))) ||
+            lbl == "files" || lbl == "my files" || lbl == "file manager" -> IOS27CoreIcon.FILES
+        pkg == "com.google.ar.lens" || lbl == "preview" -> IOS27CoreIcon.PREVIEW
+        pkg == "com.google.android.contacts" || (isSystem && pkg.contains("contacts")) || lbl == "contacts" -> IOS27CoreIcon.CONTACTS
+        pkg.contains("themestore") || lbl == "itunes store" -> IOS27CoreIcon.ITUNES_STORE
+        pkg == "com.google.android.apps.translate" || lbl == "translate" -> IOS27CoreIcon.TRANSLATE
+        lbl == "freeform" -> IOS27CoreIcon.FREEFORM
+        lbl == "journal" -> IOS27CoreIcon.JOURNAL
+        (isSystem && pkg.contains("tips")) || lbl == "tips" -> IOS27CoreIcon.TIPS
+        (isSystem && (pkg.contains("soundrecorder") || pkg.contains("recorder"))) || lbl == "voice memos" || lbl == "recorder" -> IOS27CoreIcon.VOICE_MEMOS
+        (isSystem && pkg.contains("measure")) || lbl == "measure" -> IOS27CoreIcon.MEASURE
+        (isSystem && pkg.contains("magnifier")) || lbl == "magnifier" -> IOS27CoreIcon.MAGNIFIER
+        (isSystem && (pkg.contains("clonephone") || pkg.contains("backuprestore"))) || lbl == "shortcuts" -> IOS27CoreIcon.SHORTCUTS
+        pkg == "com.google.android.apps.authenticator2" || lbl == "passwords" -> IOS27CoreIcon.PASSWORDS
         else -> null
     }
+}
+
+/**
+ * Assigns each IOS27CoreIcon to AT MOST ONE installed app so users never see duplicate
+ * Safari/Photos/Music/Clock icons when they have multiple browsers, galleries, or players installed.
+ */
+internal fun assignUniqueIOS27CoreIcons(apps: List<LauncherApp>): Map<String, IOS27CoreIcon> {
+    val bestByIcon = HashMap<IOS27CoreIcon, Pair<LauncherApp, Int>>()
+    for (app in apps) {
+        val core = matchIOS27CoreIcon(app.packageName, app.label) ?: continue
+        val pkg = app.packageName.lowercase(Locale.ROOT)
+        val lbl = app.label.lowercase(Locale.ROOT).trim()
+        // Higher score wins the single slot for this core icon
+        var score = 0
+        if (pkg.startsWith("com.google.android.") || pkg == "com.android.chrome" || pkg == "com.android.settings" || pkg == "com.android.vending") score += 40
+        else if (isSystemOrOemPackage(pkg)) score += 30
+        if (lbl == core.name.lowercase(Locale.ROOT).replace('_', ' ')) score += 20
+        if (pkg == "com.android.chrome" || pkg == "com.google.android.apps.photos" ||
+            pkg == "com.google.android.gm" || pkg == "com.google.android.apps.maps" ||
+            pkg == "com.google.android.dialer" || pkg == "com.google.android.apps.messaging" ||
+            pkg == "com.android.vending" || pkg == "com.android.settings"
+        ) score += 25
+        val existing = bestByIcon[core]
+        if (existing == null || score > existing.second) {
+            bestByIcon[core] = app to score
+        }
+    }
+    return bestByIcon.entries.associate { (icon, pair) -> pair.first.packageName to icon }
 }
 
 /**
@@ -301,7 +419,8 @@ private fun RenderIOS27SourceIcon(
             modifier = imgModifier,
             contentScale = ContentScale.Crop,
             colorFilter = colorFilter,
-            alpha = alpha
+            alpha = alpha,
+            filterQuality = FilterQuality.High
         )
     }
 }
@@ -323,7 +442,11 @@ internal fun IOS27AppIconTile(
     val isDarkGlass = appearance == "Dark Icons"
     val isTintedGlass = tintAccent != null
     val useIOS27CoreArtwork = !hasCustomBitmap && appearance != "Keep Current Icons"
-    val coreIcon = if (useIOS27CoreArtwork) matchIOS27CoreIcon(packageName, label) else null
+    val coreAssignments = LocalWippixCoreIconAssignments.current
+    val coreIcon = if (useIOS27CoreArtwork) {
+        if (coreAssignments.isNotEmpty()) coreAssignments[packageName]
+        else matchIOS27CoreIcon(packageName, label)
+    } else null
     val bundledRes = coreIcon?.let { figmaIOS26DrawableRes(it) }
     val badgeCount = LocalWippixNotificationBadges.current[packageName] ?: 0
 
@@ -492,12 +615,13 @@ internal fun IOS27AppIconTile(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val s = if (hasCustomBitmap) 1f else 1.12f
+                            val s = if (hasCustomBitmap) 1f else 1.06f
                             scaleX = s
                             scaleY = s
                         },
                     contentScale = ContentScale.Crop,
-                    colorFilter = darkFilter
+                    colorFilter = darkFilter,
+                    filterQuality = FilterQuality.High
                 )
             }
         }

@@ -127,7 +127,17 @@ internal fun IOS27InteractiveDynamicIsland(
         }
     }
 
-    LaunchedEffect(localPlaying, mode) {
+    var lastPeekedTrack by remember { mutableStateOf("") }
+    LaunchedEffect(localPlaying, mediaTitle) {
+        val trackKey = "$mediaPackage|$mediaTitle"
+        if (localPlaying && mediaTitle.isNotBlank() && trackKey != lastPeekedTrack) {
+            lastPeekedTrack = trackKey
+            mode = IslandMode.MUSIC_EXPANDED
+            delay(2400L)
+            if (mode == IslandMode.MUSIC_EXPANDED) {
+                mode = IslandMode.COMPACT
+            }
+        }
         while (localPlaying) {
             delay(1000L)
             mediaProgress = (mediaProgress + 1) % 209

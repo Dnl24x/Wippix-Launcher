@@ -41,6 +41,9 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var controlCentreHandle: View? = null
     private var receiverRegistered = false
     private var expanded = false
+    private var islandMode = MODE_IDLE
+    private var lastAutoExpandedTrackKey = ""
+    private var lastNotificationKey = ""
     private var preset = PRESET_IPHONE_18_PRO
     private var idleWidthDp = IDLE_WIDTH
     private var idleHeightDp = IDLE_HEIGHT
@@ -54,12 +57,17 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var mediaTitle = ""
     private var mediaArtist = ""
     private var mediaPlaying = false
+    private var mediaIsMusic = false
     private var activityKind = "notification"
     private var activityProgress = 0
     private var activityProgressMax = 0
     private var activityIndeterminate = false
     private var activityHasProgress = false
     private var mediaControls: LinearLayout? = null
+    private lateinit var expandedRowView: LinearLayout
+    private lateinit var compactLiveRowView: LinearLayout
+    private lateinit var compactLiveIcon: ImageView
+    private lateinit var compactLiveIndicator: TextView
     private lateinit var activityProgressBar: ProgressBar
     private lateinit var activityChronometer: Chronometer
     private lateinit var playPauseButton: TextView
@@ -259,7 +267,37 @@ class WippixIslandOverlayService : AccessibilityService() {
             addView(buttonStyle("›", "next"), LinearLayout.LayoutParams(dp(25), dp(42)))
         }
         expandedRow.addView(mediaControls, LinearLayout.LayoutParams(dp(78), dp(42)))
+        expandedRowView = expandedRow
         root.addView(expandedRow, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        // Authentic iOS widened compact Live Activity pill (music icon on left + waveform indicator on right)
+        compactLiveRowView = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(10), dp(4))
+            visibility = View.GONE
+            alpha = 0f
+        }
+        compactLiveIcon = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.rgb(44, 44, 50))
+            }
+            clipToOutline = true
+        }
+        compactLiveRowView.addView(compactLiveIcon, LinearLayout.LayoutParams(dp(20), dp(20)))
+        compactLiveRowView.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        compactLiveIndicator = TextView(this).apply {
+            text = "♫"
+            setTextColor(Color.rgb(125, 211, 252))
+            textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        compactLiveRowView.addView(compactLiveIndicator)
+        root.addView(compactLiveRowView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         val topCatchlight = View(this).apply {
@@ -430,21 +468,30 @@ class WippixIslandOverlayService : AccessibilityService() {
         currentTitle = prefs.getString("island_notification_title", "").orEmpty()
         currentMessage = prefs.getString("island_notification_text", "").orEmpty()
         currentPackage = prefs.getString("island_notification_package", "").orEmpty()
+        val notifKey = prefs.getString("island_notification_key", "").orEmpty()
         mediaPackage = prefs.getString("island_media_package", "").orEmpty()
         mediaTitle = prefs.getString("island_media_title", "").orEmpty()
         mediaArtist = prefs.getString("island_media_artist", "").orEmpty()
         mediaPlaying = prefs.getBoolean("island_media_playing", false)
+        mediaIsMusic = prefs.getBoolean("island_media_is_music", false)
         activityKind = prefs.getString("island_activity_kind", "notification").orEmpty()
         activityProgress = prefs.getInt("island_activity_progress", 0)
         activityProgressMax = prefs.getInt("island_activity_progress_max", 0)
         activityIndeterminate = prefs.getBoolean("island_activity_indeterminate", false)
         activityHasProgress = prefs.getBoolean("island_activity_has_progress", false)
         val hasNotification = currentTitle.isNotBlank() && currentPackage.isNotBlank()
-        val hasMedia = mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
-        val showMediaFirst = hasMedia && activityKind == "notification"
-        val shouldExpand = hasNotification || hasMedia || chargingText.isNotBlank()
+        val isNewNotification = fromNotification && hasNotification && notifKey.isNotBlank() && notifKey != lastNotificationKey
+        if (isNewNotification) lastNotificationKey = notifKey
+        val hasMusic = mediaIsMusic && mediaTitle.isNotBlank() && mediaPackage.isNotBlank()
+        val isBigLiveTask = activityKind == "download" || activityKind == "timer" || activityKind == "navigation" || activityKind == "delivery"
 
-        if (hasNotification && !showMediaFirst) {
+        if (hasMusic) {
+            compactLiveIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(mediaPackage) }.getOrNull())
+            compactLiveIndicator.text = if (mediaPlaying) "ılı" else "❚❚"
+            compactLiveIndicator.setTextColor(if (mediaPlaying) Color.rgb(125, 211, 252) else Color.rgb(160, 164, 175))
+        }
+
+        if (isNewNotification || (hasNotification && isBigLiveTask)) {
             val appLabel = prefs.getString("island_notification_app", "").orEmpty()
             appName.text = when (activityKind) {
                 "download" -> "DOWNLOADING"
@@ -482,7 +529,17 @@ class WippixIslandOverlayService : AccessibilityService() {
                 activityChronometer.visibility = View.GONE
             }
             appIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(currentPackage) }.getOrNull())
-        } else if (hasMedia) {
+            mediaControls?.visibility = View.GONE
+            if (isBigLiveTask) {
+                expandIsland(compactAlert = false, autoCollapseMs = 3200L)
+            } else {
+                // Smaller, sleeker Dynamic Island animation for regular notifications
+                expandIsland(compactAlert = true, autoCollapseMs = COMPACT_ALERT_MS)
+            }
+            return
+        }
+
+        if (hasMusic) {
             activityProgressBar.visibility = View.GONE
             activityChronometer.stop()
             activityChronometer.visibility = View.GONE
@@ -493,74 +550,128 @@ class WippixIslandOverlayService : AccessibilityService() {
             messageText.text = if (mediaPlaying) "Now playing" else "Paused"
             messageText.visibility = View.VISIBLE
             appIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(mediaPackage) }.getOrNull())
-        } else if (chargingText.isNotBlank()) {
+            mediaControls?.visibility = View.VISIBLE
+            playPauseButton.text = if (mediaPlaying) "Ⅱ" else "▶"
+            playPauseButton.contentDescription = if (mediaPlaying) "Pause playback" else "Resume playback"
+
+            val trackKey = "$mediaPackage|$mediaTitle"
+            if (mediaPlaying && trackKey != lastAutoExpandedTrackKey) {
+                // Big task (music started): expand briefly, then settle into widened music pill like iOS!
+                lastAutoExpandedTrackKey = trackKey
+                expandIsland(compactAlert = false, autoCollapseMs = MUSIC_PEEK_MS)
+            } else if (islandMode == MODE_IDLE) {
+                enterCompactLivePill()
+            }
+            return
+        }
+
+        if (chargingText.isNotBlank() && fromNotification) {
             activityProgressBar.visibility = View.GONE
             activityChronometer.stop()
             activityChronometer.visibility = View.GONE
-            appName.text = "BATTERY"
-            appName.visibility = View.VISIBLE
+            appName.visibility = View.GONE
             titleText.text = chargingText
             messageText.text = ""
             messageText.visibility = View.GONE
             appIcon.setImageResource(android.R.drawable.ic_lock_idle_charging)
+            mediaControls?.visibility = View.GONE
+            expandIsland(compactAlert = true, autoCollapseMs = COMPACT_ALERT_MS)
+            return
         }
-        mediaControls?.visibility = if (hasMedia) View.VISIBLE else View.GONE
-        playPauseButton.text = if (mediaPlaying) "Ⅱ" else "▶"
-        playPauseButton.contentDescription = if (mediaPlaying) "Pause playback" else "Resume playback"
 
-        if (fromNotification && hasNotification) {
-            expandIsland()
-        } else if (shouldExpand && !expanded) {
-            expandIsland()
-        } else if (!shouldExpand && expanded) {
-            collapseIsland()
+        // Nothing active: return to sleek idle pill
+        lastAutoExpandedTrackKey = ""
+        if (islandMode != MODE_IDLE) {
+            collapseIsland(forceIdle = true)
         }
     }
 
-    private fun expandIsland() {
-        val root = island ?: return
-        val target = params ?: return
-        collapseRunnable?.let(handler::removeCallbacks)
-        expanded = true
-        root.background = capsuleBackground(isExpanded = true)
-        cameraLensView?.visibility = View.GONE
-        val row = root.getChildAt(0)
-        row.animate().cancel()
-        row.visibility = View.VISIBLE
-        row.alpha = 0f
-        row.translationY = dp(5).toFloat()
-        val startWidth = target.width
-        val startHeight = target.height
-        mediaControls?.visibility = if (mediaTitle.isNotBlank()) View.VISIBLE else View.GONE
-        animateSize(startWidth, dp(expandedWidthDp), startHeight, dp(expandedHeightDp), 430L) {
-            row.animate().alpha(1f).translationY(0f)
-                .setDuration(230L)
-                .setInterpolator(PathInterpolator(0.2f, 0.8f, 0.2f, 1f))
-                .start()
-        }
-        if (currentTitle.isNotBlank()) {
-            collapseRunnable = Runnable { collapseIsland() }.also { handler.postDelayed(it, NOTIFICATION_DISPLAY_MS) }
-        }
-    }
-
-    private fun collapseIsland() {
+    private fun expandIsland(compactAlert: Boolean = false, autoCollapseMs: Long = 0L) {
         val root = island ?: return
         val target = params ?: return
         collapseRunnable?.let(handler::removeCallbacks)
         collapseRunnable = null
-        if (!expanded) return
+        expanded = true
+        islandMode = if (compactAlert) MODE_COMPACT_ALERT else MODE_EXPANDED
+        root.background = capsuleBackground(isExpanded = !compactAlert)
+        cameraLensView?.visibility = View.GONE
+        compactLiveRowView.animate().cancel()
+        compactLiveRowView.visibility = View.GONE
+        compactLiveRowView.alpha = 0f
+
+        expandedRowView.animate().cancel()
+        expandedRowView.visibility = View.VISIBLE
+        expandedRowView.alpha = 0f
+        expandedRowView.translationY = dp(4).toFloat()
+
+        val targetW = if (compactAlert) COMPACT_ALERT_WIDTH else expandedWidthDp
+        val targetH = if (compactAlert) COMPACT_ALERT_HEIGHT else expandedHeightDp
+        mediaControls?.visibility = if (!compactAlert && mediaIsMusic && mediaTitle.isNotBlank()) View.VISIBLE else View.GONE
+        animateSize(target.width, dp(targetW), target.height, dp(targetH), if (compactAlert) 320L else 390L) {
+            expandedRowView.animate().alpha(1f).translationY(0f)
+                .setDuration(190L)
+                .setInterpolator(PathInterpolator(0.2f, 0.8f, 0.2f, 1f))
+                .start()
+        }
+        if (autoCollapseMs > 0L) {
+            collapseRunnable = Runnable { collapseIsland(forceIdle = false) }
+                .also { handler.postDelayed(it, autoCollapseMs) }
+        }
+    }
+
+    private fun enterCompactLivePill() {
+        val root = island ?: return
+        val target = params ?: return
+        collapseRunnable?.let(handler::removeCallbacks)
+        collapseRunnable = null
         expanded = false
+        islandMode = MODE_COMPACT_LIVE
+        root.background = capsuleBackground(isExpanded = false)
+        cameraLensView?.visibility = View.GONE
+        expandedRowView.animate().cancel()
+        expandedRowView.visibility = View.GONE
+        expandedRowView.alpha = 0f
+
+        compactLiveRowView.animate().cancel()
+        compactLiveRowView.visibility = View.VISIBLE
+        compactLiveRowView.alpha = 0f
+        val liveWidth = (idleWidthDp + 64).coerceAtMost(210)
+        val liveHeight = (idleHeightDp + 2).coerceAtMost(38)
+        animateSize(target.width, dp(liveWidth), target.height, dp(liveHeight), 340L) {
+            compactLiveRowView.animate().alpha(1f)
+                .setDuration(170L)
+                .setInterpolator(PathInterpolator(0.2f, 0.8f, 0.2f, 1f))
+                .start()
+        }
+    }
+
+    private fun collapseIsland(forceIdle: Boolean = false) {
+        val root = island ?: return
+        val target = params ?: return
+        collapseRunnable?.let(handler::removeCallbacks)
+        collapseRunnable = null
+        // If music is still active and we aren't forcing full idle, settle into the widened iOS music pill!
+        if (!forceIdle && mediaIsMusic && mediaTitle.isNotBlank() && mediaPackage.isNotBlank()) {
+            enterCompactLivePill()
+            return
+        }
+        if (!expanded && islandMode == MODE_IDLE) return
+        expanded = false
+        islandMode = MODE_IDLE
         root.background = capsuleBackground(isExpanded = false)
         cameraLensView?.visibility = if (preset == PRESET_IPHONE_13_NOTCH) View.GONE else View.VISIBLE
-        val row = root.getChildAt(0)
-        row.animate().alpha(0f).translationY(-dp(3).toFloat())
-            .setDuration(165L)
+        expandedRowView.animate().alpha(0f).translationY(-dp(3).toFloat())
+            .setDuration(150L)
             .setInterpolator(PathInterpolator(0.16f, 1f, 0.3f, 1f))
             .withEndAction {
-                row.visibility = View.GONE
-                row.translationY = 0f
+                expandedRowView.visibility = View.GONE
+                expandedRowView.translationY = 0f
             }.start()
-        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 360L)
+        compactLiveRowView.animate().alpha(0f)
+            .setDuration(130L)
+            .withEndAction { compactLiveRowView.visibility = View.GONE }
+            .start()
+        animateSize(target.width, dp(idleWidthDp), target.height, dp(idleHeightDp), 330L)
     }
 
     private fun animateSize(fromW: Int, toW: Int, fromH: Int, toH: Int, duration: Long, end: (() -> Unit)? = null) {
@@ -692,10 +803,17 @@ class WippixIslandOverlayService : AccessibilityService() {
         const val PRESET_IPHONE_CLASSIC = "iphone_classic"
         const val PRESET_IPHONE_13_NOTCH = "iphone_13_notch"
         // Default: sleek iPhone 18 Pro Dynamic Island dimensions
+        private const val MODE_IDLE = 0
+        private const val MODE_COMPACT_LIVE = 1
+        private const val MODE_COMPACT_ALERT = 2
+        private const val MODE_EXPANDED = 3
         private const val IDLE_WIDTH = 96
         private const val IDLE_HEIGHT = 30
-        private const val EXPANDED_WIDTH = 332
-        private const val EXPANDED_HEIGHT = 88
-        private const val NOTIFICATION_DISPLAY_MS = 5200L
+        private const val COMPACT_ALERT_WIDTH = 224
+        private const val COMPACT_ALERT_HEIGHT = 46
+        private const val EXPANDED_WIDTH = 304
+        private const val EXPANDED_HEIGHT = 78
+        private const val MUSIC_PEEK_MS = 2600L
+        private const val COMPACT_ALERT_MS = 2800L
     }
 }

@@ -78,6 +78,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -1442,7 +1443,7 @@ class MainActivity : ComponentActivity() {
  * repeated allocations whenever the grid was redrawn or scrolled.
  */
 private fun Drawable.toLauncherBitmap(): ImageBitmap {
-    val size = 128
+    val size = 288
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val previousBounds = android.graphics.Rect(bounds)
@@ -1905,8 +1906,19 @@ private fun WippixLauncher(
             }
         }
         val settingsDark = when (settingsTheme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
+        val coreIconAssignments = remember(apps) { assignUniqueIOS27CoreIcons(apps) }
+        val effectiveGlassBackdropState = produceState<ImageBitmap?>(initialValue = wallpaper, wallpaper) {
+            val resolved = wallpaper ?: withContext(Dispatchers.IO) { buildAmbientSystemWallpaperBackdrop(context) }
+            if (resolved != null) {
+                withContext(Dispatchers.Default) { LiquidGlassBackdropStore.getOrCreate(resolved) }
+            }
+            value = resolved
+        }
+        val effectiveGlassBackdrop = effectiveGlassBackdropState.value
         CompositionLocalProvider(
             LocalWippixWallpaper provides wallpaper,
+            LocalWippixGlassBackdrop provides effectiveGlassBackdrop,
+            LocalWippixCoreIconAssignments provides coreIconAssignments,
             LocalWippixIconAppearance provides iconAppearance,
             LocalWippixNotificationBadges provides notificationBadges,
             LocalWippixSettingsDark provides settingsDark,
@@ -1992,11 +2004,11 @@ private fun WippixLauncher(
             )
         }
 
-        // Interactive Spotlight overlay (tracks finger drag live + spring settle)
+        // Interactive Spotlight overlay (Apple-level spring settle + live finger drag)
         AnimatedVisibility(
             visible = showSpotlight || liveSpotlightDrag > 0.02f,
-            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.96f, animationSpec = WippixSprings.sheet()),
-            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = WippixSprings.sheet())
+            enter = fadeIn(animationSpec = WippixSprings.sheet()) + scaleIn(initialScale = 0.94f, animationSpec = WippixSprings.sheet()),
+            exit = fadeOut(animationSpec = WippixSprings.sheet()) + scaleOut(targetScale = 0.96f, animationSpec = WippixSprings.sheet())
         ) {
             val dragAlpha = if (showSpotlight) 1f else liveSpotlightDrag.coerceIn(0f, 1f)
             Box(
@@ -2009,7 +2021,7 @@ private fun WippixLauncher(
                     )
                     .graphicsLayer {
                         alpha = dragAlpha
-                        translationY = (1f - dragAlpha) * (-36.dp.toPx())
+                        translationY = (1f - dragAlpha) * (-28.dp.toPx())
                     }
             ) {
                 SpotlightSearchScreen(
@@ -2022,11 +2034,11 @@ private fun WippixLauncher(
             }
         }
 
-        // Interactive App Library overlay (slides up smoothly from bottom with finger drag)
+        // Interactive App Library overlay (fluid iOS spring slide + scale)
         AnimatedVisibility(
             visible = showLibrary || liveLibraryDrag > 0.02f,
-            enter = fadeIn(tween(160)) + slideInVertically(animationSpec = WippixSprings.sheet()) { it / 6 },
-            exit = fadeOut(tween(140)) + slideOutVertically(animationSpec = WippixSprings.sheet()) { it / 6 }
+            enter = fadeIn(animationSpec = WippixSprings.sheet()) + slideInVertically(animationSpec = WippixSprings.sheet()) { it / 8 },
+            exit = fadeOut(animationSpec = WippixSprings.sheet()) + slideOutVertically(animationSpec = WippixSprings.sheet()) { it / 8 }
         ) {
             val dragAlpha = if (showLibrary) 1f else liveLibraryDrag.coerceIn(0f, 1f)
             Box(
@@ -2039,7 +2051,7 @@ private fun WippixLauncher(
                     )
                     .graphicsLayer {
                         alpha = dragAlpha
-                        translationY = (1f - dragAlpha) * 64.dp.toPx()
+                        translationY = (1f - dragAlpha) * 52.dp.toPx()
                     }
             ) {
                 AppLibrary(
@@ -2456,7 +2468,10 @@ private fun IOSHomeScreen(
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    val visibleHomeApps = remember(apps, hiddenHomeApps) { apps.filterNot { it.packageName in hiddenHomeApps } }
+    val visibleHomeApps = remember(apps, hiddenHomeApps, dockPackages) {
+        val dockSet = dockPackages.toSet()
+        apps.filterNot { it.packageName in hiddenHomeApps || it.packageName in dockSet }
+    }
     val orderedApps = remember(visibleHomeApps, appOrder) {
         val byPackage = visibleHomeApps.associateBy { it.packageName }
         val customOrdered = appOrder.mapNotNull { byPackage[it] }
@@ -3050,9 +3065,23 @@ private fun IOSHomeScreen(
             }
         }
 
-        // Exact iOS 27 Page Indicator Pill (Page 2+) / Single Centered Liquid Glass Search Pill (Page 1)
-        // Smoothly slides down & fades out when swiping into Today View (left) or App Library (right)!
+        // Authentic iOS 27 Bottom Pill: shows Page Dots while swiping or editing,
+        // then smoothly morphs into the Liquid Glass "Search" pill on EVERY page once you stop swiping!
         if (chromeVisibility > 0.02f) {
+        var showPageDots by remember { mutableStateOf(false) }
+        LaunchedEffect(pagerState.isScrollInProgress, pagerState.currentPage, editing, pageCount) {
+            if (pageCount <= 1) {
+                showPageDots = false
+            } else if (editing || pagerState.isScrollInProgress) {
+                showPageDots = true
+            } else {
+                // Keep page dots visible briefly after swipe settles, then morph into Search on every page
+                if (showPageDots) {
+                    delay(1150L)
+                    showPageDots = false
+                }
+            }
+        }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -3064,69 +3093,84 @@ private fun IOSHomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
         Box(contentAlignment = Alignment.Center) {
-            if (pageCount > 1 && page > 0) {
-                LiquidGlassPanel(
-                    modifier = Modifier.wrapContentWidth().height(26.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 13f,
-                    frostStrength = 0.22f,
-                    refractionStrength = 1.28f
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxHeight()
-                            .clickable(onClick = onOpenSpotlight)
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        repeat(pageCount) { index ->
-                            val active = page == index
-                            val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
-                                targetValue = if (active) 1f else 0.40f,
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                label = "home-page-indicator-alpha"
+            LiquidGlassPanel(
+                modifier = Modifier
+                    .wrapContentWidth()
+                    .height(28.dp)
+                    .animateContentSize(animationSpec = WippixSprings.pillMorph()),
+                shape = CircleShape,
+                dockStyle = true,
+                cornerRadiusDp = 14f,
+                frostStrength = 0.20f,
+                refractionStrength = 1.32f
+            ) {
+                AnimatedContent(
+                    targetState = showPageDots && pageCount > 1,
+                    transitionSpec = {
+                        (fadeIn(animationSpec = WippixSprings.pillMorph()) +
+                            scaleIn(initialScale = 0.88f, animationSpec = WippixSprings.pillMorph()))
+                            .togetherWith(
+                                fadeOut(animationSpec = tween(130, easing = FastOutSlowInEasing)) +
+                                    scaleOut(targetScale = 0.90f, animationSpec = tween(130))
                             )
-                            Box(
-                                Modifier
-                                    .size(if (active) 6.5.dp else 5.5.dp)
-                                    .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() }
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = indicatorAlpha))
+                    },
+                    label = "home-bottom-pill-morph"
+                ) { showingDots ->
+                    if (showingDots) {
+                        Row(
+                            Modifier
+                                .fillMaxHeight()
+                                .clickable(onClick = onOpenSpotlight)
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(pageCount) { index ->
+                                val active = page == index
+                                val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                    targetValue = if (active) 1f else 0.40f,
+                                    animationSpec = WippixSprings.pillMorph(),
+                                    label = "home-page-indicator-alpha"
+                                )
+                                val dotSize by androidx.compose.animation.core.animateDpAsState(
+                                    targetValue = if (active) 6.5.dp else 5.5.dp,
+                                    animationSpec = WippixSprings.pillMorph(),
+                                    label = "home-page-indicator-size"
+                                )
+                                Box(
+                                    Modifier
+                                        .size(dotSize)
+                                        .onGloballyPositioned { appBounds["page:$index"] = it.boundsInRoot() }
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = indicatorAlpha))
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            Modifier
+                                .fillMaxHeight()
+                                .clickable {
+                                    WippixHaptics.tap(view)
+                                    onOpenSpotlight()
+                                }
+                                .padding(horizontal = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = Color(0xF0FFFFFF),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                "Search",
+                                color = Color(0xF0FFFFFF),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
-                    }
-                }
-            } else {
-                LiquidGlassPanel(
-                    modifier = Modifier.wrapContentWidth().height(28.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 14f,
-                    frostStrength = 0.20f,
-                    refractionStrength = 1.32f
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxHeight()
-                            .clickable(onClick = onOpenSpotlight)
-                            .padding(horizontal = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = Color(0xF0FFFFFF),
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            "Search",
-                            color = Color(0xF0FFFFFF),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
                     }
                 }
             }
@@ -10790,7 +10834,14 @@ private fun AppLibrary(
     val screenKey = selectedCategory ?: if (searchQuery.isNotBlank()) "Search" else "Library"
 
     // Exact iOS 27 App Library: clean floating pill search bar at top, 2-col glass pods with labels UNDERNEATH!
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 20.dp)
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -11169,14 +11220,20 @@ private fun SpotlightSearchScreen(
             }.getOrDefault(emptyList())
         }
     }
-    // Exact iOS 27 Spotlight Search: Siri Suggestions at top, floating frosted Q Search pill anchored at the bottom!
+    // Exact iOS 27 Spotlight Search: Siri Suggestions / Top Hits above keyboard, floating Liquid Glass Search pill anchored cleanly above IME!
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0x30080C14))
+    ) {
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
@@ -11238,7 +11295,7 @@ private fun SpotlightSearchScreen(
             }.getOrNull()
         }
         if (mathResult != null) {
-            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), dockStyle = true) {
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), dockStyle = true, cornerRadiusDp = 22f, frostStrength = 0.24f, refractionStrength = 1.32f) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -11262,67 +11319,76 @@ private fun SpotlightSearchScreen(
             }
         }
         if (q.isBlank()) {
-            // Exact iOS 27 Siri Suggestions glass card + Show More toggle (matches 02.jpg!)
+            // Exact iOS 27 Siri Suggestions glass card + Show More toggle
             var showMoreSuggestions by remember { mutableStateOf(false) }
             val usage = remember { runCatching { val saved = org.json.JSONObject(context.getSharedPreferences("wippix_app_library", Context.MODE_PRIVATE).getString("launch_history", "{}")); saved.keys().asSequence().associateWith { saved.optJSONObject(it)?.optLong("last", 0L) ?: 0L } }.getOrDefault(emptyMap()) }
             val suggestedApps = remember(apps, usage, showMoreSuggestions) {
                 apps.sortedByDescending { usage[it.packageName] ?: 0L }.take(if (showMoreSuggestions) 8 else 4)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Siri Suggestions", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (showMoreSuggestions) "Show Less" else "Show More",
-                    color = Color(0xD8FFFFFF),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable { showMoreSuggestions = !showMoreSuggestions }.padding(vertical = 2.dp)
-                )
-            }
-            LiquidGlassPanel(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(26.dp),
-                dockStyle = true,
-                cornerRadiusDp = 26f,
-                frostStrength = 0.26f
-            ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    suggestedApps.chunked(4).forEach { rowApps ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            rowApps.forEach { app ->
-                                Column(
-                                    Modifier.weight(1f).clickable { onLaunch(app.packageName) },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    IOS27AppIconTile(
-                                        bitmap = app.icon,
-                                        packageName = app.packageName,
-                                        label = app.label,
-                                        size = 54.dp,
-                                        appearance = LocalWippixIconAppearance.current
-                                    )
-                                    Text(app.label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Siri Suggestions", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (showMoreSuggestions) "Show Less" else "Show More",
+                        color = Color(0xD8FFFFFF),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { showMoreSuggestions = !showMoreSuggestions }.padding(vertical = 2.dp)
+                    )
+                }
+                LiquidGlassPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(26.dp),
+                    dockStyle = true,
+                    cornerRadiusDp = 26f,
+                    frostStrength = 0.24f,
+                    refractionStrength = 1.32f
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        suggestedApps.chunked(4).forEach { rowApps ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rowApps.forEach { app ->
+                                    Column(
+                                        Modifier.weight(1f).clickable { onLaunch(app.packageName) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        IOS27AppIconTile(
+                                            bitmap = app.icon,
+                                            packageName = app.packageName,
+                                            label = app.label,
+                                            size = 54.dp,
+                                            appearance = LocalWippixIconAppearance.current
+                                        )
+                                        Text(app.label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
+                                repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
+                Text(
+                    "Suggestions before and as you type are personalised. You can adjust this in Settings.",
+                    color = Color(0xCCFFFFFF),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp).clickable(onClick = onOpenSettings)
+                )
             }
-            Text(
-                "Suggestions before and as you type are personalised. You can adjust this in Settings.",
-                color = Color(0xCCFFFFFF),
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp).clickable(onClick = onOpenSettings)
-            )
-            Spacer(Modifier.weight(1f))
         } else {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (appResults.isNotEmpty()) {
-                    Text("APPS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                    Text("APPS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    LiquidGlassPanel(
+                        Modifier.fillMaxWidth(),
+                        RoundedCornerShape(22.dp),
+                        dockStyle = true,
+                        cornerRadiusDp = 22f,
+                        frostStrength = 0.24f,
+                        refractionStrength = 1.30f
+                    ) {
                         Column {
                             appResults.forEach { app ->
                                 Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onLaunch(app.packageName) }, onLongClick = { onAppInfo(app.packageName) }).padding(11.dp),
@@ -11342,8 +11408,15 @@ private fun SpotlightSearchScreen(
                     }
                 }
                 if (settingResults.isNotEmpty()) {
-                    Text("SETTINGS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                    Text("SETTINGS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    LiquidGlassPanel(
+                        Modifier.fillMaxWidth(),
+                        RoundedCornerShape(22.dp),
+                        dockStyle = true,
+                        cornerRadiusDp = 22f,
+                        frostStrength = 0.24f,
+                        refractionStrength = 1.30f
+                    ) {
                         Column {
                             settingResults.forEach { item ->
                                 Row(Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(item.third)) } }.padding(13.dp),
@@ -11360,8 +11433,15 @@ private fun SpotlightSearchScreen(
                     }
                 }
                 if (contacts.isNotEmpty()) {
-                    Text("CONTACTS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                    Text("CONTACTS", color = Color(0xBFFFFFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    LiquidGlassPanel(
+                        Modifier.fillMaxWidth(),
+                        RoundedCornerShape(22.dp),
+                        dockStyle = true,
+                        cornerRadiusDp = 22f,
+                        frostStrength = 0.24f,
+                        refractionStrength = 1.30f
+                    ) {
                         Column {
                             contacts.forEach { person ->
                                 Row(Modifier.fillMaxWidth().clickable {
@@ -11376,7 +11456,14 @@ private fun SpotlightSearchScreen(
                         }
                     }
                 } else if (!contactsAllowed && q.length >= 2) {
-                    LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
+                    LiquidGlassPanel(
+                        Modifier.fillMaxWidth(),
+                        RoundedCornerShape(22.dp),
+                        dockStyle = true,
+                        cornerRadiusDp = 22f,
+                        frostStrength = 0.24f,
+                        refractionStrength = 1.30f
+                    ) {
                         Row(Modifier.fillMaxWidth().clickable { permissionRequest.launch(Manifest.permission.READ_CONTACTS) }.padding(13.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Person, null, tint = Color.White)
@@ -11385,17 +11472,31 @@ private fun SpotlightSearchScreen(
                         }
                     }
                 }
-                if (appResults.isEmpty() && settingResults.isEmpty() && contacts.isEmpty()) Text("No results for “$q”", color = Color.White)
+                if (appResults.isEmpty() && settingResults.isEmpty() && contacts.isEmpty()) {
+                    LiquidGlassPanel(
+                        Modifier.fillMaxWidth(),
+                        RoundedCornerShape(22.dp),
+                        dockStyle = true,
+                        cornerRadiusDp = 22f,
+                        frostStrength = 0.24f
+                    ) {
+                        Text(
+                            "No results for “$q”",
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                        )
+                    }
+                }
             }
-            Text("Long-press an app for app info • Tap to open", color = Color(0xAFFFFFFF), fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
-        // Floating iOS 27 Frosted Pill Search Bar anchored at bottom (matches sheet1.jpg frame 2!)
+        // Floating iOS 27 Liquid Glass Pill Search Bar anchored cleanly above the keyboard!
         LiquidGlassPanel(
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = CircleShape,
             dockStyle = true,
             cornerRadiusDp = 24f,
-            frostStrength = 0.26f
+            frostStrength = 0.22f,
+            refractionStrength = 1.38f
         ) {
             Row(
                 Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -11423,6 +11524,7 @@ private fun SpotlightSearchScreen(
                 }
             }
         }
+    }
     }
 }
 

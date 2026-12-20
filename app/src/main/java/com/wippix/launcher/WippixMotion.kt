@@ -116,46 +116,56 @@ internal object WippixHaptics {
 }
 
 internal object WippixSprings {
+    /** Authentic iOS SpringBoard modal/sheet spring (response ~0.38s, damping 0.88). */
     fun <T> sheet(): SpringSpec<T> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 430f
-    )
-
-    fun <T> bouncyPop(): SpringSpec<T> = spring(
-        dampingRatio = 0.70f,
-        stiffness = 520f
-    )
-
-    fun <T> iconPress(): SpringSpec<T> = spring(
-        dampingRatio = 0.66f,
-        stiffness = 680f
-    )
-
-    fun <T> pageSnap(): SpringSpec<T> = spring(
         dampingRatio = 0.88f,
-        stiffness = 560f
+        stiffness = 360f
+    )
+
+    /** Snappy organic iOS morphing spring for Dynamic Island, folders, and interactive pops. */
+    fun <T> bouncyPop(): SpringSpec<T> = spring(
+        dampingRatio = 0.74f,
+        stiffness = 460f
+    )
+
+    /** Tactile iOS app icon press/release spring. */
+    fun <T> iconPress(): SpringSpec<T> = spring(
+        dampingRatio = 0.72f,
+        stiffness = 760f
+    )
+
+    /** Silky iOS Home Screen horizontal page snap with zero harsh slam. */
+    fun <T> pageSnap(): SpringSpec<T> = spring(
+        dampingRatio = 0.90f,
+        stiffness = 420f
+    )
+
+    /** Fluid iOS pill morph spring (Page Dots <-> Search pill, Dynamic Island states). */
+    fun <T> pillMorph(): SpringSpec<T> = spring(
+        dampingRatio = 0.78f,
+        stiffness = 440f
     )
 
     fun <T> gentle(): SpringSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 340f
+        dampingRatio = 0.94f,
+        stiffness = 310f
     )
 
     /** Smooth, zero-jank spring for Control Centre pull-down and snap. */
     fun <T> controlCenter(): SpringSpec<T> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 460f
+        dampingRatio = 0.88f,
+        stiffness = 400f
     )
 
     /** Fluid page-turn spring for fullscreen SetupWizard transitions. */
     fun <T> setupPage(): SpringSpec<T> = spring(
         dampingRatio = 0.88f,
-        stiffness = 380f
+        stiffness = 360f
     )
 
     /** Smooth morphing spring for the redesigned Software Update screen. */
     fun <T> updateMorph(): SpringSpec<T> = spring(
-        dampingRatio = 0.80f,
+        dampingRatio = 0.82f,
         stiffness = 320f
     )
 }

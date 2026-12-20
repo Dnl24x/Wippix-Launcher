@@ -142,10 +142,11 @@ class WippixNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        val selected = controllers.firstOrNull { controller ->
+        val musicControllers = controllers.filterNot { isVideoMediaPackage(it.packageName) }
+        val selected = musicControllers.firstOrNull { controller ->
             val state = controller.playbackState?.state
             state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
-        } ?: controllers.firstOrNull { controller ->
+        } ?: musicControllers.firstOrNull { controller ->
             controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().isNotBlank()
         }
 
@@ -165,8 +166,21 @@ class WippixNotificationListenerService : NotificationListenerService() {
             .putString("island_media_title", title)
             .putString("island_media_artist", artist.orEmpty())
             .putBoolean("island_media_playing", playing)
+            .putBoolean("island_media_is_music", true)
             .apply()
         sendIslandUpdate()
+    }
+
+    private fun isVideoMediaPackage(pkgName: String): Boolean {
+        val p = pkgName.lowercase()
+        if (p == "com.google.android.apps.youtube.music") return false
+        return listOf(
+            "youtube", "musically", "ss.android.ugc", "instagram", "netflix",
+            "twitch", "disney", "hulu", "primevideo", "avod", "snapchat",
+            "chrome", "sbrowser", "firefox", "opera", "brave", "browser",
+            "gallery", "photos", "vlc", "mxtech", "video", "facebook",
+            "reddit", "twitter", "com.x.", "bilibili", "vimeo", "tiktok"
+        ).any { p.contains(it) }
     }
 
     private fun clearMediaState() {
@@ -175,6 +189,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
             .remove("island_media_title")
             .remove("island_media_artist")
             .putBoolean("island_media_playing", false)
+            .putBoolean("island_media_is_music", false)
             .apply()
         sendIslandUpdate()
     }

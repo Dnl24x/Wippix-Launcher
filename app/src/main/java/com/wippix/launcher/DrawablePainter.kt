@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -28,9 +29,9 @@ private class DrawablePainter(private val drawable: Drawable) : Painter() {
         if (drawFailed) return
         val dstW = size.width.toInt().coerceAtLeast(1)
         val dstH = size.height.toInt().coerceAtLeast(1)
-        // Cap rasterized bitmap dimensions at 256px to prevent OOM / corrupt oversized drawable crashes
-        val renderW = dstW.coerceIn(1, 256)
-        val renderH = dstH.coerceIn(1, 256)
+        // Cap rasterized bitmap dimensions at 384px for razor-sharp rendering on xxxhdpi displays
+        val renderW = dstW.coerceIn(1, 384)
+        val renderH = dstH.coerceIn(1, 384)
         val bitmap = if (cachedBitmap != null && cachedWidth == renderW && cachedHeight == renderH) {
             cachedBitmap
         } else {
@@ -50,7 +51,7 @@ private class DrawablePainter(private val drawable: Drawable) : Painter() {
         }
         if (bitmap != null) {
             runCatching {
-                drawImage(bitmap, dstSize = IntSize(dstW, dstH))
+                drawImage(bitmap, dstSize = IntSize(dstW, dstH), filterQuality = FilterQuality.High)
             }
         }
     }
