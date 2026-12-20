@@ -190,6 +190,40 @@ internal fun WippixChristmasLightsStrand(
 }
 
 /**
+ * Crisp vector Santa / Christmas hat perched on top of the Wippix logo in Settings.
+ */
+@Composable
+internal fun WippixChristmasHat(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cone = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.16f, h * 0.76f)
+            cubicTo(w * 0.24f, h * 0.28f, w * 0.58f, h * 0.10f, w * 0.88f, h * 0.24f)
+            cubicTo(w * 0.74f, h * 0.38f, w * 0.68f, h * 0.56f, w * 0.72f, h * 0.76f)
+            close()
+        }
+        drawPath(
+            path = cone,
+            brush = Brush.linearGradient(listOf(Color(0xFFF43F5E), Color(0xFFBE123C)))
+        )
+        // Fluffy white brim
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(w * 0.08f, h * 0.68f),
+            size = androidx.compose.ui.geometry.Size(w * 0.68f, h * 0.22f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * 0.11f, h * 0.11f)
+        )
+        // Soft pom-pom at tip
+        drawCircle(
+            color = Color.White,
+            radius = w * 0.12f,
+            center = Offset(w * 0.88f, h * 0.25f)
+        )
+    }
+}
+
+/**
  * Generates a rich, high-resolution Christmas Winter Aurora wallpaper (midnight sky,
  * emerald & sapphire aurora ribbons, twinkling starlight, and snow-dusted alpine pines)
  * designed to showcase Wippix's real-time 120fps Liquid Glass refraction.

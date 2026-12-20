@@ -7090,20 +7090,31 @@ private fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        Box(
-                                            Modifier
-                                                .size(58.dp)
-                                                .clip(CircleShape)
-                                                .background(Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF0F172A))))
-                                                .border(1.dp, Color(0x48FFFFFF), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Image(
-                                                painter = painterResource(R.drawable.wippix_logo),
-                                                contentDescription = "Wippix OS",
-                                                modifier = Modifier.size(42.dp),
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-                                            )
+                                        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                                            Box(
+                                                Modifier
+                                                    .size(58.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF0F172A))))
+                                                    .border(1.dp, Color(0x48FFFFFF), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(R.drawable.wippix_logo),
+                                                    contentDescription = "Wippix OS",
+                                                    modifier = Modifier.size(42.dp),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                                                )
+                                            }
+                                            if (settingsPrefs.getBoolean(WippixChristmasPrefs.KEY_ENABLED, true)) {
+                                                WippixChristmasHat(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .offset(x = (-4).dp, y = (-6).dp)
+                                                        .size(width = 30.dp, height = 26.dp)
+                                                        .graphicsLayer { rotationZ = -18f }
+                                                )
+                                            }
                                         }
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text("Wippix OS", color = settingsPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)

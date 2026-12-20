@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -311,11 +312,41 @@ internal fun WippixConnectScreen(
         }
     }
 
+    val connectWp = LocalWippixWallpaper.current
+    val frostedConnectWp = remember(connectWp) {
+        LiquidGlassBackdropStore.peekCached(connectWp)?.frostedBitmap?.asImageBitmap()
+    }
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0x40060B16))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF0A1224), Color(0xFF101C36), Color(0xFF070C18))
+                )
+            )
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
     ) {
+        if (frostedConnectWp != null) {
+            androidx.compose.foundation.Image(
+                bitmap = frostedConnectWp,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+            Box(Modifier.fillMaxSize().background(Color(0x78070C16)))
+        } else if (connectWp != null) {
+            androidx.compose.foundation.Image(
+                bitmap = connectWp,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+            Box(Modifier.fillMaxSize().background(Color(0xAA070C16)))
+        }
         Column(
             Modifier
                 .fillMaxSize()
