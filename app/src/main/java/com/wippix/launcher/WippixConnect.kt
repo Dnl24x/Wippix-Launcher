@@ -548,6 +548,32 @@ internal fun WippixConnectScreen(
                 }
             }
 
+            // Auto-Continuity toggle (mirror phone notifications / now playing to Wippix Desktop)
+            val connectPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+            var autoMirror by remember { mutableStateOf(connectPrefs.getBoolean("connect_auto_mirror", false)) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (autoMirror) Color(0x280A84FF) else Color(0x1CFFFFFF))
+                    .border(0.8.dp, if (autoMirror) Color(0x660A84FF) else Color(0x30FFFFFF), RoundedCornerShape(14.dp))
+                    .clickable {
+                        WippixHaptics.tick(view)
+                        autoMirror = !autoMirror
+                        connectPrefs.edit().putBoolean("connect_auto_mirror", autoMirror).apply()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    if (autoMirror) "✨ Auto-Continuity: ON (mirroring to Desktop)" else "✨ Auto-Continuity: OFF (tap to enable)",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
             // Messages Stream
             LazyColumn(
                 state = listState,

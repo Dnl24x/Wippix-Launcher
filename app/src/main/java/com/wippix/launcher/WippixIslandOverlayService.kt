@@ -39,6 +39,11 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var island: FrameLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var controlCentreHandle: View? = null
+    private var notificationCentreHandle: View? = null
+    private var globalStatusBarView: LinearLayout? = null
+    private var globalStatusTime: TextView? = null
+    private var globalStatusBattery: TextView? = null
+    private var globalStatusWifi: TextView? = null
     private var receiverRegistered = false
     private var expanded = false
     private var islandMode = MODE_IDLE
@@ -82,21 +87,28 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     private val updates = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_LOCK_SCREEN) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+                }
+                return
+            }
             if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                // Do NOT force-launch MainActivity over other apps on unlock: that causes a 2s delay
-                // and cuts off apps opened from Android's system Lock Screen notifications!
-                // MainActivity's own unlockReceiver handles instant 0ms Lock Screen when unlocking to Home.
                 return
             }
             if (intent?.action == Intent.ACTION_POWER_CONNECTED) {
                 val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
                 val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: -1
                 chargingText = if (pct >= 0) "⚡ Charging · $pct%" else "⚡ Charging"
+                updateGlobalStatusBar(pct, true)
                 refreshIsland(true)
                 return
             }
             if (intent?.action == Intent.ACTION_POWER_DISCONNECTED) {
                 chargingText = ""
+                val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+                val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: -1
+                updateGlobalStatusBar(pct, false)
                 refreshIsland(false)
                 return
             }
@@ -106,15 +118,28 @@ class WippixIslandOverlayService : AccessibilityService() {
                 val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
                 val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
                     status == android.os.BatteryManager.BATTERY_STATUS_FULL
-                chargingText = if (charging && level >= 0) "⚡ Charging · ${(level * 100) / scale}%" else ""
+                val pct = if (level >= 0) (level * 100) / scale else -1
+                chargingText = if (charging && pct >= 0) "⚡ Charging · $pct%" else ""
+                updateGlobalStatusBar(pct, charging)
+            }
+            if (intent?.action == Intent.ACTION_TIME_TICK) {
+                updateGlobalStatusBar(-1, null)
             }
             if (intent?.action == ACTION_SETTINGS_UPDATED) {
                 val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
                 val enabled = prefs.getBoolean("dynamic_island_enabled", true)
                 val ccAnywhere = prefs.getBoolean("control_centre_enabled", true) &&
                     prefs.getBoolean("control_centre_anywhere", true)
+                val ncAnywhere = prefs.getBoolean("lock_screen_enabled", true) &&
+                    prefs.getBoolean("control_centre_anywhere", true)
+                val statusBarAnywhere = prefs.getBoolean("ios_status_bar_anywhere", false)
                 if (ccAnywhere && controlCentreHandle == null) createControlCentreHandle()
                 else if (!ccAnywhere) removeControlCentreHandle()
+                if (ncAnywhere && notificationCentreHandle == null) createNotificationCentreHandle()
+                else if (!ncAnywhere) removeNotificationCentreHandle()
+                if (statusBarAnywhere && globalStatusBarView == null) createGlobalStatusBar()
+                else if (!statusBarAnywhere) removeGlobalStatusBar()
+                else updateGlobalStatusBar(-1, null)
                 if (enabled && island == null) createIsland()
                 if (!enabled) { removeIslandView(); return }
                 applyLayoutSettings()
@@ -129,9 +154,11 @@ class WippixIslandOverlayService : AccessibilityService() {
         val filter = IntentFilter().apply {
             addAction(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
             addAction(ACTION_SETTINGS_UPDATED)
+            addAction(ACTION_LOCK_SCREEN)
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -149,6 +176,12 @@ class WippixIslandOverlayService : AccessibilityService() {
         if (prefs.getBoolean("control_centre_enabled", true) && prefs.getBoolean("control_centre_anywhere", true)) {
             createControlCentreHandle()
         }
+        if (prefs.getBoolean("lock_screen_enabled", true) && prefs.getBoolean("control_centre_anywhere", true)) {
+            createNotificationCentreHandle()
+        }
+        if (prefs.getBoolean("ios_status_bar_anywhere", false)) {
+            createGlobalStatusBar()
+        }
     }
 
     override fun onServiceConnected() {
@@ -160,6 +193,12 @@ class WippixIslandOverlayService : AccessibilityService() {
         }
         if (prefs.getBoolean("control_centre_enabled", true) && prefs.getBoolean("control_centre_anywhere", true) && controlCentreHandle == null) {
             createControlCentreHandle()
+        }
+        if (prefs.getBoolean("lock_screen_enabled", true) && prefs.getBoolean("control_centre_anywhere", true) && notificationCentreHandle == null) {
+            createNotificationCentreHandle()
+        }
+        if (prefs.getBoolean("ios_status_bar_anywhere", false) && globalStatusBarView == null) {
+            createGlobalStatusBar()
         }
     }
 
@@ -341,16 +380,42 @@ class WippixIslandOverlayService : AccessibilityService() {
                     .start()
             }
             .start()
+        var touchStartX = 0f
         var touchStartY = 0f
-        root.setOnTouchListener { _, event ->
+        root.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    touchStartX = event.rawX
                     touchStartY = event.rawY
+                    v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90L).start()
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(180L)
+                        .setInterpolator(PathInterpolator(0.22f, 1.35f, 0.36f, 1f)).start()
+                    val deltaX = event.rawX - touchStartX
                     val deltaY = event.rawY - touchStartY
-                    if (kotlin.math.abs(deltaY) > dp(24)) {
+                    val absX = kotlin.math.abs(deltaX)
+                    val absY = kotlin.math.abs(deltaY)
+                    if (absX > dp(28) && absX > absY) {
+                        // 1:1 Apple Dynamic Island horizontal swipe: skip music track or dismiss alert!
+                        if (mediaTitle.isNotBlank() && mediaPackage.isNotBlank()) {
+                            val mediaAction = if (deltaX < 0f) "next" else "previous"
+                            sendBroadcast(
+                                Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL)
+                                    .setPackage(packageName)
+                                    .putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage)
+                                    .putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, mediaAction)
+                            )
+                            val nudge = if (deltaX < 0f) -dp(12).toFloat() else dp(12).toFloat()
+                            v.animate().translationX(nudge).setDuration(90L).withEndAction {
+                                v.animate().translationX(0f).setDuration(220L)
+                                    .setInterpolator(PathInterpolator(0.22f, 1.25f, 0.36f, 1f)).start()
+                            }.start()
+                        } else {
+                            collapseIsland()
+                        }
+                    } else if (absY > dp(24)) {
                         if (deltaY < 0f) collapseIsland() else if (!expanded) expandIsland()
                     } else if (!expanded) {
                         if (currentTitle.isNotBlank() || chargingText.isNotBlank() || mediaTitle.isNotBlank()) expandIsland()
@@ -359,7 +424,10 @@ class WippixIslandOverlayService : AccessibilityService() {
                     }
                     true
                 }
-                MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).translationX(0f).setDuration(140L).start()
+                    true
+                }
                 else -> true
             }
         }
@@ -721,6 +789,8 @@ class WippixIslandOverlayService : AccessibilityService() {
         if (receiverRegistered) runCatching { unregisterReceiver(updates) }
         removeIslandView()
         removeControlCentreHandle()
+        removeNotificationCentreHandle()
+        removeGlobalStatusBar()
         super.onDestroy()
     }
 
@@ -761,7 +831,7 @@ class WippixIslandOverlayService : AccessibilityService() {
         }
         val handleParams = WindowManager.LayoutParams(
             dp(108),
-            dp(26),
+            dp(28),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -786,6 +856,173 @@ class WippixIslandOverlayService : AccessibilityService() {
         controlCentreHandle = null
     }
 
+    // Top-left edge pull-down in ANY app opens Wippix Lock Screen / Notification Centre!
+    private fun createNotificationCentreHandle() {
+        if (notificationCentreHandle != null) return
+        val swipeTriggerPx = dp(34).toFloat()
+        var startY = 0f
+        var triggered = false
+        val handle = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startY = event.rawY
+                        triggered = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!triggered && (event.rawY - startY) >= swipeTriggerPx) {
+                            triggered = true
+                            runCatching {
+                                val ncIntent = Intent(this@WippixIslandOverlayService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    putExtra("open_lock_screen", true)
+                                }
+                                startActivity(ncIntent)
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        triggered = false
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        val handleParams = WindowManager.LayoutParams(
+            dp(108),
+            dp(28),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        runCatching {
+            windowManager.addView(handle, handleParams)
+            notificationCentreHandle = handle
+        }
+    }
+
+    private fun removeNotificationCentreHandle() {
+        notificationCentreHandle?.let { v -> runCatching { windowManager.removeView(v) } }
+        notificationCentreHandle = null
+    }
+
+    // Global iOS Status Bar Overlay (time + auto-hiding Wi-Fi + green charging battery pill in EVERY app!)
+    private fun createGlobalStatusBar() {
+        if (globalStatusBarView != null) return
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(4), dp(18), dp(2))
+            setBackgroundColor(Color.argb(115, 6, 8, 14))
+        }
+        val timeTv = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            typeface = Typeface.create("sans-serif-semibold", Typeface.NORMAL)
+        }
+        val spacer = View(this)
+        val wifiTv = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            setPadding(0, 0, dp(6), 0)
+        }
+        val batTv = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 10.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(7), dp(1), dp(7), dp(1))
+        }
+        bar.addView(timeTv)
+        bar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(wifiTv)
+        bar.addView(batTv)
+
+        val barParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            dp(26),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        runCatching {
+            windowManager.addView(bar, barParams)
+            globalStatusBarView = bar
+            globalStatusTime = timeTv
+            globalStatusWifi = wifiTv
+            globalStatusBattery = batTv
+            updateGlobalStatusBar(-1, null)
+        }
+    }
+
+    private fun updateGlobalStatusBar(batteryPctArg: Int, chargingArg: Boolean?) {
+        val bar = globalStatusBarView ?: return
+        val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        val showPct = prefs.getBoolean("ios_show_battery_percentage", true)
+        globalStatusTime?.text = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val wifiOn = cm?.getNetworkCapabilities(cm.activeNetwork)
+            ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        globalStatusWifi?.visibility = if (wifiOn) View.VISIBLE else View.GONE
+        globalStatusWifi?.text = if (wifiOn) "Wi-Fi" else ""
+
+        val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+        val pct = if (batteryPctArg in 0..100) batteryPctArg
+            else bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 80
+        val charging = chargingArg ?: (bm?.isCharging == true)
+        val fillColor = when {
+            charging -> Color.rgb(52, 199, 89)
+            pct <= 20 -> Color.rgb(255, 59, 48)
+            else -> Color.argb(225, 255, 255, 255)
+        }
+        val pillBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(6).toFloat()
+            setColor(fillColor)
+        }
+        globalStatusBattery?.apply {
+            background = pillBg
+            setTextColor(if (charging || pct <= 20) Color.WHITE else Color.rgb(16, 18, 22))
+            text = when {
+                showPct && charging -> "⚡$pct"
+                showPct -> "$pct"
+                charging -> "⚡"
+                else -> "   "
+            }
+        }
+        bar.invalidate()
+    }
+
+    private fun removeGlobalStatusBar() {
+        globalStatusBarView?.let { v -> runCatching { windowManager.removeView(v) } }
+        globalStatusBarView = null
+        globalStatusTime = null
+        globalStatusWifi = null
+        globalStatusBattery = null
+    }
+
     private fun removeIslandView() {
         collapseRunnable?.let(handler::removeCallbacks)
         collapseRunnable = null
@@ -799,6 +1036,7 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     companion object {
         const val ACTION_SETTINGS_UPDATED = "com.wippix.launcher.ISLAND_SETTINGS_UPDATED"
+        const val ACTION_LOCK_SCREEN = "com.wippix.launcher.GLOBAL_LOCK_SCREEN"
         const val PRESET_IPHONE_18_PRO = "iphone_18_pro"
         const val PRESET_IPHONE_CLASSIC = "iphone_classic"
         const val PRESET_IPHONE_13_NOTCH = "iphone_13_notch"

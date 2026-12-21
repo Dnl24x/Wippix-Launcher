@@ -96,6 +96,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -3040,6 +3041,15 @@ private fun IOSHomeScreen(
                         if (!currentEditing) {
                             WippixHaptics.longPress(view)
                             editing = true
+                        }
+                    },
+                    onDoubleTap = {
+                        if (!currentEditing && gridPrefs.getBoolean("double_tap_lock_enabled", true)) {
+                            WippixHaptics.tap(view)
+                            context.sendBroadcast(
+                                Intent(WippixIslandOverlayService.ACTION_LOCK_SCREEN)
+                                    .setPackage(context.packageName)
+                            )
                         }
                     },
                     onTap = {
@@ -8242,6 +8252,56 @@ private fun SettingsScreen(
                                     }
                                 }
                             }
+                            Text("GESTURES", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            var doubleTapLockEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("double_tap_lock_enabled", true)) }
+                            IOSSettingsGroup {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Double-Tap Home to Lock", color = settingsPrimary, fontSize = 15.sp)
+                                        Text("Double-tap empty Home space to lock screen (uses Accessibility)", color = settingsSecondary, fontSize = 11.sp)
+                                    }
+                                    IOSSettingsSwitch(checked = doubleTapLockEnabled, onCheckedChange = { enabled ->
+                                        doubleTapLockEnabled = enabled
+                                        settingsPrefs.edit().putBoolean("double_tap_lock_enabled", enabled).apply()
+                                    })
+                                }
+                            }
+                            val installedPacks = remember { WippixIconPackManager.listInstalledPacks(context) }
+                            var activePackPkg by remember { mutableStateOf(settingsPrefs.getString("active_icon_pack_pkg", "").orEmpty()) }
+                            Text("3RD-PARTY ICON PACKS", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            IOSSettingsGroup {
+                                if (installedPacks.isEmpty()) {
+                                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("No Play Store Icon Packs Detected", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text("Install any ADW or Nova compatible icon pack from Google Play and it will appear here automatically.", color = settingsSecondary, fontSize = 12.sp)
+                                    }
+                                } else {
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable {
+                                            activePackPkg = ""
+                                            settingsPrefs.edit().putString("active_icon_pack_pkg", "").apply()
+                                        }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Wippix Built-in Sharp Icons (Default)", color = settingsPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                        if (activePackPkg.isBlank()) Icon(Icons.Default.Check, null, tint = Color(0xFF007AFF), modifier = Modifier.size(18.dp))
+                                    }
+                                    installedPacks.forEach { pack ->
+                                        Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                        Row(
+                                            Modifier.fillMaxWidth().clickable {
+                                                activePackPkg = pack.packageName
+                                                settingsPrefs.edit().putString("active_icon_pack_pkg", pack.packageName).apply()
+                                                Toast.makeText(context, "Selected icon pack: ${pack.label}", Toast.LENGTH_SHORT).show()
+                                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(pack.label, color = settingsPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                            if (activePackPkg == pack.packageName) Icon(Icons.Default.Check, null, tint = Color(0xFF007AFF), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
                             Text("BACKUP & RESTORE LAYOUT", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
                             IOSSettingsGroup {
                                 IOS27NavRow(Icons.Default.ContentCopy, Color(0xFF0A84FF), "Export Layout Backup", "Copy JSON", showDivider = true) {
@@ -8300,6 +8360,11 @@ private fun SettingsScreen(
                     }
 
                     "lock_screen" -> {
+                        var lockPinEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("lock_pin_enabled", false)) }
+                        var lockFpEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("lock_fingerprint_enabled", false)) }
+                        var lockPinValue by remember { mutableStateOf(settingsPrefs.getString("lock_pin_code", "0000").orEmpty().ifBlank { "0000" }) }
+                        var editingPin by remember { mutableStateOf(false) }
+                        var pinDraft by remember { mutableStateOf(lockPinValue) }
                         Column(
                             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
@@ -8307,6 +8372,25 @@ private fun SettingsScreen(
                         ) {
                             IOS27SubHeader("Lock Screen") { subPage = null }
                             IOS27HeroCard(Icons.Default.Lock, Color(0xFFFF2D55), "Lock Screen", "Touch and hold anywhere on the Wippix Lock Screen to enter Apple's card switcher carousel.")
+                            // Slight security note: secondary lock screen only
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0x22FF9F0A))
+                                    .border(0.8.dp, Color(0x55FF9F0A), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(Icons.Default.Info, null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(18.dp).padding(top = 1.dp))
+                                Text(
+                                    "Note: Use Wippix Lock Screen as a secondary style layer only — do not disable Android's main system lock screen, as launcher lock screens are not a secure replacement.",
+                                    color = settingsPrimary,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
                             IOSSettingsGroup {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Enable Lock Screen", color = settingsPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -8321,6 +8405,74 @@ private fun SettingsScreen(
                                     IOSSettingsSwitch(checked = lockOnUnlock, onCheckedChange = { enabled ->
                                         lockOnUnlock = enabled
                                         settingsPrefs.edit().putBoolean("lock_screen_on_unlock", enabled).apply()
+                                    })
+                                }
+                            }
+                            Text("PASSCODE & BIOMETRICS (SECONDARY)", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            IOSSettingsGroup {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Require 4-Digit PIN", color = settingsPrimary, fontSize = 15.sp)
+                                        Text("iOS Liquid Glass passcode keypad on swipe up", color = settingsSecondary, fontSize = 11.sp)
+                                    }
+                                    IOSSettingsSwitch(checked = lockPinEnabled, onCheckedChange = { enabled ->
+                                        lockPinEnabled = enabled
+                                        settingsPrefs.edit().putBoolean("lock_pin_enabled", enabled).apply()
+                                    })
+                                }
+                                if (lockPinEnabled) {
+                                    Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                    if (editingPin) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            BasicTextField(
+                                                value = pinDraft,
+                                                onValueChange = { pinDraft = it.filter(Char::isDigit).take(4) },
+                                                modifier = Modifier.weight(1f),
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = settingsPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp),
+                                                cursorBrush = SolidColor(Color(0xFF007AFF)),
+                                                decorationBox = { inner ->
+                                                    if (pinDraft.isEmpty()) Text("Enter 4 digits", color = settingsSecondary, fontSize = 14.sp)
+                                                    inner()
+                                                }
+                                            )
+                                            Box(
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF007AFF))
+                                                    .clickable {
+                                                        val finalPin = pinDraft.padEnd(4, '0').take(4)
+                                                        lockPinValue = finalPin
+                                                        pinDraft = finalPin
+                                                        settingsPrefs.edit().putString("lock_pin_code", finalPin).apply()
+                                                        editingPin = false
+                                                        Toast.makeText(context, "Lock Screen PIN saved", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Save", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    } else {
+                                        IOS27NavRow(Icons.Default.Pin, Color(0xFF5856D6), "Set / Change 4-Digit PIN", "••••", showDivider = false) {
+                                            pinDraft = ""
+                                            editingPin = true
+                                        }
+                                    }
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Unlock with Fingerprint", color = settingsPrimary, fontSize = 15.sp)
+                                        Text("Prompt device biometrics on Wippix Lock Screen", color = settingsSecondary, fontSize = 11.sp)
+                                    }
+                                    IOSSettingsSwitch(checked = lockFpEnabled, onCheckedChange = { enabled ->
+                                        lockFpEnabled = enabled
+                                        settingsPrefs.edit().putBoolean("lock_fingerprint_enabled", enabled).apply()
                                     })
                                 }
                             }
@@ -8340,17 +8492,36 @@ private fun SettingsScreen(
                         val sbContext = LocalContext.current
                         val sbPrefs = remember(sbContext) { sbContext.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
                         var batteryPctToggle by remember { mutableStateOf(sbPrefs.getBoolean("ios_show_battery_percentage", true)) }
+                        var statusBarAnywhere by remember { mutableStateOf(sbPrefs.getBoolean("ios_status_bar_anywhere", false)) }
                         Column(
                             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             IOS27SubHeader("Status Bar") { subPage = null }
-                            IOS27HeroCard(Icons.Default.SignalCellularAlt, Color(0xFF34C759), "iOS 27 Status Bar", "Replaces Android's status bar on your Home Screen with clean iOS typography, signal bars, auto-hiding Wi-Fi, and green charging battery.")
+                            IOS27HeroCard(Icons.Default.SignalCellularAlt, Color(0xFF34C759), "iOS 27 Status Bar", "Replaces Android's status bar on your Home Screen (and optionally in every app via Overlay) with iOS time, auto-hiding Wi-Fi, and green charging battery.")
                             IOSSettingsGroup {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("iOS-Style Home Status Bar", color = settingsPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
                                     IOSSettingsSwitch(checked = iosStatusBarEnabled, onCheckedChange = onIosStatusBarEnabledChanged)
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(settingsSecondary.copy(alpha = 0.22f)))
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Show in Every App (Overlay)", color = settingsPrimary, fontSize = 15.sp)
+                                        Text("Overlay Wippix battery, Wi-Fi & time above all apps", color = settingsSecondary, fontSize = 11.sp)
+                                    }
+                                    IOSSettingsSwitch(
+                                        checked = statusBarAnywhere,
+                                        onCheckedChange = { enabled ->
+                                            statusBarAnywhere = enabled
+                                            sbPrefs.edit().putBoolean("ios_status_bar_anywhere", enabled).apply()
+                                            sbContext.sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(sbContext.packageName))
+                                            if (enabled && !accessibilityAccessEnabled) {
+                                                runCatching { sbContext.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                            }
+                                        }
+                                    )
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(settingsSecondary.copy(alpha = 0.22f)))
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -8363,8 +8534,16 @@ private fun SettingsScreen(
                                         onCheckedChange = { enabled ->
                                             batteryPctToggle = enabled
                                             sbPrefs.edit().putBoolean("ios_show_battery_percentage", enabled).apply()
+                                            sbContext.sendBroadcast(Intent(WippixIslandOverlayService.ACTION_SETTINGS_UPDATED).setPackage(sbContext.packageName))
                                         }
                                     )
+                                }
+                            }
+                            if (!accessibilityAccessEnabled) {
+                                IOSSettingsGroup {
+                                    IOS27NavRow(Icons.Default.Layers, Color(0xFFFF9F0A), "Enable Overlay Permission", "Required for in-app Status Bar") {
+                                        runCatching { sbContext.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                    }
                                 }
                             }
                         }
@@ -8792,6 +8971,38 @@ private fun NotificationCentreScreen(
     // Long-press anywhere on the Lock Screen to zoom out into Apple's classic card carousel
     // with swipeable Lock Screen faces, Focus link pill, Customize pill, and blue + Wallpaper button!
     var lockDragY by remember { mutableFloatStateOf(0f) }
+    var showPinPrompt by remember { mutableStateOf(false) }
+    val lockPinEnabled = remember { lockPrefs.getBoolean("lock_pin_enabled", false) }
+    val lockFpEnabled = remember { lockPrefs.getBoolean("lock_fingerprint_enabled", false) }
+    val lockPinCode = remember { lockPrefs.getString("lock_pin_code", "0000").orEmpty().ifBlank { "0000" } }
+
+    fun triggerLockBiometric() {
+        val activity = context as? android.app.Activity ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                val builder = android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                    .setTitle("Unlock Wippix")
+                    .setSubtitle("Touch the fingerprint sensor")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    @Suppress("DEPRECATION")
+                    builder.setDeviceCredentialAllowed(true)
+                } else {
+                    builder.setNegativeButton("Use PIN", activity.mainExecutor) { _, _ -> }
+                }
+                builder.build().authenticate(
+                    android.os.CancellationSignal(),
+                    activity.mainExecutor,
+                    object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                            showPinPrompt = false
+                            onBack()
+                        }
+                    }
+                )
+            }
+        }
+    }
+
     val animatedLockDragY by androidx.compose.animation.core.animateFloatAsState(
         targetValue = lockDragY,
         animationSpec = WippixSprings.sheet(),
@@ -8803,7 +9014,7 @@ private fun NotificationCentreScreen(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                if (!switcherMode && animatedLockDragY < 0f) {
+                if (!switcherMode && !showPinPrompt && animatedLockDragY < 0f) {
                     translationY = animatedLockDragY * 0.55f
                     val p = (-animatedLockDragY / 620f).coerceIn(0f, 1f)
                     alpha = 1f - p * 0.45f
@@ -8811,18 +9022,18 @@ private fun NotificationCentreScreen(
                     scaleY = 1f - p * 0.03f
                 }
             }
-            .pointerInput(switcherMode) {
+            .pointerInput(switcherMode, showPinPrompt) {
                 detectTapGestures(
                     onLongPress = {
-                        if (!switcherMode) {
+                        if (!switcherMode && !showPinPrompt) {
                             WippixHaptics.longPress(view)
                             switcherMode = true
                         }
                     }
                 )
             }
-            .pointerInput(onBack, switcherMode) {
-                if (!switcherMode) {
+            .pointerInput(onBack, switcherMode, showPinPrompt, lockPinEnabled, lockFpEnabled) {
+                if (!switcherMode && !showPinPrompt) {
                     detectVerticalDragGestures(
                         onVerticalDrag = { change, amount ->
                             lockDragY = (lockDragY + amount).coerceAtMost(0f)
@@ -8832,7 +9043,13 @@ private fun NotificationCentreScreen(
                             if (lockDragY < -64.dp.toPx()) {
                                 WippixHaptics.confirm(view)
                                 lockDragY = 0f
-                                onBack()
+                                if (lockPinEnabled) {
+                                    showPinPrompt = true
+                                } else if (lockFpEnabled) {
+                                    triggerLockBiometric()
+                                } else {
+                                    onBack()
+                                }
                             } else {
                                 lockDragY = 0f
                             }
@@ -9550,53 +9767,15 @@ private fun NotificationCentreScreen(
                 }
             }
 
-            // Floating iOS 26/27 Liquid Glass Now Playing Media Card above Flashlight & Camera (Image 1!)
+            // Floating iOS 26/27 Liquid Glass Now Playing Media Card with live waveform
             if (mediaTitle.isNotBlank() || mediaPlaying) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(Color(0x52141824))
-                        .border(0.9.dp, Color(0x55FFFFFF), RoundedCornerShape(26.dp))
-                        .clickable { if (mediaPackage.isNotBlank()) onOpenApp(mediaPackage) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(
-                                Modifier.size(44.dp).clip(RoundedCornerShape(11.dp))
-                                    .background(Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF7C3AED)))),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(mediaTitle.ifBlank { "Now Playing" }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(mediaArtist.ifBlank { "Audio" }, color = Color(0xCCFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(Icons.Default.GraphicEq, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(20.dp))
-                        }
-                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x38FFFFFF))) {
-                            Box(Modifier.fillMaxWidth(0.38f).fillMaxHeight().clip(CircleShape).background(Color(0xEEFFFFFF)))
-                        }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.FastRewind, "Previous", tint = Color.White, modifier = Modifier.size(28.dp).clickable {
-                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "previous"))
-                            })
-                            Icon(if (mediaPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(34.dp).clickable {
-                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "play_pause"))
-                            })
-                            Icon(Icons.Default.FastForward, "Next", tint = Color.White, modifier = Modifier.size(28.dp).clickable {
-                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_MEDIA_CONTROL).setPackage(context.packageName).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, mediaPackage).putExtra(WippixNotificationListenerService.EXTRA_MEDIA_ACTION, "next"))
-                            })
-                        }
-                    }
-                }
+                LockScreenNowPlayingCard(
+                    title = mediaTitle.ifBlank { "Now Playing" },
+                    artist = mediaArtist.ifBlank { "Audio" },
+                    mediaPackage = mediaPackage,
+                    playing = mediaPlaying,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
             }
 
             // Bottom Lock Screen Flashlight (left) & Camera (right) circular Liquid Glass buttons (Image 4 right!)
@@ -9625,11 +9804,19 @@ private fun NotificationCentreScreen(
                     }
                 }
                 Text(
-                    "Swipe up to unlock",
+                    if (lockPinEnabled || lockFpEnabled) "Swipe up or tap to unlock" else "Swipe up to unlock",
                     color = Color(0xB8FFFFFF),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable(onClick = onBack).padding(8.dp)
+                    modifier = Modifier.clickable {
+                        if (lockPinEnabled) {
+                            showPinPrompt = true
+                        } else if (lockFpEnabled) {
+                            triggerLockBiometric()
+                        } else {
+                            onBack()
+                        }
+                    }.padding(8.dp)
                 )
                 LiquidGlassPanel(
                     modifier = Modifier.size(52.dp).clickable {
@@ -9656,6 +9843,24 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
+        }
+
+        // Secondary iOS 27 Liquid Glass 4-Digit PIN & Fingerprint Passcode Overlay
+        AnimatedVisibility(
+            visible = showPinPrompt,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 1.06f, animationSpec = WippixSprings.sheet()),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(140))
+        ) {
+            LockScreenPinOverlay(
+                expectedPin = lockPinCode,
+                fingerprintEnabled = lockFpEnabled,
+                onRequestFingerprint = { triggerLockBiometric() },
+                onUnlocked = {
+                    showPinPrompt = false
+                    onBack()
+                },
+                onCancel = { showPinPrompt = false }
+            )
         }
     }
 }
@@ -9852,24 +10057,83 @@ private fun ControlCentreScreen(
     }
 
     val ccView = LocalView.current
+    val ccScope = rememberCoroutineScope()
+    val ccScrollState = rememberScrollState()
+    val ccOverscroll = remember { Animatable(0f) }
     var showExpandedConnectivity by remember { mutableStateOf(false) }
     var showExpandedMedia by remember { mutableStateOf(false) }
     var showExpandedFocus by remember { mutableStateOf(false) }
     var selectedFocusMode by remember { mutableStateOf("Do Not Disturb") }
 
+    val ccNestedScroll = remember(onBack) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
+            ): Offset {
+                val cur = ccOverscroll.value
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput &&
+                    cur != 0f && ((cur > 0f && available.y < 0f) || (cur < 0f && available.y > 0f))
+                ) {
+                    val next = if (cur > 0f) (cur + available.y).coerceAtLeast(0f) else (cur + available.y).coerceAtMost(0f)
+                    ccScope.launch { ccOverscroll.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
+            ): Offset {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y != 0f) {
+                    val resisted = available.y * 0.55f
+                    val next = (ccOverscroll.value + resisted).coerceIn(-380f, 320f)
+                    ccScope.launch { ccOverscroll.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                val cur = ccOverscroll.value
+                val atBottom = ccScrollState.value >= (ccScrollState.maxValue - 4).coerceAtLeast(0)
+                if (cur < -95f || (atBottom && available.y < -1100f && cur < -20f)) {
+                    WippixHaptics.tap(ccView)
+                    onBack()
+                    return available
+                }
+                if (cur != 0f) {
+                    ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                    return available
+                }
+                return androidx.compose.ui.unit.Velocity.Zero
+            }
+
+            override suspend fun onPostFling(
+                consumed: androidx.compose.ui.unit.Velocity,
+                available: androidx.compose.ui.unit.Velocity
+            ): androidx.compose.ui.unit.Velocity {
+                if (ccOverscroll.value < -95f) {
+                    WippixHaptics.tap(ccView)
+                    onBack()
+                } else if (ccOverscroll.value != 0f) {
+                    ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                }
+                return androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
+    }
+
     // Exact iOS 27 Control Center layout matching official reference (Image 3 left)
+    val overVal = ccOverscroll.value
+    val stretchMag = (kotlin.math.abs(overVal) / 260f).coerceIn(0f, 1f)
+    val dismissFade = if (overVal < 0f) (1f - ((-overVal) / 340f).coerceIn(0f, 0.55f)) else 1f
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0x7806080E))
-            .pointerInput(onBack) {
-                var distance = 0f
-                detectVerticalDragGestures(
-                    onVerticalDrag = { change, amount -> distance += amount; change.consume() },
-                    onDragEnd = { if (distance < -56.dp.toPx()) onBack(); distance = 0f },
-                    onDragCancel = { distance = 0f }
-                )
-            }
+            .background(Color(0x7806080E).copy(alpha = 0.47f * dismissFade))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -9880,8 +10144,19 @@ private fun ControlCentreScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 28.dp, top = 16.dp, bottom = 14.dp),
+                .nestedScroll(ccNestedScroll)
+                .graphicsLayer {
+                    scaleY = 1f + stretchMag * 0.068f
+                    scaleX = 1f - stretchMag * 0.022f
+                    translationY = overVal * 0.28f
+                    alpha = dismissFade
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                        0.5f,
+                        if (overVal >= 0f) 0f else 1f
+                    )
+                }
+                .verticalScroll(ccScrollState)
+                .padding(start = 20.dp, end = 28.dp, top = 16.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Top bar: + (left) and Power/Close (right)
@@ -10410,6 +10685,47 @@ private fun ControlCentreScreen(
             Icon(Icons.Default.MusicNote, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(11.dp))
             Icon(Icons.Default.Home, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(11.dp))
             Icon(Icons.Default.Wifi, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(11.dp))
+        }
+
+        // Bottom iOS swipe-up pill — guarantees instant swipe-up close from anywhere at bottom edge
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .fillMaxWidth()
+                .height(44.dp)
+                .pointerInput(onBack) {
+                    var dragY = 0f
+                    detectVerticalDragGestures(
+                        onVerticalDrag = { change, amount ->
+                            dragY += amount
+                            ccScope.launch { ccOverscroll.snapTo((ccOverscroll.value + amount * 0.7f).coerceIn(-380f, 120f)) }
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            if (dragY < -44.dp.toPx()) {
+                                WippixHaptics.tap(ccView)
+                                onBack()
+                            } else {
+                                ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                            }
+                            dragY = 0f
+                        },
+                        onDragCancel = {
+                            dragY = 0f
+                            ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .width(124.dp)
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x99FFFFFF))
+            )
         }
 
         // iOS 27 Long-Press / Tap Expanded Connectivity Liquid Glass Sheet (stays inside Control Centre!)
@@ -12021,6 +12337,138 @@ private fun AppLibrary(
                             )
                         }
                     }
+
+                    // iOS 27 Biometric-Protected Hidden Apps Vault pod
+                    item(key = "hidden-vault-pod", contentType = "app-library-pod") {
+                        var showHiddenVault by remember { mutableStateOf(false) }
+                        val hiddenPkgs = remember(showHiddenVault) {
+                            prefs.getString("home_hidden_apps", "").orEmpty()
+                                .split("|").filter { it.isNotBlank() }.toSet()
+                        }
+                        val hiddenAppsList = remember(apps, hiddenPkgs) {
+                            apps.filter { it.packageName in hiddenPkgs }
+                        }
+                        fun unlockVault() {
+                            val act = context as? android.app.Activity
+                            if (act != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                runCatching {
+                                    val b = android.hardware.biometrics.BiometricPrompt.Builder(act)
+                                        .setTitle("Hidden Apps")
+                                        .setSubtitle("Verify fingerprint to view hidden apps")
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        @Suppress("DEPRECATION")
+                                        b.setDeviceCredentialAllowed(true)
+                                    } else {
+                                        b.setNegativeButton("Cancel", act.mainExecutor) { _, _ -> }
+                                    }
+                                    b.build().authenticate(
+                                        android.os.CancellationSignal(),
+                                        act.mainExecutor,
+                                        object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                                            override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                                                showHiddenVault = true
+                                            }
+                                        }
+                                    )
+                                }.onFailure { showHiddenVault = true }
+                            } else {
+                                showHiddenVault = true
+                            }
+                        }
+                        val podShape = RoundedCornerShape(28.dp)
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(podShape)
+                                    .clickable { unlockVault() }
+                            ) {
+                                LiquidGlassPanel(
+                                    modifier = Modifier.fillMaxSize(),
+                                    shape = podShape,
+                                    dockStyle = true,
+                                    cornerRadiusDp = 28f,
+                                    frostStrength = 0.30f,
+                                    refractionStrength = 1.2f
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxSize().padding(14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.VisibilityOff,
+                                            contentDescription = "Hidden Apps",
+                                            tint = Color(0xCCFFFFFF),
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            if (hiddenAppsList.isEmpty()) "Locked" else "${hiddenAppsList.size} hidden",
+                                            color = Color(0xAAFFFFFF),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                "Hidden",
+                                color = libraryPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 3f)),
+                                modifier = Modifier.clickable { unlockVault() }
+                            )
+                        }
+                        if (showHiddenVault) {
+                            Dialog(onDismissRequest = { showHiddenVault = false }) {
+                                LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(26.dp), dockStyle = true) {
+                                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Hidden Apps Vault", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                            IOSCircleButton(Icons.Default.Close, "Close") { showHiddenVault = false }
+                                        }
+                                        if (hiddenAppsList.isEmpty()) {
+                                            Text("No hidden apps yet. Long-press any app on the Home Screen and choose Hide from Home.", color = Color(0xBBFFFFFF), fontSize = 13.sp)
+                                        } else {
+                                            hiddenAppsList.forEach { app ->
+                                                Row(
+                                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
+                                                        showHiddenVault = false
+                                                        launchApp(app.packageName)
+                                                    }.padding(vertical = 6.dp, horizontal = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    WippixIconFinish(app.icon, app.label, 40.dp, 9.dp)
+                                                    Text(app.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                                    Text(
+                                                        "Unhide",
+                                                        color = Color(0xFF64D2FF),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.clickable {
+                                                            val next = hiddenPkgs - app.packageName
+                                                            prefs.edit().putString("home_hidden_apps", next.joinToString("|")).apply()
+                                                            showHiddenVault = false
+                                                        }.padding(6.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else if (visibleApps.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -12534,6 +12982,9 @@ private fun IOSTodayViewPage(onOpenSpotlight: () -> Unit) {
             .padding(top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Native Wippix Liquid Glass Live Analog Clock + Battery/Weather Widgets
+        WippixNativeGlassWidgetsRow(Modifier.fillMaxWidth())
+
         // 1. Wide 4-ring Batteries Liquid Glass Widget (matches top of 10.jpg!)
         LiquidGlassPanel(
             modifier = Modifier.fillMaxWidth().height(132.dp),
