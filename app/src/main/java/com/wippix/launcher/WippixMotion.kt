@@ -177,9 +177,9 @@ internal val LocalWippixTilt = staticCompositionLocalOf<State<Offset>> {
 internal val LocalWippixLiteMode = compositionLocalOf { false }
 
 /**
- * Silky 60fps iPhone-style device tilt state:
- * - Automatically paused when Lite Mode is enabled or activity is paused
- * - Uses SENSOR_DELAY_GAME (~50-60Hz) with smooth exponential filtering and 16ms cadence
+ * Buttery 120fps iPhone Perspective Zoom device tilt state:
+ * - Reads SENSOR_DELAY_GAME gravity/accelerometer into lightweight volatile targets
+ * - Chases targets every display VSync via withFrameNanos exponential damping (zero sensor step jitter!)
  * - Read only inside graphicsLayer / Canvas draw scopes (ZERO Compose recompositions!).
  */
 @Composable
@@ -189,9 +189,12 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
     val liteMode = LocalWippixLiteMode.current
     val active = enabled && !liteMode
     val tiltState = remember { mutableStateOf(Offset.Zero) }
+    val targetRef = remember { floatArrayOf(0f, 0f) }
 
     DisposableEffect(context, lifecycleOwner, active) {
         if (!active) {
+            targetRef[0] = 0f
+            targetRef[1] = 0f
             tiltState.value = Offset.Zero
             return@DisposableEffect onDispose {}
         }
@@ -204,25 +207,23 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
             return@DisposableEffect onDispose {}
         }
 
-        var smoothX = 0f
-        var smoothY = 0f
-        var lastEmitMs = 0L
+        var baselineX: Float? = null
+        var baselineY: Float? = null
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val now = SystemClock.uptimeMillis()
-                if (now - lastEmitMs < 16L) return // Silky 60fps draw-phase updates
-
-                val rawX = (event.values[0] / 9.81f).coerceIn(-1f, 1f)
-                val rawY = (event.values[1] / 9.81f).coerceIn(-1f, 1f)
-                smoothX += (rawX - smoothX) * 0.18f
-                smoothY += (rawY - smoothY) * 0.18f
-
-                val prev = tiltState.value
-                if (abs(smoothX - prev.x) > 0.0025f || abs(smoothY - prev.y) > 0.0025f) {
-                    lastEmitMs = now
-                    tiltState.value = Offset(smoothX, smoothY)
+                val gx = (event.values[0] / 9.81f).coerceIn(-1f, 1f)
+                val gy = (event.values[1] / 9.81f).coerceIn(-1f, 1f)
+                if (baselineX == null) {
+                    baselineX = gx
+                    baselineY = gy
+                } else {
+                    // Gently adapt resting angle so natural holding posture stays centered
+                    baselineX = baselineX!! + (gx - baselineX!!) * 0.004f
+                    baselineY = baselineY!! + (gy - baselineY!!) * 0.004f
                 }
+                targetRef[0] = ((gx - (baselineX ?: 0f)) * 1.65f).coerceIn(-1f, 1f)
+                targetRef[1] = ((gy - (baselineY ?: 0f)) * 1.65f).coerceIn(-1f, 1f)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -252,6 +253,28 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             unregister()
+        }
+    }
+
+    // 120fps VSync-locked damped chase — eliminates all sensor quantization & stutter!
+    androidx.compose.runtime.LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        var curX = 0f
+        var curY = 0f
+        var lastNanos = androidx.compose.runtime.withFrameNanos { it }
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = now
+                val alpha = 1f - kotlin.math.exp(-10.5f * dt)
+                val nextX = curX + (targetRef[0] - curX) * alpha
+                val nextY = curY + (targetRef[1] - curY) * alpha
+                if (abs(nextX - curX) > 0.0005f || abs(nextY - curY) > 0.0005f) {
+                    curX = nextX
+                    curY = nextY
+                    tiltState.value = Offset(curX, curY)
+                }
+            }
         }
     }
 

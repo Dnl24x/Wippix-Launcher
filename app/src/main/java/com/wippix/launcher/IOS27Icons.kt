@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -400,14 +401,18 @@ private fun RenderIOS27SourceIcon(
     alpha: Float = 1f
 ) {
     when {
-        bundledRes != null -> Image(
-            painter = painterResource(bundledRes),
-            contentDescription = label,
-            modifier = imgModifier,
-            contentScale = ContentScale.Crop,
-            colorFilter = colorFilter,
-            alpha = alpha
-        )
+        bundledRes != null -> {
+            val resBitmap = androidx.compose.ui.graphics.ImageBitmap.imageResource(id = bundledRes)
+            Image(
+                bitmap = resBitmap,
+                contentDescription = label,
+                modifier = imgModifier,
+                contentScale = ContentScale.Crop,
+                colorFilter = colorFilter,
+                alpha = alpha,
+                filterQuality = FilterQuality.High
+            )
+        }
         coreIcon != null && colorFilter == null -> IOS27CoreIconArtwork(
             coreIcon = coreIcon,
             dark = isDarkGlass,

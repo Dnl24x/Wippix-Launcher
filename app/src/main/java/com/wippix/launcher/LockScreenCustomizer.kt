@@ -110,9 +110,9 @@ internal fun LockScreenCustomizer(
     val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
 
     var fontStyle by remember { mutableStateOf(prefs.getString("lock_clock_style", "Classic").orEmpty().ifBlank { "Classic" }) }
-    var stretchY by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_height", 2.05f).coerceIn(1.0f, 2.55f)) }
-    var weightFraction by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_weight", 0.42f).coerceIn(0f, 1f)) }
-    var opacity by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_opacity", 0.72f).coerceIn(0.18f, 1.0f)) }
+    var stretchY by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_height", 1.08f).coerceIn(1.0f, 2.35f)) }
+    var weightFraction by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_weight", 0.62f).coerceIn(0f, 1f)) }
+    var opacity by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_opacity", 0.84f).coerceIn(0.18f, 1.0f)) }
     var isGlass by remember { mutableStateOf(prefs.getBoolean("lock_clock_glass", true)) }
     var colorArgb by remember { mutableIntStateOf(prefs.getInt("lock_clock_color_argb", Color(0xFFFFFFFF).toArgb())) }
 

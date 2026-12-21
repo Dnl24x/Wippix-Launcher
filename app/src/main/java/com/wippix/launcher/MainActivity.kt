@@ -1845,12 +1845,12 @@ private fun WippixLauncher(
                     .graphicsLayer {
                         val tilt = tiltState.value
                         val useParallax = parallaxEnabled && !reduceMotionSetting && !liteModeSetting
-                        val depthScale = (if (useParallax) 1.12f else 1.04f) + effectiveDepth * 0.05f
+                        val depthScale = (if (useParallax) 1.15f else 1.04f) + effectiveDepth * 0.05f
                         scaleX = depthScale
                         scaleY = depthScale
                         translationX = (-wallpaperParallaxPages * 18.dp.toPx()).coerceIn(-48.dp.toPx(), 48.dp.toPx()) +
-                            (if (useParallax) tilt.x * 28.dp.toPx() * parallaxStrength else 0f)
-                        translationY = if (useParallax) tilt.y * 20.dp.toPx() * parallaxStrength else 0f
+                            (if (useParallax) tilt.x * 34.dp.toPx() * parallaxStrength else 0f)
+                        translationY = if (useParallax) tilt.y * 26.dp.toPx() * parallaxStrength else 0f
                     },
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
             )
@@ -1862,9 +1862,14 @@ private fun WippixLauncher(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val depthScale = 1.10f + effectiveDepth * 0.05f
+                            val tilt = tiltState.value
+                            val useParallax = parallaxEnabled && !reduceMotionSetting && !liteModeSetting
+                            val depthScale = (if (useParallax) 1.15f else 1.04f) + effectiveDepth * 0.05f
                             scaleX = depthScale
                             scaleY = depthScale
+                            translationX = (-wallpaperParallaxPages * 18.dp.toPx()).coerceIn(-48.dp.toPx(), 48.dp.toPx()) +
+                                (if (useParallax) tilt.x * 34.dp.toPx() * parallaxStrength else 0f)
+                            translationY = if (useParallax) tilt.y * 26.dp.toPx() * parallaxStrength else 0f
                             alpha = effectiveDepth.coerceIn(0f, 1f)
                         },
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop
@@ -2658,7 +2663,16 @@ private fun IOSHomeScreen(
     fun finishDockAppMove(packageName: String, delta: Offset) {
         val source = appBounds["dock:$packageName"] ?: return
         val dropPoint = source.center + delta
-        if (dockBounds.contains(dropPoint)) {
+        val draggedOutOfDock = delta.y < -96f ||
+            (dockBounds != androidx.compose.ui.geometry.Rect.Zero && !dockBounds.inflate(32f).contains(dropPoint)) ||
+            (homeGridBounds != androidx.compose.ui.geometry.Rect.Zero && homeGridBounds.contains(dropPoint))
+        if (draggedOutOfDock) {
+            WippixHaptics.confirm(view)
+            val updatedPages = effectivePageAssignments.toMutableMap()
+            updatedPages[packageName] = page
+            onHomePageAssignmentsChanged(updatedPages)
+            onDockPackagesChanged(dockPackages.filterNot { it == packageName })
+        } else if (dockBounds.contains(dropPoint)) {
             val targetPackage = appBounds.entries.firstOrNull {
                 it.key.startsWith("dock:") && it.key != "dock:$packageName" && it.value.contains(dropPoint)
             }?.key?.removePrefix("dock:")
@@ -2672,9 +2686,6 @@ private fun IOSHomeScreen(
                 WippixHaptics.confirm(view)
                 onDockPackagesChanged(reordered.take(4))
             }
-        } else if (homeGridBounds.contains(dropPoint)) {
-            WippixHaptics.confirm(view)
-            onDockPackagesChanged(dockPackages.filterNot { it == packageName })
         }
     }
 
@@ -3264,10 +3275,9 @@ private fun IOSHomeScreen(
                 Modifier
                     .fillMaxWidth()
                     .height(90.dp)
-                    .graphicsLayer { alpha = dockOpacity }
             ) {
                 LiquidGlassPanel(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = dockOpacity },
                     shape = RoundedCornerShape(36.dp),
                     dockStyle = true,
                     cornerRadiusDp = 36f,
@@ -3275,68 +3285,67 @@ private fun IOSHomeScreen(
                     tintAlphaOverride = 0.06f,
                     frostStrength = 0.16f,
                     refractionStrength = 1.42f
+                ) {}
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (dockApps.isEmpty()) {
-                            Text(
-                                "Drag any app here",
-                                color = Color(0xAAFFFFFF),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        } else {
-                            dockApps.forEach { app ->
-                                Box(Modifier.wrapContentSize()) {
-                                    IOSDockApp(
+                    if (dockApps.isEmpty()) {
+                        Text(
+                            "Slide any app here (up to 4)",
+                            color = Color(0xAAFFFFFF),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    } else {
+                        dockApps.forEach { app ->
+                            Box(Modifier.wrapContentSize()) {
+                                IOSDockApp(
+                                    app = app,
+                                    onLaunch = { pkg -> onLaunch(pkg, appBounds["dock:$pkg"]) },
+                                    onPosition = { appBounds["dock:" + app.packageName] = it },
+                                    onMove = { delta -> finishDockAppMove(app.packageName, delta) },
+                                    editing = editing,
+                                    onContextMenu = { selectedDockApp = app },
+                                    onRemoveFromDock = {
+                                        onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                                    },
+                                    iconSize = dockIconSize.coerceAtLeast(58f)
+                                )
+                                if (selectedDockApp?.packageName == app.packageName) {
+                                    DockAppContextMenu(
                                         app = app,
-                                        onLaunch = { pkg -> onLaunch(pkg, appBounds["dock:$pkg"]) },
-                                        onPosition = { appBounds["dock:" + app.packageName] = it },
-                                        onMove = { delta -> finishDockAppMove(app.packageName, delta) },
-                                        editing = editing,
-                                        onContextMenu = { selectedDockApp = app },
-                                        onRemoveFromDock = {
-                                            onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                                        protected = app.packageName in protectedAppPackages,
+                                        onDismiss = { selectedDockApp = null },
+                                        onOpen = {
+                                            selectedDockApp = null
+                                            onLaunch(app.packageName, appBounds["dock:${app.packageName}"])
                                         },
-                                        iconSize = dockIconSize.coerceAtLeast(58f)
-                                    )
-                                    if (selectedDockApp?.packageName == app.packageName) {
-                                        DockAppContextMenu(
-                                            app = app,
-                                            protected = app.packageName in protectedAppPackages,
-                                            onDismiss = { selectedDockApp = null },
-                                            onOpen = {
-                                                selectedDockApp = null
-                                                onLaunch(app.packageName, appBounds["dock:${app.packageName}"])
-                                            },
-                                            onAppInfo = {
-                                                selectedDockApp = null
-                                                runCatching {
-                                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                        data = Uri.parse("package:${app.packageName}")
-                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    })
-                                                }
-                                            },
-                                            onToggleProtection = {
-                                                onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
-                                                selectedDockApp = null
-                                            },
-                                            onRearrange = {
-                                                selectedDockApp = null
-                                                editing = true
-                                            },
-                                            onRemoveFromDock = {
-                                                selectedDockApp = null
-                                                onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                                        onAppInfo = {
+                                            selectedDockApp = null
+                                            runCatching {
+                                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                    data = Uri.parse("package:${app.packageName}")
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                })
                                             }
-                                        )
-                                    }
+                                        },
+                                        onToggleProtection = {
+                                            onAppProtectionChanged(app.packageName, app.packageName !in protectedAppPackages)
+                                            selectedDockApp = null
+                                        },
+                                        onRearrange = {
+                                            selectedDockApp = null
+                                            editing = true
+                                        },
+                                        onRemoveFromDock = {
+                                            selectedDockApp = null
+                                            onDockPackagesChanged(dockPackages.filterNot { it == app.packageName })
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -4067,6 +4076,7 @@ private fun IOSHomeScreen(
 @Composable
 private fun IOSStatusBar(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val connectivityManager = remember(context) {
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     }
@@ -4079,20 +4089,73 @@ private fun IOSStatusBar(modifier: Modifier = Modifier) {
     var batteryPercent by remember {
         mutableIntStateOf(batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 } ?: -1)
     }
-    var charging by remember { mutableStateOf(batteryManager.isCharging) }
+    var charging by remember {
+        mutableStateOf(
+            runCatching {
+                val st = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val status = st?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL || batteryManager.isCharging
+            }.getOrDefault(batteryManager.isCharging)
+        )
+    }
+    var showBatteryPercentage by remember {
+        mutableStateOf(prefs.getBoolean("ios_show_battery_percentage", true))
+    }
     var wifiConnected by remember { mutableStateOf(false) }
     val cellularAvailable = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
     }
 
-    LaunchedEffect(context, batteryManager) {
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            if (key == "ios_show_battery_percentage") {
+                showBatteryPercentage = sp.getBoolean(key, true)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    LaunchedEffect(context) {
         while (true) {
             statusTime = android.text.format.DateFormat.getTimeFormat(context).format(Date())
-            batteryPercent = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                .takeIf { it in 0..100 } ?: -1
-            charging = batteryManager.isCharging
-            delay(60_000L)
+            val msIntoMinute = System.currentTimeMillis() % 60_000L
+            delay((60_000L - msIntoMinute + 120L).coerceIn(500L, 60_120L))
         }
+    }
+
+    // Real-time battery level & charging receiver so battery turns green the instant charger is plugged in
+    DisposableEffect(context) {
+        val batteryReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_POWER_CONNECTED -> charging = true
+                    Intent.ACTION_POWER_DISCONNECTED -> charging = false
+                    Intent.ACTION_BATTERY_CHANGED -> {
+                        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                        if (level >= 0) {
+                            batteryPercent = ((level * 100) / scale).coerceIn(0, 100)
+                        }
+                        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                        charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                            status == BatteryManager.BATTERY_STATUS_FULL ||
+                            plugged > 0
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(batteryReceiver, filter, Context.RECEIVER_EXPORTED)
+            else @Suppress("DEPRECATION") context.registerReceiver(batteryReceiver, filter)
+        }
+        onDispose { runCatching { context.unregisterReceiver(batteryReceiver) } }
     }
 
     DisposableEffect(connectivityManager) {
@@ -4142,54 +4205,110 @@ private fun IOSStatusBar(modifier: Modifier = Modifier) {
                     }
                 }
             }
-            Icon(
-                if (wifiConnected) Icons.Default.Wifi else Icons.Default.WifiOff,
-                contentDescription = if (wifiConnected) "Wi-Fi connected" else "Wi-Fi disconnected",
-                tint = Color.White,
-                modifier = Modifier.size(15.dp)
-            )
-            // Authentic iOS 27 rounded-pill battery icon with terminal nub
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (batteryPercent >= 0) {
-                    Text(
-                        "$batteryPercent%",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                androidx.compose.foundation.Canvas(Modifier.size(width = 25.dp, height = 12.dp)) {
-                    val bodyW = size.width - 2.6.dp.toPx()
-                    val bodyH = size.height
-                    val r = 3.5.dp.toPx()
-                    val strokeW = 1.1.dp.toPx()
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.45f),
-                        topLeft = Offset(strokeW / 2f, strokeW / 2f),
-                        size = androidx.compose.ui.geometry.Size(bodyW - strokeW, bodyH - strokeW),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW)
-                    )
-                    val level = (batteryPercent.coerceIn(0, 100)) / 100f
-                    val fillColor = when {
-                        charging -> Color(0xFF34C759)
-                        batteryPercent in 0..20 -> Color(0xFFFF453A)
-                        else -> Color.White
+            // Hide Wi-Fi icon completely when Wi-Fi is turned off (authentic iOS behavior)
+            if (wifiConnected) {
+                Icon(
+                    Icons.Default.Wifi,
+                    contentDescription = "Wi-Fi connected",
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            // Authentic iOS 27 rounded-pill battery icon: green when charging, optional in-pill percentage
+            val pillWidth = if (showBatteryPercentage && batteryPercent >= 0) 27.dp else 25.dp
+            val pillHeight = 13.dp
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(
+                    modifier = Modifier.size(width = pillWidth, height = pillHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                        val nubW = 1.6.dp.toPx()
+                        val nubGap = 1.1.dp.toPx()
+                        val bodyW = size.width - nubW - nubGap
+                        val bodyH = size.height
+                        val r = 3.8.dp.toPx()
+                        val strokeW = 1.1.dp.toPx()
+                        val level = (batteryPercent.coerceIn(0, 100)) / 100f
+                        val fillColor = when {
+                            charging -> Color(0xFF34C759)
+                            batteryPercent in 0..20 -> Color(0xFFFF3B30)
+                            else -> Color.White
+                        }
+
+                        if (showBatteryPercentage && batteryPercent >= 0) {
+                            // Modern iOS percentage-inside-pill style
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.34f),
+                                topLeft = Offset.Zero,
+                                size = androidx.compose.ui.geometry.Size(bodyW, bodyH),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r)
+                            )
+                            val fillW = (bodyW * level).coerceAtLeast(3.dp.toPx())
+                            drawRoundRect(
+                                color = fillColor,
+                                topLeft = Offset.Zero,
+                                size = androidx.compose.ui.geometry.Size(fillW, bodyH),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r)
+                            )
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.45f),
+                                topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                                size = androidx.compose.ui.geometry.Size(bodyW - strokeW, bodyH - strokeW),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW)
+                            )
+                        } else {
+                            // Classic clean iOS battery outline + inset fill
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.50f),
+                                topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                                size = androidx.compose.ui.geometry.Size(bodyW - strokeW, bodyH - strokeW),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW)
+                            )
+                            val pad = 2.dp.toPx()
+                            val fillW = ((bodyW - pad * 2f) * level).coerceAtLeast(2.dp.toPx())
+                            drawRoundRect(
+                                color = fillColor,
+                                topLeft = Offset(pad, pad),
+                                size = androidx.compose.ui.geometry.Size(fillW, bodyH - pad * 2f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                            )
+                        }
+
+                        // Right battery terminal nub
+                        drawRoundRect(
+                            color = if (charging && batteryPercent >= 98) Color(0xFF34C759) else Color.White.copy(alpha = 0.55f),
+                            topLeft = Offset(bodyW + nubGap, bodyH * 0.30f),
+                            size = androidx.compose.ui.geometry.Size(nubW, bodyH * 0.40f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                        )
                     }
-                    val pad = 2.dp.toPx()
-                    val fillW = ((bodyW - pad * 2f) * level).coerceAtLeast(2.dp.toPx())
-                    drawRoundRect(
-                        color = fillColor,
-                        topLeft = Offset(pad, pad),
-                        size = androidx.compose.ui.geometry.Size(fillW, bodyH - pad * 2f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                    )
-                    // Right battery terminal nub
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.55f),
-                        topLeft = Offset(bodyW + 1.dp.toPx(), bodyH * 0.30f),
-                        size = androidx.compose.ui.geometry.Size(1.6.dp.toPx(), bodyH * 0.40f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    if (showBatteryPercentage && batteryPercent >= 0) {
+                        Text(
+                            text = "$batteryPercent",
+                            color = if (charging || batteryPercent <= 20) Color.White else Color(0xFF101216),
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp,
+                            modifier = Modifier.padding(end = 2.5.dp)
+                        )
+                    } else if (charging) {
+                        Icon(
+                            Icons.Default.Bolt,
+                            contentDescription = "Charging",
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp).padding(end = 1.dp)
+                        )
+                    }
+                }
+                if (charging && showBatteryPercentage) {
+                    Icon(
+                        Icons.Default.Bolt,
+                        contentDescription = "Charging",
+                        tint = Color(0xFF34C759),
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
@@ -5279,7 +5398,8 @@ private fun IOSAppIcon(
             )
             .pointerInput(app.packageName, editing) {
                 if (editing) {
-                    detectDragGesturesAfterLongPress(
+                    detectDragGestures(
+                        onDragStart = { WippixHaptics.tick(view) },
                         onDragEnd = {
                             if (dragDelta != Offset.Zero) currentOnMove(dragDelta)
                             dragDelta = Offset.Zero
@@ -5385,8 +5505,8 @@ private fun IOSDockApp(
     )
     val dockGestureModifier = if (editing) {
         Modifier.pointerInput(app.packageName, editing) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = { WippixHaptics.longPress(view) },
+            detectDragGestures(
+                onDragStart = { WippixHaptics.tick(view) },
                 onDragEnd = {
                     if (dragDelta != Offset.Zero) currentMove(dragDelta)
                     dragDelta = Offset.Zero
@@ -7842,17 +7962,34 @@ private fun SettingsScreen(
                     }
 
                     "status_bar" -> {
+                        val sbContext = LocalContext.current
+                        val sbPrefs = remember(sbContext) { sbContext.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+                        var batteryPctToggle by remember { mutableStateOf(sbPrefs.getBoolean("ios_show_battery_percentage", true)) }
                         Column(
                             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             IOS27SubHeader("Status Bar") { subPage = null }
-                            IOS27HeroCard(Icons.Default.SignalCellularAlt, Color(0xFF34C759), "iOS 27 Status Bar", "Replaces Android's status bar on your Home Screen with clean iOS typography, signal bars, Wi-Fi, and battery.")
+                            IOS27HeroCard(Icons.Default.SignalCellularAlt, Color(0xFF34C759), "iOS 27 Status Bar", "Replaces Android's status bar on your Home Screen with clean iOS typography, signal bars, auto-hiding Wi-Fi, and green charging battery.")
                             IOSSettingsGroup {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("iOS-Style Home Status Bar", color = settingsPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
                                     IOSSettingsSwitch(checked = iosStatusBarEnabled, onCheckedChange = onIosStatusBarEnabledChanged)
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(settingsSecondary.copy(alpha = 0.22f)))
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Battery Percentage", color = settingsPrimary, fontSize = 15.sp)
+                                        Text("Show battery % inside the status bar battery icon", color = settingsSecondary, fontSize = 11.sp)
+                                    }
+                                    IOSSettingsSwitch(
+                                        checked = batteryPctToggle,
+                                        onCheckedChange = { enabled ->
+                                            batteryPctToggle = enabled
+                                            sbPrefs.edit().putBoolean("ios_show_battery_percentage", enabled).apply()
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -8123,22 +8260,37 @@ private fun NotificationCentreScreen(
     val view = LocalView.current
     val lockPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var switcherMode by remember { mutableStateOf(false) }
-    var activePreset by remember { mutableIntStateOf(lockPrefs.getInt("lock_active_preset", 0).coerceIn(0, 3)) }
     var focusLinked by remember { mutableStateOf(lockPrefs.getBoolean("lock_focus_linked", false)) }
-    val presetConfigs = remember {
-        listOf(
-            // (Title, ClockColor, FontWeight, FontSizeSp, ScrimTint)
-            arrayOf("Liquid Glass", Color(0xD8FFFFFF), FontWeight.Bold, 90f, Color(0x18000000)),
-            arrayOf("Editorial Light", Color(0xF0EEF4FF), FontWeight.Light, 96f, Color(0x220A1224)),
-            arrayOf("Champagne Gold", Color(0xEAFFE3A3), FontWeight.Bold, 90f, Color(0x24261806)),
-            arrayOf("Sapphire Frost", Color(0xEA8CD0FF), FontWeight.ExtraBold, 88f, Color(0x2406182E))
+    // Default to ONLY 1 main Lock Screen; users can add more or delete extra faces!
+    var savedFaces by remember {
+        mutableStateOf(
+            runCatching {
+                val raw = lockPrefs.getString("lock_saved_faces_json", null)
+                if (raw.isNullOrBlank()) listOf("Main Lock Screen")
+                else {
+                    val arr = JSONArray(raw)
+                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+                        .ifEmpty { listOf("Main Lock Screen") }
+                }
+            }.getOrDefault(listOf("Main Lock Screen"))
         )
     }
-    val currentCfg = presetConfigs[activePreset.coerceIn(0, presetConfigs.lastIndex)]
-    val activeClockColor = currentCfg[1] as Color
-    val activeClockWeight = currentCfg[2] as FontWeight
-    val activeClockSize = (currentCfg[3] as Float).sp
-    val activeScrimTint = currentCfg[4] as Color
+    var activePreset by remember {
+        mutableIntStateOf(lockPrefs.getInt("lock_active_preset", 0).coerceIn(0, (savedFaces.size - 1).coerceAtLeast(0)))
+    }
+    fun persistFaces(faces: List<String>, activeIdx: Int) {
+        val safeFaces = faces.ifEmpty { listOf("Main Lock Screen") }
+        val safeIdx = activeIdx.coerceIn(0, safeFaces.lastIndex)
+        savedFaces = safeFaces
+        activePreset = safeIdx
+        val arr = JSONArray()
+        safeFaces.forEach { arr.put(it) }
+        lockPrefs.edit()
+            .putString("lock_saved_faces_json", arr.toString())
+            .putInt("lock_active_preset", safeIdx)
+            .apply()
+    }
+    val activeScrimTint = Color(0x18000000)
     val cameraManager = remember(context) { context.getSystemService(Context.CAMERA_SERVICE) as CameraManager }
     val batteryManager = remember(context) { context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager }
     var torchOn by remember { mutableStateOf(false) }
@@ -8169,18 +8321,18 @@ private fun NotificationCentreScreen(
     }
     val standbyEnabled = remember(now) { lockPrefs.getBoolean("lock_standby_charging_enabled", true) }
     var standbyDismissed by remember { mutableStateOf(false) }
-    var savedClockStretch by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_height", 2.05f).coerceIn(1.0f, 2.6f)) }
-    var savedClockWeight by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_weight", 0.42f).coerceIn(0f, 1f)) }
-    var savedClockOpacity by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_opacity", 0.72f).coerceIn(0.18f, 1.0f)) }
+    var savedClockStretch by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_height", 1.08f).coerceIn(1.0f, 2.35f)) }
+    var savedClockWeight by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_weight", 0.62f).coerceIn(0f, 1f)) }
+    var savedClockOpacity by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_opacity", 0.84f).coerceIn(0.18f, 1.0f)) }
     var savedClockGlass by remember { mutableStateOf(lockPrefs.getBoolean("lock_clock_glass", true)) }
     var savedClockStyle by remember { mutableStateOf(lockPrefs.getString("lock_clock_style", "Classic").orEmpty().ifBlank { "Classic" }) }
     var savedClockColorArgb by remember { mutableIntStateOf(lockPrefs.getInt("lock_clock_color_argb", android.graphics.Color.WHITE)) }
     DisposableEffect(lockPrefs) {
         val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
             when (key) {
-                "lock_clock_height" -> savedClockStretch = sp.getFloat(key, 2.05f).coerceIn(1.0f, 2.6f)
-                "lock_clock_weight" -> savedClockWeight = sp.getFloat(key, 0.42f).coerceIn(0f, 1f)
-                "lock_clock_opacity" -> savedClockOpacity = sp.getFloat(key, 0.72f).coerceIn(0.18f, 1.0f)
+                "lock_clock_height" -> savedClockStretch = sp.getFloat(key, 1.08f).coerceIn(1.0f, 2.35f)
+                "lock_clock_weight" -> savedClockWeight = sp.getFloat(key, 0.62f).coerceIn(0f, 1f)
+                "lock_clock_opacity" -> savedClockOpacity = sp.getFloat(key, 0.84f).coerceIn(0.18f, 1.0f)
                 "lock_clock_glass" -> savedClockGlass = sp.getBoolean(key, true)
                 "lock_clock_style" -> savedClockStyle = sp.getString(key, "Classic").orEmpty().ifBlank { "Classic" }
                 "lock_clock_color_argb" -> savedClockColorArgb = sp.getInt(key, android.graphics.Color.WHITE)
@@ -8330,9 +8482,10 @@ private fun NotificationCentreScreen(
         }
         if (switcherMode) {
             // Classic Apple iOS Lock Screen Long-Press Carousel Switcher UI!
+            // Starts with ONLY 1 main Lock Screen; user can add more or delete extra faces.
             val switcherPagerState = androidx.compose.foundation.pager.rememberPagerState(
-                initialPage = activePreset.coerceIn(0, presetConfigs.size),
-                pageCount = { presetConfigs.size + 1 } // +1 for Apple's "+ Add New" card at the end
+                initialPage = activePreset.coerceIn(0, savedFaces.size),
+                pageCount = { savedFaces.size + 1 } // +1 for Apple's "+ Add New" card at the end
             )
             Box(
                 Modifier
@@ -8351,8 +8504,8 @@ private fun NotificationCentreScreen(
                     // Top label matching iOS switcher
                     val pageIdx = switcherPagerState.currentPage
                     Text(
-                        if (pageIdx < presetConfigs.size) (presetConfigs[pageIdx][0] as String).uppercase(Locale.US)
-                        else "ADD NEW WALLPAPER",
+                        if (pageIdx < savedFaces.size) savedFaces[pageIdx].uppercase(Locale.US)
+                        else "ADD NEW LOCK SCREEN",
                         color = Color(0xCCFFFFFF),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -8374,11 +8527,7 @@ private fun NotificationCentreScreen(
                         val cardScale = 1f - kotlin.math.abs(pageOffset) * 0.08f
                         val cardShape = RoundedCornerShape(38.dp)
 
-                        if (cardIndex < presetConfigs.size) {
-                            val cfg = presetConfigs[cardIndex]
-                            val cColor = cfg[1] as Color
-                            val cWeight = cfg[2] as FontWeight
-                            val cTint = cfg[4] as Color
+                        if (cardIndex < savedFaces.size) {
                             val isSelected = cardIndex == activePreset
                             val shortDate = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
 
@@ -8402,26 +8551,11 @@ private fun NotificationCentreScreen(
                                     )
                                     .clickable {
                                         WippixHaptics.confirm(view)
-                                        activePreset = cardIndex
-                                        lockPrefs.edit().putInt("lock_active_preset", cardIndex).apply()
+                                        persistFaces(savedFaces, cardIndex)
                                         switcherMode = false
                                     }
                             ) {
-                                if (cardIndex == 1) {
-                                    Image(
-                                        painter = painterResource(R.drawable.wp_iphone_air),
-                                        contentDescription = "iPhone Air",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                    )
-                                } else if (cardIndex == 2) {
-                                    Image(
-                                        painter = painterResource(R.drawable.wp_iphone_17),
-                                        contentDescription = "iPhone 17",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                    )
-                                } else if (lockWallpaper != null) {
+                                if (lockWallpaper != null) {
                                     Image(
                                         bitmap = lockWallpaper,
                                         contentDescription = null,
@@ -8429,7 +8563,7 @@ private fun NotificationCentreScreen(
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                     )
                                 }
-                                Box(Modifier.fillMaxSize().background(cTint))
+                                Box(Modifier.fillMaxSize().background(activeScrimTint))
                                 Column(
                                     Modifier
                                         .fillMaxSize()
@@ -8445,16 +8579,16 @@ private fun NotificationCentreScreen(
                                     Spacer(Modifier.height(4.dp))
                                     IOS27LiquidGlassClock(
                                         timeText = timeLine,
-                                        stretchY = 1.48f,
-                                        weightFraction = 0.22f,
-                                        fontStyle = if (cardIndex == 1) "Serif" else "Classic",
-                                        tintColor = cColor,
-                                        opacity = 0.85f,
-                                        isGlass = true,
+                                        stretchY = savedClockStretch.coerceIn(1.0f, 1.55f),
+                                        weightFraction = savedClockWeight,
+                                        fontStyle = savedClockStyle,
+                                        tintColor = Color(savedClockColorArgb),
+                                        opacity = savedClockOpacity,
+                                        isGlass = savedClockGlass,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Spacer(Modifier.weight(1f))
-                                    // Mini 3-widget preview row tucked cleanly at bottom of card (never covers wallpaper center!)
+                                    // Mini 3-widget preview row tucked cleanly at bottom of card
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -8504,7 +8638,7 @@ private fun NotificationCentreScreen(
                                 }
                             }
                         } else {
-                            // Final card: Apple's "+ Add New" Wallpaper Gallery Card
+                            // Final card: Apple's "+ Add New" Lock Screen Card
                             Box(
                                 Modifier
                                     .fillMaxSize()
@@ -8517,6 +8651,8 @@ private fun NotificationCentreScreen(
                                     .border(1.2.dp, Color(0x48FFFFFF), cardShape)
                                     .clickable {
                                         WippixHaptics.confirm(view)
+                                        val nextFaces = savedFaces + "Lock Screen ${savedFaces.size + 1}"
+                                        persistFaces(nextFaces, nextFaces.lastIndex)
                                         onPickLockWallpaper()
                                     },
                                 contentAlignment = Alignment.Center
@@ -8534,8 +8670,8 @@ private fun NotificationCentreScreen(
                                     ) {
                                         Icon(Icons.Default.Add, contentDescription = "Add New", tint = Color.White, modifier = Modifier.size(32.dp))
                                     }
-                                    Text("Add New Wallpaper", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("Choose from your Photos", color = Color(0xAAFFFFFF), fontSize = 12.sp)
+                                    Text("Add New Lock Screen", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Create another Lock Screen face", color = Color(0xAAFFFFFF), fontSize = 12.sp)
                                 }
                             }
                         }
@@ -8548,7 +8684,7 @@ private fun NotificationCentreScreen(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        repeat(presetConfigs.size + 1) { dotIdx ->
+                        repeat(savedFaces.size + 1) { dotIdx ->
                             val active = switcherPagerState.currentPage == dotIdx
                             Box(
                                 Modifier
@@ -8561,13 +8697,33 @@ private fun NotificationCentreScreen(
 
                     Spacer(Modifier.height(16.dp))
 
-                    // Classic Apple Bottom Action Bar: Centered "Customize" Pill + Bottom-Right Blue "+" Circle Button!
+                    // Classic Apple Bottom Action Bar: Delete (when >1 face) + Centered "Customize" Pill + Bottom-Right Blue "+" Button!
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp, vertical = 4.dp)
                     ) {
-                        if (switcherPagerState.currentPage < presetConfigs.size) {
+                        if (savedFaces.size > 1 && switcherPagerState.currentPage < savedFaces.size) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x44FF3B30))
+                                    .border(1.dp, Color(0x88FF3B30), CircleShape)
+                                    .clickable {
+                                        WippixHaptics.confirm(view)
+                                        val removeIdx = switcherPagerState.currentPage.coerceIn(0, savedFaces.lastIndex)
+                                        val nextFaces = savedFaces.toMutableList().apply { removeAt(removeIdx) }
+                                        persistFaces(nextFaces, (removeIdx - 1).coerceAtLeast(0))
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete Lock Screen", tint = Color(0xFFFF6961), modifier = Modifier.size(22.dp))
+                            }
+                        }
+
+                        if (switcherPagerState.currentPage < savedFaces.size) {
                             Box(
                                 Modifier
                                     .align(Alignment.Center)
@@ -8577,9 +8733,8 @@ private fun NotificationCentreScreen(
                                     .border(1.dp, Color(0x70FFFFFF), CircleShape)
                                     .clickable {
                                         WippixHaptics.confirm(view)
-                                        val chosen = switcherPagerState.currentPage.coerceIn(0, presetConfigs.lastIndex)
-                                        activePreset = chosen
-                                        lockPrefs.edit().putInt("lock_active_preset", chosen).apply()
+                                        val chosen = switcherPagerState.currentPage.coerceIn(0, savedFaces.lastIndex)
+                                        persistFaces(savedFaces, chosen)
                                         switcherMode = false
                                         onCustomizeLockScreen()
                                     }
@@ -8599,11 +8754,13 @@ private fun NotificationCentreScreen(
                                 .background(Color(0xFF007AFF))
                                 .clickable {
                                     WippixHaptics.confirm(view)
+                                    val nextFaces = savedFaces + "Lock Screen ${savedFaces.size + 1}"
+                                    persistFaces(nextFaces, nextFaces.lastIndex)
                                     onPickLockWallpaper()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Wallpaper", tint = Color.White, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Default.Add, contentDescription = "Add Lock Screen", tint = Color.White, modifier = Modifier.size(26.dp))
                         }
                     }
                 }
