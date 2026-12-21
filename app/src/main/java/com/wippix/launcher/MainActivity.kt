@@ -285,6 +285,8 @@ class MainActivity : ComponentActivity() {
     private var dynamicIslandEnabled by mutableStateOf(false)
     private var lockScreenTriggerCount by mutableIntStateOf(0)
     private var controlCentreTriggerCount by mutableIntStateOf(0)
+    private var returnHomeBounceCount by mutableIntStateOf(0)
+    private var leftLauncherForApp = false
     private var unlockReceiverRegistered = false
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -428,6 +430,8 @@ class MainActivity : ComponentActivity() {
                 lockWallpaper = lockWallpaperImage,
                 lockScreenTriggerCount = lockScreenTriggerCount,
                 controlCentreTriggerCount = controlCentreTriggerCount,
+                returnHomeBounceCount = returnHomeBounceCount,
+                onRefreshLockWallpaper = ::refreshLockWallpaper,
                 updateState = updateUi,
                 appVersion = getInstalledVersionLabel(),
                 setupRequired = setupRequired,
@@ -591,6 +595,7 @@ class MainActivity : ComponentActivity() {
                 onResetLockWallpaper = ::resetLockWallpaper,
                 onApplyLockScreenWallpaper = ::applyLockScreenWallpaper,
                 onLaunch = { packageName, sourceBounds ->
+                    leftLauncherForApp = true
                     launchAppFromBounds(this, packageName, sourceBounds)
                 }
             )
@@ -599,6 +604,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (leftLauncherForApp) {
+            leftLauncherForApp = false
+            returnHomeBounceCount++
+        }
         if (pendingInstallAfterPermission) {
             pendingInstallAfterPermission = false
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -620,6 +629,7 @@ class MainActivity : ComponentActivity() {
             )
         }
         refreshWallpaper()
+        refreshLockWallpaper()
         requestHighRefreshRate()
         refreshInstalledApps()
     }
@@ -835,9 +845,27 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadLockScreenWallpaper(): ImageBitmap? = runCatching {
-        val uriStr = getSharedPreferences("wippix_settings", MODE_PRIVATE)
-            .getString("custom_lock_wallpaper_uri", null) ?: return null
-        val uri = Uri.parse(uriStr)
+        val faces = LockScreenFaceStore.loadFaces(this)
+        val activeFace = faces.getOrNull(LockScreenFaceStore.activeIndex(this, faces.size))
+        val source = activeFace?.wallpaperPath?.takeIf { it.isNotBlank() }
+            ?: getSharedPreferences("wippix_settings", MODE_PRIVATE).getString("custom_lock_wallpaper_uri", null)
+            ?: return null
+        if (!source.startsWith("content://") && !source.startsWith("file://")) {
+            val f = java.io.File(source)
+            if (f.exists()) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(f.absolutePath, bounds)
+                var sampleSize = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 2048) sampleSize *= 2
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                return BitmapFactory.decodeFile(f.absolutePath, opts)?.asImageBitmap()
+            }
+            return null
+        }
+        val uri = Uri.parse(source)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         var sampleSize = 1
@@ -903,6 +931,9 @@ class MainActivity : ComponentActivity() {
                     getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
                         .putString("custom_lock_wallpaper_uri", uri.toString())
                         .apply()
+                    LockScreenFaceStore.updateActiveFace(this) { face ->
+                        face.copy(wallpaperPath = uri.toString())
+                    }
                     refreshLockWallpaper()
                     android.widget.Toast.makeText(this, "Lock Screen wallpaper updated!", android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -1498,6 +1529,8 @@ private fun WippixLauncher(
     lockWallpaper: ImageBitmap? = null,
     lockScreenTriggerCount: Int = 0,
     controlCentreTriggerCount: Int = 0,
+    returnHomeBounceCount: Int = 0,
+    onRefreshLockWallpaper: () -> Unit = {},
     updateState: UpdateUiState,
     appVersion: String,
     setupRequired: Boolean,
@@ -1982,6 +2015,15 @@ private fun WippixLauncher(
                 unlockFlyInAnim.snapTo(1f)
             }
         }
+        val returnHomeAnim = remember { Animatable(1f) }
+        LaunchedEffect(returnHomeBounceCount) {
+            if (returnHomeBounceCount > 0 && !reduceMotionSetting && !showNotificationCentre) {
+                returnHomeAnim.snapTo(0f)
+                returnHomeAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
+            } else {
+                returnHomeAnim.snapTo(1f)
+            }
+        }
         val blockHomeTouches = anyOverlayActive || setupRequired || showUpdateWelcome || updateState.updateFlowActive
         Box(
             Modifier
@@ -1989,15 +2031,18 @@ private fun WippixLauncher(
                 .graphicsLayer {
                     val homeTilt = tiltState.value
                     val flyP = unlockFlyInAnim.value.coerceIn(0f, 1.15f)
+                    val retP = returnHomeAnim.value.coerceIn(0f, 1.15f)
                     val unlockZoomScale = 1.18f - 0.18f * flyP
-                    val homeScale = (1f - effectiveDepth * 0.065f) * unlockZoomScale
+                    val returnScale = 1.075f - 0.075f * retP
+                    val homeScale = (1f - effectiveDepth * 0.065f) * unlockZoomScale * returnScale
                     scaleX = homeScale
                     scaleY = homeScale
                     val useHomeParallax = parallaxEnabled && !reduceMotionSetting && !liteModeSetting && effectiveDepth <= 0.1f
                     translationX = if (useHomeParallax) -homeTilt.x * 6.5.dp.toPx() * parallaxStrength else 0f
                     translationY = (if (useHomeParallax) -homeTilt.y * 4.5.dp.toPx() * parallaxStrength else 0f) +
                         (1f - flyP.coerceIn(0f, 1f)) * (-18.dp.toPx())
-                    alpha = if (showNotificationCentre) 0f else ((1f - effectiveDepth * 1.12f) * flyP).coerceIn(0f, 1f)
+                    val retAlpha = (0.86f + 0.14f * retP).coerceIn(0f, 1f)
+                    alpha = if (showNotificationCentre) 0f else ((1f - effectiveDepth * 1.12f) * flyP * retAlpha).coerceIn(0f, 1f)
                 }
                 .pointerInput(blockHomeTouches) {
                     if (blockHomeTouches) {
@@ -2318,6 +2363,7 @@ private fun WippixLauncher(
                         showLockScreenSettings = true
                     },
                     onPickLockWallpaper = onPickLockWallpaper,
+                    onRefreshLockWallpaper = onRefreshLockWallpaper,
                     onOpenApp = { appPackage ->
                         launchFromLauncher(appPackage, null)
                         showNotificationCentre = false
@@ -3402,12 +3448,19 @@ private fun IOSHomeScreen(
             }
         }
 
-        // Exact iOS 27 Floating Liquid Glass Dock (Image 1 & Image 3 right)
+        // Exact iOS 27 Floating Liquid Glass Dock (glides up independently on unlock!)
         Box(
             Modifier
                 .fillMaxWidth()
                 .padding(bottom = 10.dp)
                 .height(92.dp)
+                .graphicsLayer {
+                    val p = perIconUnlockAnim.value.coerceIn(0f, 1.15f)
+                    if (p < 0.999f) {
+                        translationY = (1f - p.coerceIn(0f, 1f)) * 46.dp.toPx()
+                        alpha = (0.15f + p * 0.85f).coerceIn(0f, 1f)
+                    }
+                }
                 .onGloballyPositioned { dockBounds = it.boundsInRoot() },
             contentAlignment = Alignment.Center
         ) {
@@ -4087,24 +4140,33 @@ private fun IOSHomeScreen(
         }
     }
 
-    // Exact iOS 27 Open Folder with silky spring zoom animation & always-available inline rename!
+    // Exact iOS 27 / CometOS Open Folder: morphs directly out of the exact folder icon tile & shrinks back into it!
     val openedFolder = homeFolders.firstOrNull { it.id == openedFolderId }
     var lastOpenedFolder by remember { mutableStateOf<HomeFolder?>(null) }
     if (openedFolder != null) lastOpenedFolder = openedFolder
     val displayFolder = openedFolder ?: lastOpenedFolder
+    val folderMorphAnim = remember { Animatable(0f) }
+    LaunchedEffect(openedFolder != null) {
+        if (openedFolder != null) {
+            folderMorphAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
+        } else {
+            folderMorphAnim.animateTo(0f, animationSpec = tween(170, easing = FastOutSlowInEasing))
+        }
+    }
 
-    AnimatedVisibility(
-        visible = openedFolder != null,
-        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.72f, animationSpec = WippixSprings.sheet()),
-        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.78f, animationSpec = WippixSprings.sheet())
-    ) {
-        val folder = displayFolder ?: return@AnimatedVisibility
+    if (displayFolder != null && (openedFolder != null || folderMorphAnim.value > 0.01f)) {
+        val folder = displayFolder
         var folderNameDraft by remember(folder.id, folder.name) { mutableStateOf(folder.name) }
         var renamingFolder by remember(folder.id) { mutableStateOf(editing) }
+        val originRect = appBounds["folder:${folder.id}"]
+        val dm = context.resources.displayMetrics
+        val originOffsetX = if (originRect != null) originRect.center.x - (dm.widthPixels * 0.5f) else 0f
+        val originOffsetY = if (originRect != null) originRect.center.y - (dm.heightPixels * 0.5f) else 0f
 
         Box(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = folderMorphAnim.value.coerceIn(0f, 1f) }
                 .background(Color(0x66060912))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -4126,6 +4188,15 @@ private fun IOSHomeScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = folderMorphAnim.value.coerceIn(0f, 1.08f)
+                        val inv = 1f - p.coerceIn(0f, 1f)
+                        translationX = originOffsetX * inv
+                        translationY = originOffsetY * inv
+                        val s = 0.28f + 0.72f * p
+                        scaleX = s
+                        scaleY = s
+                    }
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -8433,14 +8504,53 @@ private fun SettingsScreen(
                     }
 
                     "permissions" -> {
+                        val isDefaultHome = remember(context) {
+                            runCatching {
+                                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                                context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                                    ?.activityInfo?.packageName == context.packageName
+                            }.getOrDefault(false)
+                        }
+                        val wallpaperAccessEnabled = remember(context) {
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                android.os.Environment.isExternalStorageManager() ||
+                                    androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                            } else {
+                                androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                            }
+                        }
+                        val readyCount = listOf(
+                            isDefaultHome, wallpaperAccessEnabled, notificationAccessEnabled,
+                            accessibilityAccessEnabled, notificationPolicyEnabled, modifySettingsEnabled,
+                            cameraPermissionEnabled, locationPermissionEnabled
+                        ).count { it }
                         Column(
                             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             IOS27SubHeader("Permissions") { subPage = null }
-                            IOS27HeroCard(Icons.Default.VerifiedUser, Color(0xFF007AFF), "Privacy & Permissions", "All notification, media, and weather data stays strictly on your device.")
+                            IOS27HeroCard(
+                                Icons.Default.VerifiedUser,
+                                Color(0xFF007AFF),
+                                "Readiness · $readyCount of 8 Enabled",
+                                "All notification, media, wallpaper, and weather data stays 100% on your device."
+                            )
                             IOSSettingsGroup {
+                                IOSPermissionRow(Icons.Default.Home, Color(0xFF007AFF), "Default Home App", "Set Wippix as your main launcher", isDefaultHome) {
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
+                                IOSPermissionRow(Icons.Default.Wallpaper, Color(0xFF32ADE6), "Existing Wallpaper Access", "Real-time Liquid Glass on your current wallpaper", wallpaperAccessEnabled) {
+                                    runCatching {
+                                        if (Build.VERSION.SDK_INT >= 30) {
+                                            context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        } else {
+                                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                    }
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.NotificationsActive, Color(0xFFFF3B30), "Notifications & Badges", "Live unread badges, Lock Screen & Island", notificationAccessEnabled) {
                                     runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                 }
@@ -8558,6 +8668,7 @@ private fun NotificationCentreScreen(
     onBack: () -> Unit,
     onCustomizeLockScreen: () -> Unit = {},
     onPickLockWallpaper: () -> Unit = {},
+    onRefreshLockWallpaper: () -> Unit = {},
     onOpenApp: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -8574,6 +8685,7 @@ private fun NotificationCentreScreen(
         savedFaces = safeFaces
         activePreset = safeIdx
         LockScreenFaceStore.saveFaces(context, safeFaces, safeIdx)
+        onRefreshLockWallpaper()
     }
     val activeScrimTint = Color(0x18000000)
     val cameraManager = remember(context) { context.getSystemService(Context.CAMERA_SERVICE) as CameraManager }
@@ -10708,8 +10820,8 @@ private fun IOS27GlassToggleButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val buttonScale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = WippixSprings.iconPress(),
+        targetValue = if (pressed) 0.89f else 1f,
+        animationSpec = WippixSprings.bouncyPop(),
         label = "cc-toggle-scale"
     )
     LiquidGlassPanel(
@@ -10763,27 +10875,51 @@ private fun IOS27VerticalGlassSlider(
     val currentOnChange by rememberUpdatedState(onFractionChange)
     val clamped = fraction.coerceIn(0f, 1f)
     var lastHapticBucket by remember { mutableIntStateOf((clamped * 20f).toInt()) }
+    var overStretchTarget by remember { mutableFloatStateOf(0f) } // +1 pulling past top, -1 pulling past bottom
+    val overStretch by animateFloatAsState(
+        targetValue = overStretchTarget,
+        animationSpec = WippixSprings.bouncyPop(),
+        label = "cc-slider-elastic"
+    )
     LiquidGlassPanel(
-        modifier = modifier.pointerInput(Unit) {
-            detectVerticalDragGestures { change, _ ->
-                val h = size.height.toFloat().coerceAtLeast(1f)
-                val newFrac = (1f - (change.position.y / h)).coerceIn(0f, 1f)
-                val bucket = (newFrac * 20f).toInt()
-                if (bucket != lastHapticBucket) {
-                    lastHapticBucket = bucket
+        modifier = modifier
+            .graphicsLayer {
+                val absOver = kotlin.math.abs(overStretch)
+                scaleY = 1f + absOver * 0.065f
+                scaleX = 1f - absOver * 0.04f
+                translationY = -overStretch * 6.dp.toPx()
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = { overStretchTarget = 0f },
+                    onDragCancel = { overStretchTarget = 0f },
+                    onVerticalDrag = { change, _ ->
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        val rawFrac = 1f - (change.position.y / h)
+                        overStretchTarget = when {
+                            rawFrac > 1f -> ((rawFrac - 1f) * 2.2f).coerceIn(0f, 1f)
+                            rawFrac < 0f -> (rawFrac * 2.2f).coerceIn(-1f, 0f)
+                            else -> 0f
+                        }
+                        val newFrac = rawFrac.coerceIn(0f, 1f)
+                        val bucket = (newFrac * 20f).toInt()
+                        if (bucket != lastHapticBucket) {
+                            lastHapticBucket = bucket
+                            WippixHaptics.tick(view)
+                        }
+                        currentOnChange(newFrac)
+                        change.consume()
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val newFrac = (1f - (offset.y / h)).coerceIn(0f, 1f)
                     WippixHaptics.tick(view)
+                    currentOnChange(newFrac)
                 }
-                currentOnChange(newFrac)
-                change.consume()
-            }
-        }.pointerInput(Unit) {
-            detectTapGestures { offset ->
-                val h = size.height.toFloat().coerceAtLeast(1f)
-                val newFrac = (1f - (offset.y / h)).coerceIn(0f, 1f)
-                WippixHaptics.tick(view)
-                currentOnChange(newFrac)
-            }
-        },
+            },
         shape = RoundedCornerShape(28.dp),
         dockStyle = true,
         cornerRadiusDp = 28f,
@@ -11359,7 +11495,41 @@ private fun DynamicIslandPill(
                     if (activityText.isNotBlank()) Text(activityText, color = Color(0xFFB9BBC2),
                         fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF70DFA2)))
+                // Live animated 6-bar iOS audio equalizer waveform (zero Compose recompositions!)
+                val waveTime = remember { mutableLongStateOf(0L) }
+                LaunchedEffect(active) {
+                    if (!active) return@LaunchedEffect
+                    val start = androidx.compose.runtime.withFrameNanos { it }
+                    var lastEmit = 0L
+                    while (true) {
+                        androidx.compose.runtime.withFrameNanos { now ->
+                            if (now - lastEmit >= 33_000_000L) {
+                                lastEmit = now
+                                waveTime.longValue = now - start
+                            }
+                        }
+                    }
+                }
+                androidx.compose.foundation.Canvas(Modifier.size(width = 22.dp, height = 16.dp)) {
+                    val t = waveTime.longValue / 1_000_000_000f
+                    val barCount = 6
+                    val gap = 1.6.dp.toPx()
+                    val barW = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(1.5f)
+                    val barColors = listOf(
+                        Color(0xFF7DD3FC), Color(0xFFA78BFA), Color(0xFFF472B6),
+                        Color(0xFFFB7185), Color(0xFF38BDF8), Color(0xFF6EE7B7)
+                    )
+                    for (i in 0 until barCount) {
+                        val amp = 0.25f + 0.72f * (0.5f + 0.5f * kotlin.math.sin(t * (5.2f + i * 0.85f) + i * 1.3f))
+                        val barH = (size.height * amp).coerceAtLeast(3.dp.toPx())
+                        drawRoundRect(
+                            color = barColors[i % barColors.size],
+                            topLeft = Offset(i * (barW + gap), (size.height - barH) * 0.5f),
+                            size = androidx.compose.ui.geometry.Size(barW, barH),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f)
+                        )
+                    }
+                }
             }
         }
     }
