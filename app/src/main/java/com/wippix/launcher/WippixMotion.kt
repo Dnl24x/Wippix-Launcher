@@ -229,8 +229,10 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
+        val isBudget = WippixDeviceTier.isBudgetDevice(context)
         fun register() {
-            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+            val rate = if (isBudget) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME
+            sensorManager.registerListener(listener, sensor, rate)
         }
 
         fun unregister() {
@@ -257,19 +259,25 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
     }
 
     // 120fps VSync-locked damped chase — eliminates all sensor quantization & stutter!
-    androidx.compose.runtime.LaunchedEffect(active) {
+    val isBudgetLoop = remember(context) { WippixDeviceTier.isBudgetDevice(context) }
+    androidx.compose.runtime.LaunchedEffect(active, isBudgetLoop) {
         if (!active) return@LaunchedEffect
         var curX = 0f
         var curY = 0f
         var lastNanos = androidx.compose.runtime.withFrameNanos { it }
+        val minStepNs = if (isBudgetLoop) 22_000_000L else 0L
+        var lastEmitNs = 0L
+        val deadband = if (isBudgetLoop) 0.0012f else 0.0005f
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
+                if (minStepNs > 0L && now - lastEmitNs < minStepNs) return@withFrameNanos
                 val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
                 val alpha = 1f - kotlin.math.exp(-10.5f * dt)
                 val nextX = curX + (targetRef[0] - curX) * alpha
                 val nextY = curY + (targetRef[1] - curY) * alpha
-                if (abs(nextX - curX) > 0.0005f || abs(nextY - curY) > 0.0005f) {
+                if (abs(nextX - curX) > deadband || abs(nextY - curY) > deadband) {
+                    lastEmitNs = now
                     curX = nextX
                     curY = nextY
                     tiltState.value = Offset(curX, curY)

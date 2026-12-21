@@ -84,29 +84,39 @@ internal fun WippixChristmasSnowOverlay(
     if (!enabled) return
     val reduceMotion = LocalWippixReduceMotion.current
     if (reduceMotion) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isBudget = remember(context) { WippixDeviceTier.isBudgetDevice(context) }
+    val effectiveCount = remember(flakeCount, isBudget) {
+        if (isBudget) (flakeCount / 3).coerceIn(12, 18) else flakeCount.coerceAtMost(36)
+    }
 
-    val flakes = remember(flakeCount) {
+    val flakes = remember(effectiveCount) {
         val rng = Random(20261225)
-        List(flakeCount) { i ->
-            val depth = i.toFloat() / flakeCount.coerceAtLeast(1)
+        List(effectiveCount) { i ->
+            val depth = i.toFloat() / effectiveCount.coerceAtLeast(1)
             SnowflakeParticle(
                 xFrac = rng.nextFloat(),
                 yOffset = rng.nextFloat(),
                 speed = 0.032f + depth * 0.058f,
-                radiusDp = 1.1f + depth * 2.5f,
-                alpha = 0.24f + depth * 0.56f,
-                driftAmp = 8f + depth * 18f,
+                radiusDp = 1.1f + depth * 2.4f,
+                alpha = 0.24f + depth * 0.54f,
+                driftAmp = 8f + depth * 16f,
                 driftFreq = 0.5f + rng.nextFloat() * 0.9f,
                 phase = rng.nextFloat() * (2f * PI.toFloat())
             )
         }
     }
     val frameTimeNanos = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(enabled) {
+    LaunchedEffect(enabled, isBudget) {
         val start = withFrameNanos { it }
+        var lastEmit = 0L
+        val minStepNs = if (isBudget) 33_000_000L else 16_000_000L // 30fps on budget, 60fps on flagship
         while (true) {
             withFrameNanos { now ->
-                frameTimeNanos.longValue = now - start
+                if (now - lastEmit >= minStepNs) {
+                    lastEmit = now
+                    frameTimeNanos.longValue = now - start
+                }
             }
         }
     }
@@ -116,29 +126,32 @@ internal fun WippixChristmasSnowOverlay(
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
-        for (f in flakes) {
+        val dpToPx = density
+        for (i in flakes.indices) {
+            val f = flakes[i]
             val yFrac = (f.yOffset + tSec * f.speed) % 1.08f - 0.04f
-            val xPx = ((f.xFrac * w) + sin(tSec * f.driftFreq + f.phase) * f.driftAmp.dp.toPx() + w) % w
+            val xPx = ((f.xFrac * w) + sin(tSec * f.driftFreq + f.phase) * (f.driftAmp * dpToPx) + w) % w
             val yPx = yFrac * h
-            val rPx = f.radiusDp.dp.toPx()
-            // Soft outer frost halo
-            drawCircle(
-                color = Color(0xFFE8F6FF).copy(alpha = f.alpha * 0.28f),
-                radius = rPx * 2.1f,
-                center = Offset(xPx, yPx)
-            )
-            // Crisp snow core
+            val rPx = f.radiusDp * dpToPx
+            val center = Offset(xPx, yPx)
+            if (!isBudget) {
+                drawCircle(
+                    color = Color(0xFFE8F6FF).copy(alpha = f.alpha * 0.25f),
+                    radius = rPx * 2.0f,
+                    center = center
+                )
+            }
             drawCircle(
                 color = Color.White.copy(alpha = f.alpha),
                 radius = rPx,
-                center = Offset(xPx, yPx)
+                center = center
             )
         }
     }
 }
 
 /**
- * Tasteful, subtle frosted holiday bokeh garland along the top edge.
+ * Tasteful, subtle frosted holiday bokeh garland along the top edge (zero per-frame Brush allocations!).
  */
 @Composable
 internal fun WippixChristmasLightsStrand(
@@ -146,6 +159,8 @@ internal fun WippixChristmasLightsStrand(
     modifier: Modifier = Modifier
 ) {
     if (!enabled) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isBudget = remember(context) { WippixDeviceTier.isBudgetDevice(context) }
     val colors = remember {
         listOf(
             Color(0xFFFFD166), // Warm gold
@@ -156,34 +171,44 @@ internal fun WippixChristmasLightsStrand(
         )
     }
     val frameTimeNanos = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(enabled) {
+    LaunchedEffect(enabled, isBudget) {
         val start = withFrameNanos { it }
+        var lastEmit = 0L
+        val minStepNs = if (isBudget) 66_000_000L else 33_000_000L
         while (true) {
-            withFrameNanos { now -> frameTimeNanos.longValue = now - start }
+            withFrameNanos { now ->
+                if (now - lastEmit >= minStepNs) {
+                    lastEmit = now
+                    frameTimeNanos.longValue = now - start
+                }
+            }
         }
     }
     Canvas(modifier = modifier.fillMaxWidth().height(26.dp)) {
         val tSec = frameTimeNanos.longValue / 1_000_000_000f
-        val count = 11
+        val count = if (isBudget) 7 else 11
         val step = size.width / (count + 1)
+        val dpToPx = density
         for (i in 0 until count) {
             val cx = step * (i + 1)
-            val cy = 5.dp.toPx() + sin(i * 0.9f) * 3.dp.toPx()
+            val cy = 5f * dpToPx + sin(i * 0.9f) * 3f * dpToPx
             val twinkle = 0.55f + 0.45f * cos(tSec * 1.6f + i * 1.15f)
             val col = colors[i % colors.size]
+            val center = Offset(cx, cy)
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(col.copy(alpha = 0.48f * twinkle), Color.Transparent),
-                    center = Offset(cx, cy),
-                    radius = 12.dp.toPx()
-                ),
-                radius = 12.dp.toPx(),
-                center = Offset(cx, cy)
+                color = col.copy(alpha = 0.14f * twinkle),
+                radius = 12f * dpToPx,
+                center = center
+            )
+            drawCircle(
+                color = col.copy(alpha = 0.34f * twinkle),
+                radius = 6f * dpToPx,
+                center = center
             )
             drawCircle(
                 color = Color.White.copy(alpha = 0.85f * twinkle),
-                radius = 2.dp.toPx(),
-                center = Offset(cx, cy)
+                radius = 2f * dpToPx,
+                center = center
             )
         }
     }

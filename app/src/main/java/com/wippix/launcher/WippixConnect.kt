@@ -493,6 +493,61 @@ internal fun WippixConnectScreen(
                 }
             }
 
+            // Quick Phone -> Desktop Actions: Send Clipboard & Live Battery Status
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x28FFFFFF))
+                        .border(0.8.dp, Color(0x40FFFFFF), RoundedCornerShape(14.dp))
+                        .clickable {
+                            WippixHaptics.tap(view)
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                            if (clipText.isBlank()) {
+                                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                            } else {
+                                scope.launch {
+                                    WippixConnectManager.sendMessage(context, "📋 Clipboard: $clipText", kind = "clipboard")
+                                }
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("📋 Send Clipboard", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x2834C759))
+                        .border(0.8.dp, Color(0x5034C759), RoundedCornerShape(14.dp))
+                        .clickable {
+                            WippixHaptics.tap(view)
+                            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+                            val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: -1
+                            val chg = bm?.isCharging == true
+                            val statusText = if (pct >= 0) {
+                                "🔋 Phone Battery: $pct%${if (chg) " (Charging ⚡)" else ""}"
+                            } else {
+                                "📱 Wippix Phone online"
+                            }
+                            scope.launch {
+                                WippixConnectManager.sendMessage(context, statusText, kind = "status")
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🔋 Send Battery", color = Color(0xFFB8F7C8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
             // Messages Stream
             LazyColumn(
                 state = listState,

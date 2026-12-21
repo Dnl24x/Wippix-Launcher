@@ -2057,7 +2057,8 @@ private fun WippixLauncher(
                 onDockPackagesChanged = onDockPackagesChanged,
                 onHomeFoldersChanged = onHomeFoldersChanged,
                 onHomePageCountChanged = onHomePageCountChanged,
-                onHomePageAssignmentsChanged = onHomePageAssignmentsChanged
+                onHomePageAssignmentsChanged = onHomePageAssignmentsChanged,
+                unlockFlyInTrigger = unlockFlyInTrigger
             )
         }
 
@@ -2600,8 +2601,21 @@ private fun IOSHomeScreen(
     onDockPackagesChanged: (List<String>) -> Unit,
     onHomeFoldersChanged: (List<HomeFolder>) -> Unit,
     onHomePageCountChanged: (Int) -> Unit,
-    onHomePageAssignmentsChanged: (Map<String, Int>) -> Unit
+    onHomePageAssignmentsChanged: (Map<String, Int>) -> Unit,
+    unlockFlyInTrigger: Int = 0
 ) {
+    val reduceMotion = LocalWippixReduceMotion.current
+    val perIconUnlockAnim = remember { Animatable(1f) }
+    LaunchedEffect(unlockFlyInTrigger) {
+        if (unlockFlyInTrigger > 0 && !reduceMotion) {
+            perIconUnlockAnim.snapTo(0f)
+            perIconUnlockAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
+        } else {
+            perIconUnlockAnim.snapTo(1f)
+        }
+    }
+    var draggingHomeApp by remember { mutableStateOf<LauncherApp?>(null) }
+    var draggingHomeDelta by remember { mutableStateOf(Offset.Zero) }
     var editing by remember { mutableStateOf(false) }
     var showEditMenu by remember { mutableStateOf(false) }
     var showQuickCustomizeSheet by remember { mutableStateOf(false) }
@@ -3156,7 +3170,23 @@ private fun IOSHomeScreen(
                                     val cellKey = entry?.app?.packageName ?: entry?.folder?.id?.let { "f:$it" } ?: "e:$visiblePage:$rowIndex:$columnIndex"
                                     androidx.compose.runtime.key(cellKey) {
                                     Box(
-                                        Modifier.weight(1f).fillMaxHeight(),
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .graphicsLayer {
+                                                val p = perIconUnlockAnim.value.coerceIn(0f, 1.15f)
+                                                if (p < 0.999f) {
+                                                    val inv = (1f - p.coerceIn(0f, 1f))
+                                                    val dx = columnIndex - (gridColumns - 1) * 0.5f
+                                                    val dy = rowIndex - (rowCount - 1) * 0.5f
+                                                    translationX = dx * inv * 26.dp.toPx()
+                                                    translationY = dy * inv * 22.dp.toPx()
+                                                    val s = 1f + inv * 0.16f
+                                                    scaleX = s
+                                                    scaleY = s
+                                                    alpha = (0.15f + p * 0.85f).coerceIn(0f, 1f)
+                                                }
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (entry?.folder != null) {
@@ -3185,7 +3215,22 @@ private fun IOSHomeScreen(
                                                 hideLabel = hideHomeLabels,
                                                 onClick = { if (!editing) onLaunch(app.packageName, appBounds[app.packageName]) },
                                                 onPosition = { appBounds[app.packageName] = it },
-                                                onMove = { delta -> finishHomeAppMove(app.packageName, delta) },
+                                                onMove = { delta ->
+                                                    draggingHomeApp = null
+                                                    draggingHomeDelta = Offset.Zero
+                                                    finishHomeAppMove(app.packageName, delta)
+                                                },
+                                                onDragDeltaChange = { delta ->
+                                                    if (delta == Offset.Zero) {
+                                                        if (draggingHomeApp?.packageName == app.packageName) {
+                                                            draggingHomeApp = null
+                                                            draggingHomeDelta = Offset.Zero
+                                                        }
+                                                    } else {
+                                                        draggingHomeApp = app
+                                                        draggingHomeDelta = delta
+                                                    }
+                                                },
                                                 onContextMenu = { selectedHomeApp = app },
                                                 onRemoveFromHome = { _ ->
                                                     WippixHaptics.tap(view)
@@ -4161,12 +4206,42 @@ private fun IOSHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(members, key = { it.packageName }) { member ->
+                                var memberDrag by remember(member.packageName) { mutableStateOf(Offset.Zero) }
                                 Column(
-                                    Modifier.fillMaxWidth().clickable {
-                                        WippixHaptics.tap(view)
-                                        openedFolderId = null
-                                        onLaunch(member.packageName, appBounds["folder:${folder.id}"])
-                                    }.padding(vertical = 2.dp),
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            translationX = memberDrag.x
+                                            translationY = memberDrag.y
+                                        }
+                                        .pointerInput(member.packageName, folder.id) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { WippixHaptics.longPress(view) },
+                                                onDrag = { change, amount ->
+                                                    memberDrag += amount
+                                                    change.consume()
+                                                },
+                                                onDragEnd = {
+                                                    val dist = kotlin.math.hypot(memberDrag.x.toDouble(), memberDrag.y.toDouble()).toFloat()
+                                                    if (dist > 54.dp.toPx()) {
+                                                        WippixHaptics.confirm(view)
+                                                        val updated = folder.packages - member.packageName
+                                                        val remaining = homeFolders.filterNot { it.id == folder.id } +
+                                                            if (updated.size >= 2) listOf(folder.copy(packages = updated)) else emptyList()
+                                                        onHomeFoldersChanged(remaining)
+                                                        openedFolderId = null
+                                                    }
+                                                    memberDrag = Offset.Zero
+                                                },
+                                                onDragCancel = { memberDrag = Offset.Zero }
+                                            )
+                                        }
+                                        .clickable {
+                                            WippixHaptics.tap(view)
+                                            openedFolderId = null
+                                            onLaunch(member.packageName, appBounds["folder:${folder.id}"])
+                                        }
+                                        .padding(vertical = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
@@ -4216,6 +4291,58 @@ private fun IOSHomeScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Unclipped floating drag ghost (renders ABOVE HorizontalPager & Dock so dragging into Dock never clips!)
+    // Also auto-flips pages when holding a dragged icon near the left or right screen edge!
+    val ghostApp = draggingHomeApp
+    if (ghostApp != null) {
+        val originRect = appBounds[ghostApp.packageName]
+        if (originRect != null) {
+            val ghostCenterX = originRect.center.x + draggingHomeDelta.x
+            val ghostCenterY = originRect.center.y + draggingHomeDelta.y
+            val screenWidthPx = LocalContext.current.resources.displayMetrics.widthPixels.toFloat()
+            val edgeMarginPx = with(androidx.compose.ui.platform.LocalDensity.current) { 38.dp.toPx() }
+            val edgeDir = when {
+                ghostCenterX < edgeMarginPx && page > 0 -> -1
+                ghostCenterX > screenWidthPx - edgeMarginPx && page < pageCount - 1 -> 1
+                else -> 0
+            }
+            LaunchedEffect(ghostApp.packageName, edgeDir) {
+                if (edgeDir != 0) {
+                    delay(460L)
+                    val targetPage = (page + edgeDir).coerceIn(0, pageCount - 1)
+                    if (targetPage != page) {
+                        WippixHaptics.tick(view)
+                        moveHomeEntryToPage(ghostApp.packageName, targetPage)
+                        pagerState.animateScrollToPage(targetPage + 1)
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+            ) {
+                Box(
+                    Modifier
+                        .graphicsLayer {
+                            translationX = ghostCenterX - 34.dp.toPx()
+                            translationY = ghostCenterY - 34.dp.toPx()
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                            shadowElevation = 22f
+                        }
+                ) {
+                    IOS27AppIconTile(
+                        bitmap = ghostApp.icon,
+                        packageName = ghostApp.packageName,
+                        label = ghostApp.label,
+                        size = 62.dp,
+                        appearance = LocalWippixIconAppearance.current
+                    )
                 }
             }
         }
@@ -5509,6 +5636,7 @@ private fun IOSAppIcon(
     onClick: () -> Unit,
     onPosition: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onMove: (Offset) -> Unit = {},
+    onDragDeltaChange: (Offset) -> Unit = {},
     onContextMenu: () -> Unit = {},
     onRemoveFromHome: (String) -> Unit = {}
 ) {
@@ -5527,6 +5655,7 @@ private fun IOSAppIcon(
         label = "home-icon-press-scale"
     )
     val currentOnMove by rememberUpdatedState(onMove)
+    val currentOnDragDeltaChange by rememberUpdatedState(onDragDeltaChange)
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnContextMenu by rememberUpdatedState(onContextMenu)
     val currentEditing by rememberUpdatedState(editing)
@@ -5556,20 +5685,25 @@ private fun IOSAppIcon(
                     detectDragGestures(
                         onDragStart = { WippixHaptics.tick(view) },
                         onDragEnd = {
-                            if (dragDelta != Offset.Zero) currentOnMove(dragDelta)
+                            val finalDelta = dragDelta
                             dragDelta = Offset.Zero
+                            currentOnDragDeltaChange(Offset.Zero)
+                            if (finalDelta != Offset.Zero) currentOnMove(finalDelta)
                         },
-                        onDragCancel = { dragDelta = Offset.Zero },
+                        onDragCancel = {
+                            dragDelta = Offset.Zero
+                            currentOnDragDeltaChange(Offset.Zero)
+                        },
                         onDrag = { change, amount ->
                             dragDelta += amount
+                            currentOnDragDeltaChange(dragDelta)
                             change.consume()
                         }
                     )
                 }
             }
             .graphicsLayer {
-                translationX = dragDelta.x
-                translationY = dragDelta.y
+                alpha = if (dragDelta != Offset.Zero) 0f else 1f
                 scaleX = animatedDragScale * iconPressScale
                 scaleY = animatedDragScale * iconPressScale
                 rotationZ = if (editing) wobbleAngle else 0f
@@ -8037,6 +8171,21 @@ private fun SettingsScreen(
                                     }
                                 }
                             }
+                            Text("BACKUP & RESTORE LAYOUT", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            IOSSettingsGroup {
+                                IOS27NavRow(Icons.Default.ContentCopy, Color(0xFF0A84FF), "Export Layout Backup", "Copy JSON", showDivider = true) {
+                                    val backupJson = WippixLayoutBackup.exportJson(context)
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Wippix Layout Backup", backupJson))
+                                    Toast.makeText(context, "Layout backup copied to clipboard!", Toast.LENGTH_SHORT).show()
+                                }
+                                IOS27NavRow(Icons.Default.Restore, Color(0xFF34C759), "Restore Layout from Clipboard", "Import JSON", showDivider = false) {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    val res = WippixLayoutBackup.importJson(context, clip)
+                                    Toast.makeText(context, res.getOrElse { it.message ?: "Invalid backup JSON in clipboard" }, Toast.LENGTH_LONG).show()
+                                }
+                            }
                             Spacer(Modifier.height(20.dp))
                         }
                     }
@@ -8416,34 +8565,15 @@ private fun NotificationCentreScreen(
     val lockPrefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     var switcherMode by remember { mutableStateOf(false) }
     var focusLinked by remember { mutableStateOf(lockPrefs.getBoolean("lock_focus_linked", false)) }
-    // Default to ONLY 1 main Lock Screen; users can add more or delete extra faces!
-    var savedFaces by remember {
-        mutableStateOf(
-            runCatching {
-                val raw = lockPrefs.getString("lock_saved_faces_json", null)
-                if (raw.isNullOrBlank()) listOf("Main Lock Screen")
-                else {
-                    val arr = JSONArray(raw)
-                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
-                        .ifEmpty { listOf("Main Lock Screen") }
-                }
-            }.getOrDefault(listOf("Main Lock Screen"))
-        )
-    }
-    var activePreset by remember {
-        mutableIntStateOf(lockPrefs.getInt("lock_active_preset", 0).coerceIn(0, (savedFaces.size - 1).coerceAtLeast(0)))
-    }
-    fun persistFaces(faces: List<String>, activeIdx: Int) {
-        val safeFaces = faces.ifEmpty { listOf("Main Lock Screen") }
+    // Default to ONLY 1 main Lock Screen; each saved face stores its OWN independent clock style, stretch, color & Glass/Solid mode!
+    var savedFaces by remember { mutableStateOf(LockScreenFaceStore.loadFaces(context)) }
+    var activePreset by remember { mutableIntStateOf(LockScreenFaceStore.activeIndex(context, savedFaces.size)) }
+    fun persistFaces(faces: List<LockScreenFace>, activeIdx: Int) {
+        val safeFaces = faces.ifEmpty { listOf(LockScreenFace("main", "Main Lock Screen")) }
         val safeIdx = activeIdx.coerceIn(0, safeFaces.lastIndex)
         savedFaces = safeFaces
         activePreset = safeIdx
-        val arr = JSONArray()
-        safeFaces.forEach { arr.put(it) }
-        lockPrefs.edit()
-            .putString("lock_saved_faces_json", arr.toString())
-            .putInt("lock_active_preset", safeIdx)
-            .apply()
+        LockScreenFaceStore.saveFaces(context, safeFaces, safeIdx)
     }
     val activeScrimTint = Color(0x18000000)
     val cameraManager = remember(context) { context.getSystemService(Context.CAMERA_SERVICE) as CameraManager }
@@ -8659,7 +8789,7 @@ private fun NotificationCentreScreen(
                     // Top label matching iOS switcher
                     val pageIdx = switcherPagerState.currentPage
                     Text(
-                        if (pageIdx < savedFaces.size) savedFaces[pageIdx].uppercase(Locale.US)
+                        if (pageIdx < savedFaces.size) savedFaces[pageIdx].name.uppercase(Locale.US)
                         else "ADD NEW LOCK SCREEN",
                         color = Color(0xCCFFFFFF),
                         fontSize = 11.sp,
@@ -8683,6 +8813,7 @@ private fun NotificationCentreScreen(
                         val cardShape = RoundedCornerShape(38.dp)
 
                         if (cardIndex < savedFaces.size) {
+                            val face = savedFaces[cardIndex]
                             val isSelected = cardIndex == activePreset
                             val shortDate = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
 
@@ -8734,12 +8865,12 @@ private fun NotificationCentreScreen(
                                     Spacer(Modifier.height(4.dp))
                                     IOS27LiquidGlassClock(
                                         timeText = timeLine,
-                                        stretchY = savedClockStretch.coerceIn(1.0f, 1.55f),
-                                        weightFraction = savedClockWeight,
-                                        fontStyle = savedClockStyle,
-                                        tintColor = Color(savedClockColorArgb),
-                                        opacity = savedClockOpacity,
-                                        isGlass = savedClockGlass,
+                                        stretchY = face.clockHeight.coerceIn(1.0f, 1.55f),
+                                        weightFraction = face.clockWeight,
+                                        fontStyle = face.clockStyle,
+                                        tintColor = Color(face.clockColorArgb),
+                                        opacity = face.clockOpacity,
+                                        isGlass = face.clockGlass,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Spacer(Modifier.weight(1f))
@@ -8806,9 +8937,14 @@ private fun NotificationCentreScreen(
                                     .border(1.2.dp, Color(0x48FFFFFF), cardShape)
                                     .clickable {
                                         WippixHaptics.confirm(view)
-                                        val nextFaces = savedFaces + "Lock Screen ${savedFaces.size + 1}"
+                                        val nextFace = LockScreenFace(
+                                            id = java.util.UUID.randomUUID().toString().take(8),
+                                            name = "Lock Screen ${savedFaces.size + 1}"
+                                        )
+                                        val nextFaces = savedFaces + nextFace
                                         persistFaces(nextFaces, nextFaces.lastIndex)
-                                        onPickLockWallpaper()
+                                        switcherMode = false
+                                        onCustomizeLockScreen()
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -8909,9 +9045,14 @@ private fun NotificationCentreScreen(
                                 .background(Color(0xFF007AFF))
                                 .clickable {
                                     WippixHaptics.confirm(view)
-                                    val nextFaces = savedFaces + "Lock Screen ${savedFaces.size + 1}"
+                                    val nextFace = LockScreenFace(
+                                        id = java.util.UUID.randomUUID().toString().take(8),
+                                        name = "Lock Screen ${savedFaces.size + 1}"
+                                    )
+                                    val nextFaces = savedFaces + nextFace
                                     persistFaces(nextFaces, nextFaces.lastIndex)
-                                    onPickLockWallpaper()
+                                    switcherMode = false
+                                    onCustomizeLockScreen()
                                 },
                             contentAlignment = Alignment.Center
                         ) {

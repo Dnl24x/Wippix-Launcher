@@ -785,41 +785,63 @@ internal fun SetupWizardOverlay(
 }
 
 /**
- * Authentic Apple Liquid Glass "hello" finale with multilingual crossfade & animated glass light-sweep.
+ * Authentic Apple Liquid Glass hand-drawn cursive "hello" finale over the user's chosen wallpaper.
+ * Aspect-ratio-locked so the calligraphy is always crisp and never squished on any screen width.
  */
 @Composable
 private fun LiquidGlassHelloFinale(
     version: String,
     onEnter: () -> Unit
 ) {
-    val greetings = remember { listOf("hello", "hola", "bonjour", "ciao", "hallo", "salut") }
-    var greetingIndex by remember { mutableIntStateOf(0) }
-    val enterScale = remember { Animatable(0.86f) }
-    val enterAlpha = remember { Animatable(0f) }
+    val drawProgress = remember { Animatable(0f) }
+    val cardAlpha = remember { Animatable(0f) }
+    val cardScale = remember { Animatable(0.92f) }
 
     LaunchedEffect(Unit) {
-        enterAlpha.animateTo(1f, animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing))
+        launch { cardAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
+        launch { cardScale.animateTo(1f, WippixSprings.sheet()) }
+        kotlinx.coroutines.delay(220L)
+        drawProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 2050, easing = FastOutSlowInEasing)
+        )
     }
-    LaunchedEffect(Unit) {
-        enterScale.animateTo(1f, animationSpec = WippixSprings.sheet())
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(2200L)
-            greetingIndex = (greetingIndex + 1) % greetings.size
+
+    // Pre-build the clean normalized cursive "hello" vector path in a 520x180 design box (zero per-frame alloc!)
+    val helloPath = remember {
+        android.graphics.Path().apply {
+            // 'h': rising stem -> tall top loop -> downstroke -> arch -> connector
+            moveTo(42f, 134f)
+            cubicTo(64f, 108f, 94f, 52f, 92f, 30f)
+            cubicTo(90f, 18f, 76f, 22f, 70f, 44f)
+            cubicTo(62f, 74f, 56f, 114f, 52f, 140f)
+            cubicTo(66f, 106f, 92f, 84f, 110f, 88f)
+            cubicTo(124f, 91f, 118f, 134f, 136f, 138f)
+            // 'e': smooth entry -> counter-clockwise bowl -> exit
+            cubicTo(158f, 142f, 184f, 116f, 198f, 98f)
+            cubicTo(208f, 84f, 194f, 76f, 180f, 86f)
+            cubicTo(164f, 98f, 162f, 134f, 188f, 138f)
+            // 'l' #1: tall graceful cursive loop
+            cubicTo(216f, 142f, 250f, 90f, 266f, 36f)
+            cubicTo(271f, 20f, 256f, 20f, 248f, 42f)
+            cubicTo(234f, 84f, 232f, 138f, 256f, 140f)
+            // 'l' #2: matching tall graceful cursive loop
+            cubicTo(282f, 142f, 316f, 90f, 332f, 36f)
+            cubicTo(337f, 20f, 322f, 20f, 314f, 42f)
+            cubicTo(300f, 84f, 298f, 138f, 322f, 140f)
+            // 'o': round cursive bowl + delicate top exit tail
+            cubicTo(346f, 142f, 366f, 116f, 384f, 94f)
+            cubicTo(400f, 78f, 426f, 82f, 430f, 104f)
+            cubicTo(434f, 128f, 412f, 144f, 390f, 138f)
+            cubicTo(372f, 132f, 372f, 102f, 392f, 90f)
+            cubicTo(410f, 80f, 434f, 98f, 466f, 92f)
+            cubicTo(476f, 90f, 484f, 86f, 490f, 82f)
         }
     }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "hello-shimmer")
-    val shimmerProgress by infiniteTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "hello-shimmer-x"
-    )
+    val helloMeasure = remember(helloPath) { PathMeasure(helloPath, false) }
+    val segmentPath = remember { android.graphics.Path() }
+    val scaledPath = remember { android.graphics.Path() }
+    val fitMatrix = remember { android.graphics.Matrix() }
 
     Box(
         Modifier
@@ -836,16 +858,16 @@ private fun LiquidGlassHelloFinale(
                 )
             }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                if (enterAlpha.value > 0.45f) onEnter()
+                if (drawProgress.value > 0.45f) onEnter()
             }
     ) {
         Column(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = enterAlpha.value
-                    scaleX = enterScale.value
-                    scaleY = enterScale.value
+                    alpha = cardAlpha.value
+                    scaleX = cardScale.value
+                    scaleY = cardScale.value
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -854,65 +876,60 @@ private fun LiquidGlassHelloFinale(
             LiquidGlassPanel(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(176.dp),
-                shape = RoundedCornerShape(38.dp),
+                    .height(168.dp),
+                shape = RoundedCornerShape(36.dp),
                 dockStyle = true,
-                cornerRadiusDp = 38f,
+                cornerRadiusDp = 36f,
                 frostStrength = 0.24f,
-                refractionStrength = 1.48f
+                refractionStrength = 1.12f
             ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    // Animated diagonal Liquid Glass specular light-sweep
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Canvas(Modifier.fillMaxSize()) {
-                        val sweepX = size.width * shimmerProgress
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = 0.22f),
-                                    Color(0x389AD8FF),
-                                    Color.White.copy(alpha = 0.18f),
-                                    Color.Transparent
-                                ),
-                                start = androidx.compose.ui.geometry.Offset(sweepX - size.width * 0.32f, 0f),
-                                end = androidx.compose.ui.geometry.Offset(sweepX + size.width * 0.32f, size.height)
+                        val p = drawProgress.value.coerceIn(0f, 1f)
+                        if (p <= 0.001f) return@Canvas
+                        segmentPath.reset()
+                        helloMeasure.getSegment(0f, helloMeasure.length * p, segmentPath, true)
+
+                        // Uniform aspect-ratio fit inside the glass capsule (never squished!)
+                        val scale = minOf(size.width / 520f, size.height / 172f)
+                        val offsetX = (size.width - 520f * scale) * 0.5f
+                        val offsetY = (size.height - 172f * scale) * 0.5f
+                        fitMatrix.reset()
+                        fitMatrix.setScale(scale, scale)
+                        fitMatrix.postTranslate(offsetX, offsetY)
+                        scaledPath.reset()
+                        segmentPath.transform(fitMatrix, scaledPath)
+                        val composePath = scaledPath.asComposePath()
+
+                        // Soft luminous Liquid Glass cyan aura
+                        drawPath(
+                            path = composePath,
+                            brush = Brush.horizontalGradient(
+                                listOf(Color(0x667DD3FC), Color(0x99FFFFFF), Color(0x66A5B4FC))
+                            ),
+                            style = Stroke(
+                                width = (13f * scale).coerceIn(7f, 16f),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
                             )
                         )
-                    }
-                    AnimatedContent(
-                        targetState = greetings[greetingIndex],
-                        transitionSpec = {
-                            (fadeIn(tween(420, easing = FastOutSlowInEasing)) +
-                                androidx.compose.animation.scaleIn(initialScale = 0.92f, animationSpec = tween(420, easing = FastOutSlowInEasing)))
-                                .togetherWith(
-                                    fadeOut(tween(300, easing = FastOutSlowInEasing)) +
-                                        androidx.compose.animation.scaleOut(targetScale = 1.05f, animationSpec = tween(300, easing = FastOutSlowInEasing))
-                                )
-                        },
-                        label = "hello-word-cycle"
-                    ) { word ->
-                        Box(contentAlignment = Alignment.Center) {
-                            // Subtle luminous glow behind text
-                            Text(
-                                text = word,
-                                color = Color(0x558BD5FF),
-                                fontSize = 66.sp,
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = (-1.6).sp,
-                                modifier = Modifier.offset(y = 2.dp)
+                        // Crisp crystal white calligraphic core stroke
+                        drawPath(
+                            path = composePath,
+                            brush = Brush.verticalGradient(
+                                listOf(Color.White, Color(0xFFE8F6FF), Color(0xE6FFFFFF))
+                            ),
+                            style = Stroke(
+                                width = (6.2f * scale).coerceIn(3.5f, 8.5f),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
                             )
-                            Text(
-                                text = word,
-                                color = Color.White,
-                                fontSize = 66.sp,
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = (-1.6).sp
-                            )
-                        }
+                        )
                     }
                 }
             }

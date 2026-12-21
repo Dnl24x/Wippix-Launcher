@@ -109,26 +109,33 @@ internal fun LockScreenCustomizer(
     val view = LocalView.current
     val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
 
-    var fontStyle by remember { mutableStateOf(prefs.getString("lock_clock_style", "Classic").orEmpty().ifBlank { "Classic" }) }
-    var stretchY by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_height", 1.08f).coerceIn(1.0f, 2.35f)) }
-    var weightFraction by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_weight", 0.62f).coerceIn(0f, 1f)) }
-    var opacity by remember { mutableFloatStateOf(prefs.getFloat("lock_clock_opacity", 0.84f).coerceIn(0.18f, 1.0f)) }
-    var isGlass by remember { mutableStateOf(prefs.getBoolean("lock_clock_glass", true)) }
-    var colorArgb by remember { mutableIntStateOf(prefs.getInt("lock_clock_color_argb", Color(0xFFFFFFFF).toArgb())) }
+    val initialFace = remember(context) {
+        val faces = LockScreenFaceStore.loadFaces(context)
+        faces[LockScreenFaceStore.activeIndex(context, faces.size)]
+    }
+
+    var fontStyle by remember { mutableStateOf(initialFace.clockStyle) }
+    var stretchY by remember { mutableFloatStateOf(initialFace.clockHeight.coerceIn(1.0f, 2.35f)) }
+    var weightFraction by remember { mutableFloatStateOf(initialFace.clockWeight.coerceIn(0f, 1f)) }
+    var opacity by remember { mutableFloatStateOf(initialFace.clockOpacity.coerceIn(0.18f, 1.0f)) }
+    var isGlass by remember { mutableStateOf(initialFace.clockGlass) }
+    var colorArgb by remember { mutableIntStateOf(initialFace.clockColorArgb) }
 
     val dateLine = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
     val is24h = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
     val timeLine = remember(is24h) { SimpleDateFormat(if (is24h) "HH:mm" else "h:mm", Locale.getDefault()).format(Date()) }
 
     fun persist() {
-        prefs.edit()
-            .putString("lock_clock_style", fontStyle)
-            .putFloat("lock_clock_height", stretchY)
-            .putFloat("lock_clock_weight", weightFraction)
-            .putFloat("lock_clock_opacity", opacity)
-            .putBoolean("lock_clock_glass", isGlass)
-            .putInt("lock_clock_color_argb", colorArgb)
-            .apply()
+        LockScreenFaceStore.updateActiveFace(context) { face ->
+            face.copy(
+                clockStyle = fontStyle,
+                clockHeight = stretchY,
+                clockWeight = weightFraction,
+                clockOpacity = opacity,
+                clockGlass = isGlass,
+                clockColorArgb = colorArgb
+            )
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0D14))) {
