@@ -353,26 +353,24 @@ internal fun LockScreenCustomizer(
                     )
                 }
 
-                // Horizontal "12" Font Picker Row
+                // Horizontal "12" Font Picker Row (all 5 cards fit cleanly with zero clipping!)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LOCK_FONT_OPTIONS.forEach { opt ->
                         val selected = fontStyle == opt.id
                         Box(
                             modifier = Modifier
-                                .width(72.dp)
-                                .height(56.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (selected) Color(0x28FFFFFF) else Color.Transparent)
+                                .weight(1f)
+                                .height(54.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(if (selected) Color(0x2CFFFFFF) else Color(0x10FFFFFF))
                                 .border(
                                     width = if (selected) 1.5.dp else 0.8.dp,
-                                    color = if (selected) Color(0xCCFFFFFF) else Color(0x28FFFFFF),
-                                    shape = RoundedCornerShape(16.dp)
+                                    color = if (selected) Color(0xDDFFFFFF) else Color(0x2AFFFFFF),
+                                    shape = RoundedCornerShape(15.dp)
                                 )
                                 .clickable {
                                     WippixHaptics.tick(view)
@@ -384,7 +382,7 @@ internal fun LockScreenCustomizer(
                             Text(
                                 text = opt.label,
                                 color = Color.White,
-                                fontSize = 28.sp,
+                                fontSize = 24.sp,
                                 fontFamily = opt.family,
                                 fontWeight = opt.weight
                             )

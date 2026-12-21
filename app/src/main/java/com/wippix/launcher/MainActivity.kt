@@ -288,7 +288,8 @@ class MainActivity : ComponentActivity() {
     private var unlockReceiverRegistered = false
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SCREEN_OFF || action == Intent.ACTION_USER_PRESENT) {
                 val enabled = getSharedPreferences("wippix_settings", MODE_PRIVATE)
                     .getBoolean("lock_screen_on_unlock", true)
                 if (enabled) lockScreenTriggerCount++
@@ -340,7 +341,10 @@ class MainActivity : ComponentActivity() {
         refreshWallpaper()
         refreshLockWallpaper()
         if (!unlockReceiverRegistered) {
-            val unlockFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
+            val unlockFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(unlockReceiver, unlockFilter, Context.RECEIVER_EXPORTED)
             } else {
@@ -1565,15 +1569,28 @@ private fun WippixLauncher(
     var showLockScreenSettings by remember { mutableStateOf(false) }
     var showControlCentre by remember { mutableStateOf(false) }
     var showNotificationCentre by remember { mutableStateOf(false) }
+    var lockScreenInstantReveal by remember { mutableStateOf(false) }
+    var unlockFlyInTrigger by remember { mutableIntStateOf(0) }
     var showWippixAI by remember { mutableStateOf(false) }
     var showWippixConnect by remember { mutableStateOf(false) }
     var showCursed000 by remember { mutableStateOf(false) }
+    fun sendAppToDock(packageName: String) {
+        val updated = dockPackages.toMutableList()
+        if (packageName in updated) return
+        if (updated.size < 4) {
+            updated.add(packageName)
+        } else {
+            updated[3] = packageName
+        }
+        onDockPackagesChanged(updated.take(4))
+    }
     LaunchedEffect(lockScreenTriggerCount) {
         if (lockScreenTriggerCount > 0 && !setupRequired) {
             showControlCentre = false
             showWippixAI = false
             showSpotlight = false
             showLibrary = false
+            lockScreenInstantReveal = true
             showNotificationCentre = true
         }
     }
@@ -1955,19 +1972,32 @@ private fun WippixLauncher(
         ) {
         // Persistent Home Screen base layer: ZERO live RenderNode blur & ZERO root recompositions!
         // Smoothly fades to alpha=0 when covered by Settings/Library/Lock Screen so Android skips drawing it completely.
+        // Plays authentic iOS unlock fly-in / zoom-in spring settle when unlocking from the Lock Screen!
+        val unlockFlyInAnim = remember { Animatable(1f) }
+        LaunchedEffect(unlockFlyInTrigger) {
+            if (unlockFlyInTrigger > 0 && !reduceMotionSetting) {
+                unlockFlyInAnim.snapTo(0f)
+                unlockFlyInAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
+            } else {
+                unlockFlyInAnim.snapTo(1f)
+            }
+        }
         val blockHomeTouches = anyOverlayActive || setupRequired || showUpdateWelcome || updateState.updateFlowActive
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val homeTilt = tiltState.value
-                    val homeScale = 1f - effectiveDepth * 0.065f
+                    val flyP = unlockFlyInAnim.value.coerceIn(0f, 1.15f)
+                    val unlockZoomScale = 1.18f - 0.18f * flyP
+                    val homeScale = (1f - effectiveDepth * 0.065f) * unlockZoomScale
                     scaleX = homeScale
                     scaleY = homeScale
                     val useHomeParallax = parallaxEnabled && !reduceMotionSetting && !liteModeSetting && effectiveDepth <= 0.1f
                     translationX = if (useHomeParallax) -homeTilt.x * 6.5.dp.toPx() * parallaxStrength else 0f
-                    translationY = if (useHomeParallax) -homeTilt.y * 4.5.dp.toPx() * parallaxStrength else 0f
-                    alpha = if (showNotificationCentre) 0f else (1f - effectiveDepth * 1.12f).coerceIn(0f, 1f)
+                    translationY = (if (useHomeParallax) -homeTilt.y * 4.5.dp.toPx() * parallaxStrength else 0f) +
+                        (1f - flyP.coerceIn(0f, 1f)) * (-18.dp.toPx())
+                    alpha = if (showNotificationCentre) 0f else ((1f - effectiveDepth * 1.12f) * flyP).coerceIn(0f, 1f)
                 }
                 .pointerInput(blockHomeTouches) {
                     if (blockHomeTouches) {
@@ -2055,6 +2085,7 @@ private fun WippixLauncher(
                     apps,
                     { packageName -> launchFromLauncher(packageName, null) },
                     onAppInfo = { packageName -> runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$packageName") }) } },
+                    onSendToDock = { packageName -> sendAppToDock(packageName) },
                     onClose = { showSpotlight = false; liveSpotlightDrag = 0f },
                     onOpenSettings = { showSpotlight = false; liveSpotlightDrag = 0f; showSettings = true }
                 )
@@ -2095,6 +2126,7 @@ private fun WippixLauncher(
                             })
                         }
                     },
+                    onSendToDock = { packageName -> sendAppToDock(packageName) },
                     onOpenSettings = { showLibrary = false; liveLibraryDrag = 0f; showSettings = true },
                     onClose = { showLibrary = false; liveLibraryDrag = 0f }
                 )
@@ -2249,11 +2281,12 @@ private fun WippixLauncher(
             }
         }
 
-        // Interactive Notification Centre overlay (tracks top-edge pull 1:1 + spring settle)
+        // Interactive Notification Centre / Lock Screen overlay (0.0s instant reveal on wake + iOS unlock fly-in!)
         AnimatedVisibility(
             visible = showNotificationCentre || liveNotificationDrag > 0.02f,
-            enter = slideInVertically(initialOffsetY = { -it / 3 }, animationSpec = WippixSprings.sheet()) + fadeIn(tween(180)),
-            exit = slideOutVertically(targetOffsetY = { -it / 3 }, animationSpec = WippixSprings.sheet()) + fadeOut(tween(150))
+            enter = if (lockScreenInstantReveal) androidx.compose.animation.EnterTransition.None
+                else slideInVertically(initialOffsetY = { -it / 3 }, animationSpec = WippixSprings.sheet()) + fadeIn(tween(150)),
+            exit = slideOutVertically(targetOffsetY = { -it / 2 }, animationSpec = WippixSprings.sheet()) + fadeOut(tween(160))
         ) {
             val dragProgress = if (showNotificationCentre) 1f else liveNotificationDrag.coerceIn(0f, 1f)
             Box(
@@ -2271,10 +2304,16 @@ private fun WippixLauncher(
                     mediaArtist = islandMediaArtist,
                     mediaPackage = islandMediaPackage,
                     mediaPlaying = islandMediaPlaying,
-                    onBack = { showNotificationCentre = false; liveNotificationDrag = 0f },
+                    onBack = {
+                        showNotificationCentre = false
+                        liveNotificationDrag = 0f
+                        lockScreenInstantReveal = false
+                        unlockFlyInTrigger++
+                    },
                     onCustomizeLockScreen = {
                         showNotificationCentre = false
                         liveNotificationDrag = 0f
+                        lockScreenInstantReveal = false
                         showLockScreenSettings = true
                     },
                     onPickLockWallpaper = onPickLockWallpaper,
@@ -2282,6 +2321,7 @@ private fun WippixLauncher(
                         launchFromLauncher(appPackage, null)
                         showNotificationCentre = false
                         liveNotificationDrag = 0f
+                        lockScreenInstantReveal = false
                     }
                 )
             }
@@ -2470,9 +2510,47 @@ private fun WippixLauncher(
             if (setupRequired) {
                 SetupWizardOverlay(
                     version = appVersion,
+                    wallpaper = wallpaper,
                     onPickWallpaper = onPickWallpaper,
                     onChooseBuiltinWallpaper = onChooseBuiltinWallpaper,
                     onKeepCurrentWallpaper = onResetWallpaper,
+                    onOrganizeHomeLayout = {
+                        val dockSet = dockPackages.toSet()
+                        val candidates = apps.filterNot { it.packageName in dockSet }
+                        val buckets = linkedMapOf<String, MutableList<String>>()
+                        candidates.forEach { app ->
+                            val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
+                            val cat = when {
+                                app.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
+                                    listOf("game", "minecraft", "roblox", "clash", "pubg", "steam").any { it in key } -> "Games"
+                                app.category == android.content.pm.ApplicationInfo.CATEGORY_SOCIAL ||
+                                    listOf("whatsapp", "telegram", "discord", "instagram", "tiktok", "snapchat", "messenger", "reddit", "facebook").any { it in key } -> "Social"
+                                app.category == android.content.pm.ApplicationInfo.CATEGORY_AUDIO ||
+                                    app.category == android.content.pm.ApplicationInfo.CATEGORY_VIDEO ||
+                                    listOf("youtube", "spotify", "music", "netflix", "twitch", "video").any { it in key } -> "Entertainment"
+                                app.category == android.content.pm.ApplicationInfo.CATEGORY_IMAGE ||
+                                    listOf("camera", "photos", "gallery", "editor", "paint").any { it in key } -> "Creativity"
+                                app.category == android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY ||
+                                    listOf("drive", "docs", "notes", "office", "notion", "bank", "wallet", "mail", "gmail").any { it in key } -> "Productivity"
+                                else -> null
+                            }
+                            if (cat != null) {
+                                buckets.getOrPut(cat) { mutableListOf() }.add(app.packageName)
+                            }
+                        }
+                        val generatedFolders = buckets.entries
+                            .filter { it.value.size >= 2 }
+                            .map { (name, pkgs) ->
+                                HomeFolder(
+                                    id = "setup-folder-${name.lowercase(Locale.ROOT)}",
+                                    name = name,
+                                    packages = pkgs.take(9)
+                                )
+                            }
+                        if (generatedFolders.isNotEmpty()) {
+                            onHomeFoldersChanged(generatedFolders)
+                        }
+                    },
                     onFinished = onSetupFinished
                 )
             }
@@ -2700,6 +2778,16 @@ private fun IOSHomeScreen(
         }
     }
 
+    fun sendHomeAppToDock(packageName: String) {
+        val updatedDock = dockPackages.toMutableList()
+        if (packageName !in updatedDock) {
+            if (updatedDock.size < 4) updatedDock.add(packageName)
+            else updatedDock[3] = packageName
+            WippixHaptics.confirm(view)
+            onDockPackagesChanged(updatedDock.take(4))
+        }
+    }
+
     fun finishHomeAppMove(packageName: String, delta: Offset) {
         val source = appBounds[packageName] ?: return
         val dropPoint = source.center + delta
@@ -2710,7 +2798,9 @@ private fun IOSHomeScreen(
             moveHomeEntryToPage(packageName, pageTarget)
             return
         }
-        if (dockBounds != androidx.compose.ui.geometry.Rect.Zero && dockBounds.inflate(36f).contains(dropPoint)) {
+        val inDockZone = dockBounds != androidx.compose.ui.geometry.Rect.Zero &&
+            (dockBounds.inflate(64f).contains(dropPoint) || dropPoint.y >= dockBounds.top - 110f)
+        if (inDockZone) {
             val dockEntries = appBounds.entries.filter { it.key.startsWith("dock:") }
             val closestDockPackage = dockEntries.minByOrNull { (_, rect) ->
                 kotlin.math.abs(rect.center.x - dropPoint.x)
@@ -2720,10 +2810,10 @@ private fun IOSHomeScreen(
                 if (updatedDock.size < 4) {
                     val insertIdx = closestDockPackage?.let { updatedDock.indexOf(it) } ?: updatedDock.size
                     updatedDock.add(insertIdx.coerceIn(0, updatedDock.size), packageName)
-                } else if (closestDockPackage != null) {
-                    // Authentic iOS 27 swap: dropping a Home Screen app onto a full Dock replaces the icon under your finger
-                    val targetIndex = updatedDock.indexOf(closestDockPackage)
-                    if (targetIndex >= 0) updatedDock[targetIndex] = packageName
+                } else {
+                    // Authentic iOS 27 swap: dropping a Home Screen app onto a full 4-app Dock replaces the closest icon
+                    val targetIndex = closestDockPackage?.let { updatedDock.indexOf(it) }?.takeIf { it >= 0 } ?: 3
+                    updatedDock[targetIndex] = packageName
                 }
             } else if (closestDockPackage != null && closestDockPackage != packageName) {
                 val from = updatedDock.indexOf(packageName)
@@ -3019,6 +3109,7 @@ private fun IOSHomeScreen(
                                 }
                             },
                             onOpenSettings = onOpenSettings,
+                            onSendToDock = { pkg -> sendHomeAppToDock(pkg) },
                             onClose = { pagerScope.launch { pagerState.animateScrollToPage(pageCount) } }
                         )
                     }
@@ -3131,6 +3222,10 @@ private fun IOSHomeScreen(
                                                     onEditHomeScreen = {
                                                         selectedHomeApp = null
                                                         editing = true
+                                                    },
+                                                    onSendToDock = {
+                                                        selectedHomeApp = null
+                                                        sendHomeAppToDock(app.packageName)
                                                     },
                                                     onRemoveFromHome = {
                                                         selectedHomeApp = null
@@ -3947,13 +4042,46 @@ private fun IOSHomeScreen(
         }
     }
 
-    // Exact iOS 27 Open Folder (matches 03.jpg: large bold title floating ABOVE centered 3x3 Liquid Glass squircle!)
+    // Exact iOS 27 Open Folder with silky spring zoom animation & always-available inline rename!
     val openedFolder = homeFolders.firstOrNull { it.id == openedFolderId }
-    if (openedFolder != null) {
-        var folderNameDraft by remember(openedFolder.id) { mutableStateOf(openedFolder.name) }
-        Dialog(onDismissRequest = { openedFolderId = null }) {
+    var lastOpenedFolder by remember { mutableStateOf<HomeFolder?>(null) }
+    if (openedFolder != null) lastOpenedFolder = openedFolder
+    val displayFolder = openedFolder ?: lastOpenedFolder
+
+    AnimatedVisibility(
+        visible = openedFolder != null,
+        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.72f, animationSpec = WippixSprings.sheet()),
+        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.78f, animationSpec = WippixSprings.sheet())
+    ) {
+        val folder = displayFolder ?: return@AnimatedVisibility
+        var folderNameDraft by remember(folder.id, folder.name) { mutableStateOf(folder.name) }
+        var renamingFolder by remember(folder.id) { mutableStateOf(editing) }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0x66060912))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (renamingFolder) {
+                        val name = folderNameDraft.trim().ifBlank { "Folder" }
+                        if (name != folder.name) {
+                            onHomeFoldersChanged(homeFolders.map { if (it.id == folder.id) it.copy(name = name) else it })
+                        }
+                        renamingFolder = false
+                    } else {
+                        openedFolderId = null
+                    }
+                }
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
@@ -3961,7 +4089,7 @@ private fun IOSHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    if (editing) {
+                    if (renamingFolder || editing) {
                         BasicTextField(
                             value = folderNameDraft,
                             onValueChange = { folderNameDraft = it.take(24) },
@@ -3974,24 +4102,46 @@ private fun IOSHomeScreen(
                                 inner()
                             }
                         )
-                        Text(
-                            "Done",
-                            color = Color(0xFF7DD3FC),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                val name = folderNameDraft.trim().ifBlank { "Folder" }
-                                onHomeFoldersChanged(homeFolders.map { if (it.id == openedFolder.id) it.copy(name = name) else it })
-                            }.padding(6.dp)
-                        )
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFF007AFF))
+                                .clickable {
+                                    WippixHaptics.confirm(view)
+                                    val name = folderNameDraft.trim().ifBlank { "Folder" }
+                                    onHomeFoldersChanged(homeFolders.map { if (it.id == folder.id) it.copy(name = name) else it })
+                                    renamingFolder = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     } else {
-                        Text(
-                            openedFolder.name,
-                            color = Color.White,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp
-                        )
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    WippixHaptics.tick(view)
+                                    renamingFolder = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                folder.name,
+                                color = Color.White,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.5).sp
+                            )
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Rename Folder",
+                                tint = Color(0x99FFFFFF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
                 LiquidGlassPanel(
@@ -4003,7 +4153,7 @@ private fun IOSHomeScreen(
                     refractionStrength = 1.28f
                 ) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val members = openedFolder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                        val members = folder.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
                             modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
@@ -4015,7 +4165,7 @@ private fun IOSHomeScreen(
                                     Modifier.fillMaxWidth().clickable {
                                         WippixHaptics.tap(view)
                                         openedFolderId = null
-                                        onLaunch(member.packageName, appBounds["folder:${openedFolder.id}"])
+                                        onLaunch(member.packageName, appBounds["folder:${folder.id}"])
                                     }.padding(vertical = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -4042,9 +4192,9 @@ private fun IOSHomeScreen(
                                             color = Color(0xFFFFB4AB),
                                             fontSize = 10.sp,
                                             modifier = Modifier.clickable {
-                                                val updated = openedFolder.packages - member.packageName
-                                                val remaining = homeFolders.filterNot { it.id == openedFolder.id } +
-                                                    if (updated.size >= 2) listOf(openedFolder.copy(packages = updated)) else emptyList()
+                                                val updated = folder.packages - member.packageName
+                                                val remaining = homeFolders.filterNot { it.id == folder.id } +
+                                                    if (updated.size >= 2) listOf(folder.copy(packages = updated)) else emptyList()
                                                 onHomeFoldersChanged(remaining)
                                                 if (updated.size < 2) openedFolderId = null
                                             }
@@ -4057,7 +4207,7 @@ private fun IOSHomeScreen(
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                     .background(Color(0x28FF453A)).clickable {
-                                        onHomeFoldersChanged(homeFolders.filterNot { it.id == openedFolder.id })
+                                        onHomeFoldersChanged(homeFolders.filterNot { it.id == folder.id })
                                         openedFolderId = null
                                     }.padding(vertical = 9.dp),
                                 horizontalArrangement = Arrangement.Center
@@ -4767,6 +4917,7 @@ private fun HomeAppContextMenu(
     onAppInfo: () -> Unit,
     onToggleProtection: () -> Unit,
     onEditHomeScreen: () -> Unit,
+    onSendToDock: (() -> Unit)? = null,
     onRemoveFromHome: () -> Unit
 ) {
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -4799,6 +4950,7 @@ private fun HomeAppContextMenu(
                 onAppInfo = onAppInfo,
                 onToggleProtection = onToggleProtection,
                 onEdit = onEditHomeScreen,
+                onSendToDock = onSendToDock,
                 onRemove = onRemoveFromHome
             )
         }
@@ -4846,6 +4998,7 @@ private fun DockAppContextMenu(
                 onAppInfo = onAppInfo,
                 onToggleProtection = onToggleProtection,
                 onEdit = onRearrange,
+                onSendToDock = null,
                 onRemove = onRemoveFromDock
             )
         }
@@ -4864,6 +5017,7 @@ private fun AppActionMenuCard(
     onAppInfo: () -> Unit,
     onToggleProtection: () -> Unit,
     onEdit: () -> Unit,
+    onSendToDock: (() -> Unit)? = null,
     onRemove: () -> Unit
 ) {
     // Matches official iOS 27 Light Frosted Liquid Glass Context Menu (Image 1)
@@ -4902,7 +5056,10 @@ private fun AppActionMenuCard(
                 Icon(Icons.Default.ViewAgenda, contentDescription = null, tint = Color(0x8814151A), modifier = Modifier.size(18.dp))
             }
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).height(0.6.dp).background(Color(0x1F000000)))
-            HomeAppAction(Icons.Default.OpenInNew, "Open", ink, onOpen)
+            HomeAppAction(Icons.Default.OpenInNew, "Open ${app.label}", ink, onOpen)
+            if (onSendToDock != null) {
+                HomeAppAction(Icons.Default.PushPin, "Send to Dock", Color(0xFF007AFF), onSendToDock)
+            }
             HomeAppAction(Icons.Default.Edit, editLabel, ink, onEdit)
             HomeAppAction(
                 Icons.Default.Fingerprint,
@@ -4910,10 +5067,8 @@ private fun AppActionMenuCard(
                 ink,
                 onToggleProtection
             )
-            HomeAppAction(Icons.Default.RemoveCircleOutline, removeLabel, Color(0xFFFF3B30), onRemove)
-            HomeAppAction(Icons.Default.PhoneIphone, editLabel, ink, onEdit)
-            HomeAppAction(Icons.Default.OpenInNew, "Open ${app.label}", ink, onOpen)
             HomeAppAction(Icons.Default.Info, "App Info", ink, onAppInfo)
+            HomeAppAction(Icons.Default.RemoveCircleOutline, removeLabel, Color(0xFFFF3B30), onRemove)
 
             // Bottom iOS 27 widget-size preview icon strip
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).height(0.5.dp).background(Color(0x1C000000)))
@@ -11207,6 +11362,7 @@ private fun AppLibrary(
     onAppProtectionChanged: (String, Boolean) -> Unit,
     onAppInfo: (String) -> Unit,
     onOpenSettings: () -> Unit = {},
+    onSendToDock: (String) -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -11621,6 +11777,10 @@ private fun AppLibrary(
                         selectedApp = null
                         launchApp(app.packageName)
                     }
+                    HomeAppAction(Icons.Default.PushPin, "Send to Dock", Color(0xFF7DD3FC)) {
+                        selectedApp = null
+                        onSendToDock(app.packageName)
+                    }
                     HomeAppAction(Icons.Default.Info, "App info", libraryPrimary) {
                         selectedApp = null
                         onAppInfo(app.packageName)
@@ -11645,6 +11805,7 @@ private data class SpotlightContact(val id: Long, val key: String, val name: Str
 @Composable
 private fun SpotlightSearchScreen(
     apps: List<LauncherApp>, onLaunch: (String) -> Unit, onAppInfo: (String) -> Unit,
+    onSendToDock: (String) -> Unit = {},
     onClose: () -> Unit, onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
@@ -11652,6 +11813,7 @@ private fun SpotlightSearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { delay(120); focusRequester.requestFocus(); keyboardController?.show() }
     var query by remember { mutableStateOf("") }
+    var selectedSpotlightApp by remember { mutableStateOf<LauncherApp?>(null) }
     var contactsAllowed by remember {
         mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
     }
@@ -11824,7 +11986,10 @@ private fun SpotlightSearchScreen(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 rowApps.forEach { app ->
                                     Column(
-                                        Modifier.weight(1f).clickable { onLaunch(app.packageName) },
+                                        Modifier.weight(1f).combinedClickable(
+                                            onClick = { onLaunch(app.packageName) },
+                                            onLongClick = { selectedSpotlightApp = app }
+                                        ),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
@@ -11866,7 +12031,7 @@ private fun SpotlightSearchScreen(
                     ) {
                         Column {
                             appResults.forEach { app ->
-                                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onLaunch(app.packageName) }, onLongClick = { onAppInfo(app.packageName) }).padding(11.dp),
+                                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onLaunch(app.packageName) }, onLongClick = { selectedSpotlightApp = app }).padding(11.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                                     IOS27AppIconTile(
                                         bitmap = app.icon,
@@ -12000,6 +12165,42 @@ private fun SpotlightSearchScreen(
             }
         }
     }
+    }
+    selectedSpotlightApp?.let { app ->
+        Dialog(onDismissRequest = { selectedSpotlightApp = null }) {
+            LiquidGlassPanel(Modifier.fillMaxWidth(), RoundedCornerShape(25.dp), dockStyle = true) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        WippixIconFinish(app.icon, app.label, 44.dp, 10.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Search actions", color = Color(0xCCFFFFFF), fontSize = 11.sp)
+                        }
+                        IOSCircleButton(Icons.Default.Close, "Close") { selectedSpotlightApp = null }
+                    }
+                    HomeAppAction(Icons.Default.PlayArrow, "Open", Color.White) {
+                        selectedSpotlightApp = null
+                        onLaunch(app.packageName)
+                    }
+                    HomeAppAction(Icons.Default.PushPin, "Send to Dock", Color(0xFF7DD3FC)) {
+                        selectedSpotlightApp = null
+                        onSendToDock(app.packageName)
+                        onClose()
+                    }
+                    HomeAppAction(Icons.Default.Info, "App Info", Color.White) {
+                        selectedSpotlightApp = null
+                        onAppInfo(app.packageName)
+                    }
+                }
+            }
+        }
     }
 }
 

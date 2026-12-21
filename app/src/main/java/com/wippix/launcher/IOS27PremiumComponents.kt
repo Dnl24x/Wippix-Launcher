@@ -446,21 +446,29 @@ internal fun IOS27LiquidGlassClock(
                 color = argb(0.68f * clampedOpacity, 255, 255, 255)
             }
             listOf(centerY - dotSpread, centerY + dotSpread).forEach { dy ->
-                val dotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.FILL
-                    shader = LinearGradient(
-                        colonCx - dotR, dy - dotR, colonCx + dotR, dy + dotR,
-                        intArrayOf(
-                            argb(0.92f * clampedOpacity, 255, 255, 255),
-                            argb(0.52f * clampedOpacity, r, g, b),
-                            argb(0.80f * clampedOpacity, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2)
-                        ),
-                        floatArrayOf(0f, 0.55f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
+                if (isGlass) {
+                    val dotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        shader = LinearGradient(
+                            colonCx - dotR, dy - dotR, colonCx + dotR, dy + dotR,
+                            intArrayOf(
+                                argb(0.92f * clampedOpacity, 255, 255, 255),
+                                argb(0.52f * clampedOpacity, r, g, b),
+                                argb(0.80f * clampedOpacity, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2)
+                            ),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    nc.drawCircle(colonCx, dy, dotR, dotFill)
+                    nc.drawCircle(colonCx, dy, dotR, dotRim)
+                } else {
+                    val solidDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        color = argb(clampedOpacity, r, g, b)
+                    }
+                    nc.drawCircle(colonCx, dy, dotR, solidDot)
                 }
-                nc.drawCircle(colonCx, dy, dotR, dotFill)
-                if (isGlass) nc.drawCircle(colonCx, dy, dotR, dotRim)
             }
         }
     }

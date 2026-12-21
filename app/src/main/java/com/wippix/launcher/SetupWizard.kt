@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DarkMode
@@ -79,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -118,9 +120,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 internal fun SetupWizardOverlay(
     version: String,
+    wallpaper: androidx.compose.ui.graphics.ImageBitmap? = null,
     onPickWallpaper: () -> Unit,
     onChooseBuiltinWallpaper: () -> Unit,
     onKeepCurrentWallpaper: () -> Unit,
+    onOrganizeHomeLayout: () -> Unit = {},
     onFinished: (String, String, Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -140,32 +144,36 @@ internal fun SetupWizardOverlay(
         onDispose { runCatching { controller?.show(WindowInsetsCompat.Type.systemBars()) } }
     }
 
+    // 0: Black Wippix Boot Logo -> 1: White Multilingual Welcome -> 2: Terms -> 3: Layout & Folders -> 4: Christmas -> 5: Appearance -> 6: Wallpaper -> 7: Connect -> 8: Chosen Wallpaper + Liquid Glass "hello"
     var step by remember { mutableIntStateOf(0) }
     var termsAccepted by remember { mutableStateOf(prefs.getBoolean("terms_accepted", false)) }
+    var importLayoutEnabled by remember { mutableStateOf(true) }
     var christmasEnabled by remember { mutableStateOf(prefs.getBoolean(WippixChristmasPrefs.KEY_ENABLED, true)) }
     var christmasSnow by remember { mutableStateOf(prefs.getBoolean(WippixChristmasPrefs.KEY_SNOW, true)) }
     var christmasLights by remember { mutableStateOf(prefs.getBoolean(WippixChristmasPrefs.KEY_LIGHTS, true)) }
     var themeChoice by remember { mutableStateOf("Light") }
     var iconChoice by remember { mutableStateOf("Wippix iOS-inspired appearance") }
     var islandEnabled by remember { mutableStateOf(true) }
-    var wallpaperChoice by remember { mutableStateOf("Christmas Aurora") }
+    var wallpaperChoice by remember { mutableStateOf("Keep Current Wallpaper") }
+    var christmasPreviewBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     val connectCode = remember { WippixConnectManager.getOrCreateCode(context) }
     var finishTriggered by remember { mutableStateOf(false) }
 
     fun applyChristmasWallpaper() {
         scope.launch {
-            withContext(Dispatchers.IO) {
+            val preview = withContext(Dispatchers.IO) {
                 runCatching {
                     val bmp = generateChristmasWallpaperBitmap()
                     val file = File(context.filesDir, "wippix-christmas-wallpaper.png")
                     file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 96, it) }
-                    bmp.recycle()
                     prefs.edit()
                         .putString("custom_wallpaper_path", file.absolutePath)
                         .remove("custom_wallpaper_uri")
                         .apply()
-                }
+                    bmp.asImageBitmap()
+                }.getOrNull()
             }
+            if (preview != null) christmasPreviewBitmap = preview
         }
     }
 
@@ -182,22 +190,30 @@ internal fun SetupWizardOverlay(
         if (wallpaperChoice == "Christmas Aurora") {
             applyChristmasWallpaper()
         }
+        if (importLayoutEnabled) {
+            onOrganizeHomeLayout()
+        }
         onFinished(iconChoice, themeChoice, islandEnabled)
     }
 
-    val isGlassStage = step == 0 || step == 6
-    val isDarkStep = themeChoice == "Dark" && !isGlassStage
+    val isBootStage = step == 0
+    val isWelcomeStage = step == 1
+    val isHelloFinale = step == 8
+    val isDarkStep = themeChoice == "Dark" && step in 2..7
     val bgBrush = when {
-        isGlassStage -> Brush.verticalGradient(
+        isBootStage -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        isWelcomeStage -> Brush.verticalGradient(listOf(Color.White, Color(0xFFF7F8FC)))
+        isHelloFinale -> Brush.verticalGradient(
             listOf(Color(0xFF071326), Color(0xFF0F294A), Color(0xFF1A4370), Color(0xFF0A1628))
         )
         isDarkStep -> Brush.verticalGradient(listOf(Color(0xFF0B0D14), Color(0xFF121622)))
         else -> Brush.verticalGradient(listOf(Color(0xFFF6F7FB), Color(0xFFEEF2F8)))
     }
-    val primaryText = if (isGlassStage || isDarkStep) Color.White else Color(0xFF111318)
-    val secondaryText = if (isGlassStage || isDarkStep) Color(0xB8FFFFFF) else Color(0xFF5B616E)
+    val primaryText = if (isBootStage || isHelloFinale || isDarkStep) Color.White else Color(0xFF111318)
+    val secondaryText = if (isBootStage || isHelloFinale || isDarkStep) Color(0xB8FFFFFF) else Color(0xFF5B616E)
     val cardBg = if (isDarkStep) Color(0xFF1A1F2C) else Color.White
     val cardBorder = if (isDarkStep) Color(0x28FFFFFF) else Color(0x16000000)
+    val finaleWallpaper = if (wallpaperChoice == "Christmas Aurora") (christmasPreviewBitmap ?: wallpaper) else wallpaper
 
     Box(
         modifier = Modifier
@@ -205,8 +221,28 @@ internal fun SetupWizardOverlay(
             .background(bgBrush)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
     ) {
-        if (christmasEnabled && christmasSnow) {
-            WippixChristmasSnowOverlay(enabled = true, flakeCount = 40)
+        // Show the user's chosen wallpaper full-bleed behind the Step 8 Liquid Glass "hello" finale!
+        if (isHelloFinale && finaleWallpaper != null) {
+            Image(
+                bitmap = finaleWallpaper,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0x28000000),
+                            0.5f to Color(0x14000000),
+                            1f to Color(0x52000000)
+                        )
+                    )
+            )
+        }
+        if (christmasEnabled && christmasSnow && step >= 4) {
+            WippixChristmasSnowOverlay(enabled = true, flakeCount = 36)
         }
 
         Column(
@@ -225,13 +261,13 @@ internal fun SetupWizardOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (step in 1..5) {
+                if (step in 2..7) {
                     Row(
                         Modifier
                             .clip(CircleShape)
                             .clickable {
                                 WippixHaptics.tap(view)
-                                step = (step - 1).coerceAtLeast(0)
+                                step = (step - 1).coerceAtLeast(1)
                             }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -242,9 +278,9 @@ internal fun SetupWizardOverlay(
                 } else {
                     Spacer(Modifier.width(1.dp))
                 }
-                if (step in 1..5) {
+                if (step in 2..7) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (i in 1..5) {
+                        for (i in 2..7) {
                             Box(
                                 Modifier
                                     .size(if (i == step) 7.dp else 5.dp)
@@ -261,146 +297,150 @@ internal fun SetupWizardOverlay(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = {
                     val forward = targetState >= initialState
-                    (fadeIn(WippixSprings.setupPage()) +
-                        slideInHorizontally(WippixSprings.setupPage()) { if (forward) it / 5 else -it / 5 })
-                        .togetherWith(
-                            fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                slideOutHorizontally(tween(180)) { if (forward) -it / 6 else it / 6 }
-                        )
+                    if (initialState == 0 || targetState == 1) {
+                        fadeIn(tween(520, easing = FastOutSlowInEasing))
+                            .togetherWith(fadeOut(tween(380, easing = FastOutSlowInEasing)))
+                    } else {
+                        (fadeIn(WippixSprings.setupPage()) +
+                            slideInHorizontally(WippixSprings.setupPage()) { if (forward) it / 5 else -it / 5 })
+                            .togetherWith(
+                                fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(180)) { if (forward) -it / 6 else it / 6 }
+                            )
+                    }
                 },
                 label = "wippix-setup-step"
             ) { currentStep ->
                 when (currentStep) {
                     0 -> {
-                        // Step 0: Wippix Desktop-style Liquid Glass Welcome Stage!
-                        val pulseInf = rememberInfiniteTransition(label = "welcome-glass-pulse")
-                        val emblemScale by pulseInf.animateFloat(
-                            initialValue = 0.97f,
-                            targetValue = 1.03f,
-                            animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                            label = "emblem-scale"
-                        )
-                        Column(
-                            Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                        // Step 0: iOS-style Black Boot Screen with Wippix Logo Animation
+                        val logoAlpha = remember { Animatable(0f) }
+                        val logoScale = remember { Animatable(0.84f) }
+                        LaunchedEffect(Unit) {
+                            launch { logoAlpha.animateTo(1f, tween(650, easing = FastOutSlowInEasing)) }
+                            launch { logoScale.animateTo(1f, WippixSprings.sheet()) }
+                            kotlinx.coroutines.delay(1650L)
+                            if (step == 0) step = 1
+                        }
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                    step = 1
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Spacer(Modifier.weight(0.7f))
-                            LiquidGlassPanel(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(34.dp),
-                                dockStyle = true,
-                                cornerRadiusDp = 34f,
-                                frostStrength = 0.22f,
-                                refractionStrength = 1.38f
-                            ) {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 22.dp, vertical = 28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(88.dp)
-                                            .graphicsLayer { scaleX = emblemScale; scaleY = emblemScale },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            Modifier
-                                                .size(78.dp)
-                                                .clip(RoundedCornerShape(24.dp))
-                                                .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF0F172A))))
-                                                .border(1.2.dp, Color(0x70FFFFFF), RoundedCornerShape(24.dp)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Image(
-                                                painter = painterResource(R.drawable.wippix_logo),
-                                                contentDescription = "Wippix",
-                                                modifier = Modifier.size(54.dp),
-                                                contentScale = ContentScale.Fit
-                                            )
-                                        }
-                                        if (christmasEnabled) {
-                                            WippixChristmasHat(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .offset(x = (-6).dp, y = (-8).dp)
-                                                    .size(width = 38.dp, height = 32.dp)
-                                                    .graphicsLayer { rotationZ = -18f }
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0x28FFFFFF))
-                                            .border(0.8.dp, Color(0x48FFFFFF), CircleShape)
-                                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            "WIPPIX LAUNCHER $version · CHRISTMAS EDITION",
-                                            color = Color(0xFFE0F2FE),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.4.sp
-                                        )
-                                    }
-                                    Text(
-                                        "Welcome to Wippix.",
-                                        color = Color.White,
-                                        fontSize = 34.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = (-0.8).sp,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        "Your Android phone, reimagined with real-time Liquid Glass, iOS 27 Lock Screen, Christmas Edition, and Wippix Connect.",
-                                        color = Color(0xCCFFFFFF),
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                                    ) {
-                                        listOf("Liquid Glass", "iOS 27 Lock", "Connect").forEach { chip ->
-                                            Box(
-                                                Modifier
-                                                    .clip(CircleShape)
-                                                    .background(Color(0x24FFFFFF))
-                                                    .border(0.6.dp, Color(0x3CFFFFFF), CircleShape)
-                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                                            ) {
-                                                Text("✓ $chip", color = Color(0xFFE8F4FF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF007AFF))
-                                    .clickable {
-                                        WippixHaptics.confirm(view)
-                                        step = 1
+                            Image(
+                                painter = painterResource(R.drawable.wippix_logo),
+                                contentDescription = "Wippix",
+                                modifier = Modifier
+                                    .size(96.dp)
+                                    .graphicsLayer {
+                                        alpha = logoAlpha.value
+                                        scaleX = logoScale.value
+                                        scaleY = logoScale.value
                                     },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("Get Started →", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Spacer(Modifier.height(6.dp))
+                                contentScale = ContentScale.Fit
+                            )
                         }
                     }
 
                     1 -> {
-                        // Step 1: Restored Mandatory Terms of Service & 100% Privacy (in new Apple style!)
+                        // Step 1: Authentic iOS White Multilingual Welcome Screen (tap button or swipe up to start!)
+                        val welcomeWords = remember {
+                            listOf(
+                                "Welcome", "Hello", "Bienvenido", "Bienvenue", "Willkommen",
+                                "Benvenuto", "Olá", "ようこそ", "환영합니다", "Привет", "مرحبا"
+                            )
+                        }
+                        var wordIdx by remember { mutableIntStateOf(0) }
+                        LaunchedEffect(Unit) {
+                            while (true) {
+                                kotlinx.coroutines.delay(2000L)
+                                wordIdx = (wordIdx + 1) % welcomeWords.size
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    var dragY = 0f
+                                    detectVerticalDragGestures(
+                                        onVerticalDrag = { _, amount -> dragY += amount },
+                                        onDragEnd = {
+                                            if (dragY < -48.dp.toPx()) {
+                                                WippixHaptics.confirm(view)
+                                                step = 2
+                                            }
+                                            dragY = 0f
+                                        },
+                                        onDragCancel = { dragY = 0f }
+                                    )
+                                }
+                        ) {
+                            Column(
+                                Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Spacer(Modifier.weight(1f))
+                                AnimatedContent(
+                                    targetState = welcomeWords[wordIdx],
+                                    transitionSpec = {
+                                        (fadeIn(tween(420, easing = FastOutSlowInEasing)) +
+                                            androidx.compose.animation.scaleIn(initialScale = 0.94f, animationSpec = tween(420, easing = FastOutSlowInEasing)))
+                                            .togetherWith(
+                                                fadeOut(tween(300, easing = FastOutSlowInEasing)) +
+                                                    androidx.compose.animation.scaleOut(targetScale = 1.04f, animationSpec = tween(300, easing = FastOutSlowInEasing))
+                                            )
+                                    },
+                                    label = "ios-white-welcome-cycle"
+                                ) { word ->
+                                    Text(
+                                        text = word,
+                                        color = Color(0xFF111318),
+                                        fontSize = 54.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-1.4).sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = "Wippix Launcher $version",
+                                    color = Color(0xFF6E7480),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Spacer(Modifier.weight(1.1f))
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF007AFF))
+                                        .clickable {
+                                            WippixHaptics.confirm(view)
+                                            step = 2
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Get Started", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = "Swipe up or tap to begin",
+                                    color = Color(0xFF8E94A0),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        // Step 2: Restored Mandatory Terms of Service & 100% Privacy
                         SetupStepScaffold(
                             icon = Icons.Default.Gavel,
                             iconTint = Color(0xFF007AFF),
@@ -413,7 +453,7 @@ internal fun SetupWizardOverlay(
                             onCta = {
                                 WippixHaptics.confirm(view)
                                 prefs.edit().putBoolean("terms_accepted", true).apply()
-                                step = 2
+                                step = 3
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
@@ -472,8 +512,55 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    2 -> {
-                        // Step 2: Christmas Edition Add-Ons
+                    3 -> {
+                        // Step 3: Optional Home Screen Layout & Folders Import
+                        SetupStepScaffold(
+                            icon = Icons.Default.Apps,
+                            iconTint = Color(0xFF5856D6),
+                            title = "Home Layout & Folders",
+                            subtitle = "Choose whether to automatically organize your installed apps into clean iOS-style folders or start with a plain app grid.",
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            ctaLabel = "Continue",
+                            onCta = {
+                                WippixHaptics.tap(view)
+                                step = 4
+                            }
+                        ) {
+                            AppleSetupCard(cardBg, cardBorder) {
+                                AppleSetupToggleRow(
+                                    title = "Auto-Organize Apps & Folders",
+                                    subtitle = "Group your installed apps into Social, Games, Entertainment, Productivity & Utilities folders",
+                                    checked = importLayoutEnabled,
+                                    primaryText = primaryText,
+                                    secondaryText = secondaryText,
+                                    onCheckedChange = { importLayoutEnabled = it }
+                                )
+                                AppleSetupDivider(cardBorder)
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        if (importLayoutEnabled) "Smart Folders Enabled" else "Classic Unsorted Grid",
+                                        color = primaryText,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        if (importLayoutEnabled) {
+                                            "Your core apps stay directly on Page 1 & the 4-app Dock, while extra apps are neatly grouped into renameable folders."
+                                        } else {
+                                            "All installed apps will be placed directly onto your Home Screen pages without creating folders."
+                                        },
+                                        color = secondaryText,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    4 -> {
+                        // Step 4: Christmas Edition Add-Ons
                         SetupStepScaffold(
                             icon = Icons.Default.AcUnit,
                             iconTint = Color(0xFF38BDF8),
@@ -484,7 +571,7 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Continue",
                             onCta = {
                                 WippixHaptics.tap(view)
-                                step = 3
+                                step = 5
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
@@ -518,8 +605,8 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    3 -> {
-                        // Step 3: Appearance & Dynamic Island
+                    5 -> {
+                        // Step 5: Appearance & Dynamic Island
                         SetupStepScaffold(
                             icon = Icons.Default.Palette,
                             iconTint = Color(0xFF007AFF),
@@ -530,7 +617,7 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Continue",
                             onCta = {
                                 WippixHaptics.tap(view)
-                                step = 4
+                                step = 6
                             }
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -593,8 +680,8 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    4 -> {
-                        // Step 4: Wallpaper Choice
+                    6 -> {
+                        // Step 6: Wallpaper Choice
                         SetupStepScaffold(
                             icon = Icons.Default.Wallpaper,
                             iconTint = Color(0xFF5856D6),
@@ -605,15 +692,15 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Continue",
                             onCta = {
                                 WippixHaptics.tap(view)
-                                step = 5
+                                step = 7
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
                                 val options = listOf(
-                                    Triple("Christmas Aurora", "Festive midnight aurora & snowy pines", Icons.Default.AcUnit),
-                                    Triple("Wippix Pearl", "Built-in luminous glass backdrop", Icons.Default.AutoAwesome),
+                                    Triple("Keep Current Wallpaper", "Use your existing Android wallpaper", Icons.Default.Smartphone),
                                     Triple("Choose Photo", "Pick any image from your gallery", Icons.Default.PhotoLibrary),
-                                    Triple("Keep Current Wallpaper", "Use your existing Android wallpaper", Icons.Default.Smartphone)
+                                    Triple("Christmas Aurora", "Festive midnight aurora & snowy pines", Icons.Default.AcUnit),
+                                    Triple("Wippix Pearl", "Built-in luminous glass backdrop", Icons.Default.AutoAwesome)
                                 )
                                 options.forEachIndexed { idx, (title, sub, icon) ->
                                     val selected = wallpaperChoice == title
@@ -649,8 +736,8 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    5 -> {
-                        // Step 5: Wippix Connect
+                    7 -> {
+                        // Step 7: Wippix Connect
                         SetupStepScaffold(
                             icon = Icons.Default.Computer,
                             iconTint = Color(0xFF34C759),
@@ -661,7 +748,7 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Finish Setup →",
                             onCta = {
                                 WippixHaptics.confirm(view)
-                                step = 6
+                                step = 8
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
@@ -685,7 +772,7 @@ internal fun SetupWizardOverlay(
                     }
 
                     else -> {
-                        // Step 6: Liquid Glass Cursive "hello" Finale (matched to Wippix Desktop!)
+                        // Step 8: User's Chosen Wallpaper + Real Liquid Glass "hello" Finale!
                         LiquidGlassHelloFinale(
                             version = version,
                             onEnter = { completeSetup() }
