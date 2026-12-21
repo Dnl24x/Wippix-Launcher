@@ -605,6 +605,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        sendBroadcast(Intent(WippixIslandOverlayService.ACTION_LAUNCHER_FOREGROUND).setPackage(packageName))
         if (leftLauncherForApp) {
             leftLauncherForApp = false
             returnHomeBounceCount++
@@ -702,6 +703,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        sendBroadcast(Intent(WippixIslandOverlayService.ACTION_LAUNCHER_BACKGROUND).setPackage(packageName))
         super.onPause()
     }
 

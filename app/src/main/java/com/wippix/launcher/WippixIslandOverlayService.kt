@@ -40,10 +40,8 @@ class WippixIslandOverlayService : AccessibilityService() {
     private var params: WindowManager.LayoutParams? = null
     private var controlCentreHandle: View? = null
     private var notificationCentreHandle: View? = null
-    private var globalStatusBarView: LinearLayout? = null
-    private var globalStatusTime: TextView? = null
-    private var globalStatusBattery: TextView? = null
-    private var globalStatusWifi: TextView? = null
+    private var globalStatusBarView: GlobalIOSStatusBarView? = null
+    private var launcherInForeground = true
     private var receiverRegistered = false
     private var expanded = false
     private var islandMode = MODE_IDLE
@@ -93,6 +91,16 @@ class WippixIslandOverlayService : AccessibilityService() {
                 }
                 return
             }
+            if (intent?.action == ACTION_LAUNCHER_FOREGROUND) {
+                launcherInForeground = true
+                syncGlobalStatusBarVisibility()
+                return
+            }
+            if (intent?.action == ACTION_LAUNCHER_BACKGROUND) {
+                launcherInForeground = false
+                syncGlobalStatusBarVisibility()
+                return
+            }
             if (intent?.action == Intent.ACTION_USER_PRESENT) {
                 return
             }
@@ -133,13 +141,21 @@ class WippixIslandOverlayService : AccessibilityService() {
                 val ncAnywhere = prefs.getBoolean("lock_screen_enabled", true) &&
                     prefs.getBoolean("control_centre_anywhere", true)
                 val statusBarAnywhere = prefs.getBoolean("ios_status_bar_anywhere", false)
+                if (statusBarAnywhere && globalStatusBarView == null) {
+                    createGlobalStatusBar()
+                    // Keep Dynamic Island and edge swipe handles layered ABOVE the global status bar
+                    if (island != null) { removeIslandView(); createIsland() }
+                    if (controlCentreHandle != null) { removeControlCentreHandle(); createControlCentreHandle() }
+                    if (notificationCentreHandle != null) { removeNotificationCentreHandle(); createNotificationCentreHandle() }
+                } else if (!statusBarAnywhere) {
+                    removeGlobalStatusBar()
+                } else {
+                    updateGlobalStatusBar(-1, null)
+                }
                 if (ccAnywhere && controlCentreHandle == null) createControlCentreHandle()
                 else if (!ccAnywhere) removeControlCentreHandle()
                 if (ncAnywhere && notificationCentreHandle == null) createNotificationCentreHandle()
                 else if (!ncAnywhere) removeNotificationCentreHandle()
-                if (statusBarAnywhere && globalStatusBarView == null) createGlobalStatusBar()
-                else if (!statusBarAnywhere) removeGlobalStatusBar()
-                else updateGlobalStatusBar(-1, null)
                 if (enabled && island == null) createIsland()
                 if (!enabled) { removeIslandView(); return }
                 applyLayoutSettings()
@@ -155,6 +171,8 @@ class WippixIslandOverlayService : AccessibilityService() {
             addAction(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED)
             addAction(ACTION_SETTINGS_UPDATED)
             addAction(ACTION_LOCK_SCREEN)
+            addAction(ACTION_LAUNCHER_FOREGROUND)
+            addAction(ACTION_LAUNCHER_BACKGROUND)
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -169,6 +187,9 @@ class WippixIslandOverlayService : AccessibilityService() {
         }
         receiverRegistered = true
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("ios_status_bar_anywhere", false)) {
+            createGlobalStatusBar()
+        }
         if (prefs.getBoolean("dynamic_island_enabled", true)) {
             createIsland()
             refreshIsland(false)
@@ -179,14 +200,14 @@ class WippixIslandOverlayService : AccessibilityService() {
         if (prefs.getBoolean("lock_screen_enabled", true) && prefs.getBoolean("control_centre_anywhere", true)) {
             createNotificationCentreHandle()
         }
-        if (prefs.getBoolean("ios_status_bar_anywhere", false)) {
-            createGlobalStatusBar()
-        }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("ios_status_bar_anywhere", false) && globalStatusBarView == null) {
+            createGlobalStatusBar()
+        }
         if (prefs.getBoolean("dynamic_island_enabled", true) && island == null) {
             createIsland()
             refreshIsland(false)
@@ -197,12 +218,20 @@ class WippixIslandOverlayService : AccessibilityService() {
         if (prefs.getBoolean("lock_screen_enabled", true) && prefs.getBoolean("control_centre_anywhere", true) && notificationCentreHandle == null) {
             createNotificationCentreHandle()
         }
-        if (prefs.getBoolean("ios_status_bar_anywhere", false) && globalStatusBarView == null) {
-            createGlobalStatusBar()
-        }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) { }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isNotBlank() && pkg != "com.android.systemui") {
+                val isLauncher = pkg == packageName
+                if (launcherInForeground != isLauncher) {
+                    launcherInForeground = isLauncher
+                    syncGlobalStatusBarVisibility()
+                }
+            }
+        }
+    }
     override fun onInterrupt() { }
 
     private fun createIsland() {
@@ -919,40 +948,29 @@ class WippixIslandOverlayService : AccessibilityService() {
         notificationCentreHandle = null
     }
 
-    // Global iOS Status Bar Overlay (time + auto-hiding Wi-Fi + green charging battery pill in EVERY app!)
+    private fun systemStatusBarHeightPx(): Int {
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val h = if (resId > 0) resources.getDimensionPixelSize(resId) else dp(32)
+        return h.coerceIn(dp(28), dp(46))
+    }
+
+    private fun syncGlobalStatusBarVisibility() {
+        val bar = globalStatusBarView ?: return
+        bar.visibility = if (launcherInForeground) View.GONE else View.VISIBLE
+        if (!launcherInForeground) {
+            updateGlobalStatusBar(-1, null)
+        }
+    }
+
+    // Global iOS Status Bar Overlay (opaque over other apps so zero double-layer, auto-hidden on Wippix Home!)
     private fun createGlobalStatusBar() {
         if (globalStatusBarView != null) return
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(4), dp(18), dp(2))
-            setBackgroundColor(Color.argb(115, 6, 8, 14))
+        val bar = GlobalIOSStatusBarView(this).apply {
+            visibility = if (launcherInForeground) View.GONE else View.VISIBLE
         }
-        val timeTv = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
-            typeface = Typeface.create("sans-serif-semibold", Typeface.NORMAL)
-        }
-        val spacer = View(this)
-        val wifiTv = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 11.5f
-            setPadding(0, 0, dp(6), 0)
-        }
-        val batTv = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 10.5f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(dp(7), dp(1), dp(7), dp(1))
-        }
-        bar.addView(timeTv)
-        bar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
-        bar.addView(wifiTv)
-        bar.addView(batTv)
-
         val barParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            dp(26),
+            systemStatusBarHeightPx(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -970,9 +988,6 @@ class WippixIslandOverlayService : AccessibilityService() {
         runCatching {
             windowManager.addView(bar, barParams)
             globalStatusBarView = bar
-            globalStatusTime = timeTv
-            globalStatusWifi = wifiTv
-            globalStatusBattery = batTv
             updateGlobalStatusBar(-1, null)
         }
     }
@@ -981,46 +996,155 @@ class WippixIslandOverlayService : AccessibilityService() {
         val bar = globalStatusBarView ?: return
         val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
         val showPct = prefs.getBoolean("ios_show_battery_percentage", true)
-        globalStatusTime?.text = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
+        val timeStr = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
         val wifiOn = cm?.getNetworkCapabilities(cm.activeNetwork)
             ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
-        globalStatusWifi?.visibility = if (wifiOn) View.VISIBLE else View.GONE
-        globalStatusWifi?.text = if (wifiOn) "Wi-Fi" else ""
-
         val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
         val pct = if (batteryPctArg in 0..100) batteryPctArg
             else bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 80
         val charging = chargingArg ?: (bm?.isCharging == true)
-        val fillColor = when {
-            charging -> Color.rgb(52, 199, 89)
-            pct <= 20 -> Color.rgb(255, 59, 48)
-            else -> Color.argb(225, 255, 255, 255)
-        }
-        val pillBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(6).toFloat()
-            setColor(fillColor)
-        }
-        globalStatusBattery?.apply {
-            background = pillBg
-            setTextColor(if (charging || pct <= 20) Color.WHITE else Color.rgb(16, 18, 22))
-            text = when {
-                showPct && charging -> "⚡$pct"
-                showPct -> "$pct"
-                charging -> "⚡"
-                else -> "   "
-            }
-        }
-        bar.invalidate()
+        bar.updateState(timeStr, wifiOn, pct, charging, showPct)
     }
 
     private fun removeGlobalStatusBar() {
         globalStatusBarView?.let { v -> runCatching { windowManager.removeView(v) } }
         globalStatusBarView = null
-        globalStatusTime = null
-        globalStatusWifi = null
-        globalStatusBattery = null
+    }
+
+    private inner class GlobalIOSStatusBarView(context: Context) : View(context) {
+        private var timeText = ""
+        private var wifiConnected = false
+        private var batteryPct = 80
+        private var charging = false
+        private var showPct = true
+
+        private val timePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 13.5f * resources.displayMetrics.scaledDensity
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        private val pctPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 9.2f * resources.displayMetrics.scaledDensity
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        private val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeCap = android.graphics.Paint.Cap.ROUND
+        }
+        private val rect = android.graphics.RectF()
+
+        fun updateState(time: String, wifi: Boolean, pct: Int, isCharging: Boolean, showPercentage: Boolean) {
+            timeText = time
+            wifiConnected = wifi
+            batteryPct = pct.coerceIn(0, 100)
+            charging = isCharging
+            showPct = showPercentage
+            invalidate()
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            // Solid black strip completely masks Android's system status bar so there is ZERO double-layering
+            canvas.drawColor(Color.BLACK)
+
+            val d = resources.displayMetrics.density
+            val cy = height * 0.56f
+
+            // Left: crisp iOS time
+            val fm = timePaint.fontMetrics
+            val textY = cy - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(timeText, 22f * d, textY, timePaint)
+
+            // Right: iOS battery icon + optional 3-arc Wi-Fi + 4-bar cellular signal
+            val rightPad = 18f * d
+            val nubW = 1.6f * d
+            val nubGap = 1.2f * d
+            val bodyW = (if (showPct) 25f else 23f) * d
+            val bodyH = 12.2f * d
+            val batLeft = width - rightPad - nubW - nubGap - bodyW
+            val batTop = cy - bodyH / 2f
+            val cornerR = 3.5f * d
+
+            // Translucent capsule base
+            fillPaint.color = Color.argb(82, 255, 255, 255)
+            rect.set(batLeft, batTop, batLeft + bodyW, batTop + bodyH)
+            canvas.drawRoundRect(rect, cornerR, cornerR, fillPaint)
+
+            // Proportional fill inside the battery capsule (green charging, red <=20%, white normal)
+            val level = batteryPct / 100f
+            val fillColor = when {
+                charging -> Color.rgb(52, 199, 89)
+                batteryPct <= 20 -> Color.rgb(255, 59, 48)
+                else -> Color.WHITE
+            }
+            val pad = if (showPct) 0f else 1.8f * d
+            val innerMaxW = (bodyW - pad * 2f).coerceAtLeast(1f)
+            val fillW = (innerMaxW * level).coerceAtLeast(2.5f * d)
+            fillPaint.color = fillColor
+            rect.set(batLeft + pad, batTop + pad, batLeft + pad + fillW, batTop + bodyH - pad)
+            canvas.drawRoundRect(rect, if (showPct) cornerR else 1.8f * d, if (showPct) cornerR else 1.8f * d, fillPaint)
+
+            // Crisp battery outline
+            val strokeW = 1.05f * d
+            strokePaint.color = Color.argb(128, 255, 255, 255)
+            strokePaint.strokeWidth = strokeW
+            rect.set(batLeft + strokeW / 2f, batTop + strokeW / 2f, batLeft + bodyW - strokeW / 2f, batTop + bodyH - strokeW / 2f)
+            canvas.drawRoundRect(rect, cornerR, cornerR, strokePaint)
+
+            // Right battery terminal nub
+            fillPaint.color = if (charging && batteryPct >= 98) Color.rgb(52, 199, 89) else Color.argb(145, 255, 255, 255)
+            rect.set(batLeft + bodyW + nubGap, batTop + bodyH * 0.30f, batLeft + bodyW + nubGap + nubW, batTop + bodyH * 0.70f)
+            canvas.drawRoundRect(rect, 1f * d, 1f * d, fillPaint)
+
+            // Optional crisp percentage centered inside battery capsule
+            if (showPct) {
+                pctPaint.color = if (!charging && batteryPct > 55) Color.rgb(16, 18, 22) else Color.WHITE
+                val pfm = pctPaint.fontMetrics
+                val py = cy - (pfm.ascent + pfm.descent) / 2f
+                canvas.drawText("$batteryPct", batLeft + bodyW / 2f, py, pctPaint)
+            }
+
+            var cursorX = batLeft - 6.5f * d
+
+            // Crisp 3-arc Wi-Fi vector icon (auto-hides completely when Wi-Fi is OFF)
+            if (wifiConnected) {
+                val wifiW = 13.5f * d
+                val wifiCx = cursorX - wifiW / 2f
+                val dotY = cy + 3.6f * d
+                fillPaint.color = Color.WHITE
+                canvas.drawCircle(wifiCx, dotY, 1.35f * d, fillPaint)
+                strokePaint.color = Color.WHITE
+                strokePaint.strokeWidth = 1.45f * d
+                val r1 = 4.2f * d
+                rect.set(wifiCx - r1, dotY - r1, wifiCx + r1, dotY + r1)
+                canvas.drawArc(rect, -135f, 90f, false, strokePaint)
+                val r2 = 7.4f * d
+                rect.set(wifiCx - r2, dotY - r2, wifiCx + r2, dotY + r2)
+                canvas.drawArc(rect, -135f, 90f, false, strokePaint)
+                cursorX -= (wifiW + 6f * d)
+            }
+
+            // Crisp 4-bar cellular signal
+            val sigW = 15f * d
+            val sigH = 10.5f * d
+            val sigLeft = cursorX - sigW
+            val sigBottom = cy + sigH / 2f
+            val barGap = 1.5f * d
+            val barW = (sigW - barGap * 3f) / 4f
+            fillPaint.color = Color.WHITE
+            for (i in 0..3) {
+                val bh = sigH * (0.36f + 0.64f * (i + 1) / 4f)
+                val bx = sigLeft + i * (barW + barGap)
+                rect.set(bx, sigBottom - bh, bx + barW, sigBottom)
+                canvas.drawRoundRect(rect, barW / 2f, barW / 2f, fillPaint)
+            }
+        }
     }
 
     private fun removeIslandView() {
@@ -1037,6 +1161,8 @@ class WippixIslandOverlayService : AccessibilityService() {
     companion object {
         const val ACTION_SETTINGS_UPDATED = "com.wippix.launcher.ISLAND_SETTINGS_UPDATED"
         const val ACTION_LOCK_SCREEN = "com.wippix.launcher.GLOBAL_LOCK_SCREEN"
+        const val ACTION_LAUNCHER_FOREGROUND = "com.wippix.launcher.LAUNCHER_FOREGROUND"
+        const val ACTION_LAUNCHER_BACKGROUND = "com.wippix.launcher.LAUNCHER_BACKGROUND"
         const val PRESET_IPHONE_18_PRO = "iphone_18_pro"
         const val PRESET_IPHONE_CLASSIC = "iphone_classic"
         const val PRESET_IPHONE_13_NOTCH = "iphone_13_notch"
