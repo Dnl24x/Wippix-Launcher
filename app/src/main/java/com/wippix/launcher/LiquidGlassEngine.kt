@@ -562,14 +562,17 @@ internal fun LiquidGlassPanel(
     val fallbackMatrix = remember { Matrix() }
     val drawPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val drawRect = remember { RectF() }
+    val cachedDensity = remember(context) { context.resources.displayMetrics.density }
+    val isBudget = remember(context) { WippixDeviceTier.isBudgetDevice(context) }
 
     Box(
         modifier = modifier
             .graphicsLayer {
                 this.shape = shape
-                shadowElevation = if (liteMode) 0f else if (dockStyle) 10.dp.toPx() else 0f
-                ambientShadowColor = Color(0x44000000)
-                spotShadowColor = Color(0x55000000)
+                // Avoid expensive 10dp HWUI shadow maps on every scrolling glass card (huge 120fps win!)
+                shadowElevation = if (liteMode || isBudget) 0f else if (dockStyle) 3.dp.toPx() else 0f
+                ambientShadowColor = Color(0x30000000)
+                spotShadowColor = Color(0x3D000000)
                 clip = true
             }
             .clip(shape)
@@ -615,7 +618,7 @@ internal fun LiquidGlassPanel(
                 runtimeShader.setFloatUniform("resolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
                 runtimeShader.setFloatUniform("origin", origin.x, origin.y)
                 runtimeShader.setFloatUniform("cornerRadius", radiusPx)
-                runtimeShader.setFloatUniform("density", context.resources.displayMetrics.density)
+                runtimeShader.setFloatUniform("density", cachedDensity)
                 runtimeShader.setFloatUniform("glassOpacity", glassOpacity)
                 runtimeShader.setFloatUniform("refractionStrength", if (dockStyle) refractionStrength else refractionStrength * 0.92f)
                 runtimeShader.setFloatUniform("frostAmount", effectiveFrost)

@@ -116,57 +116,57 @@ internal object WippixHaptics {
 }
 
 internal object WippixSprings {
-    /** Authentic iOS SpringBoard modal/sheet spring (response ~0.38s, damping 0.88). */
+    /** Authentic iOS SpringBoard modal/sheet spring (crisp 120fps response, zero sluggishness). */
     fun <T> sheet(): SpringSpec<T> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 360f
+        dampingRatio = 0.86f,
+        stiffness = 395f
     )
 
     /** Snappy organic iOS morphing spring for Dynamic Island, folders, and interactive pops. */
     fun <T> bouncyPop(): SpringSpec<T> = spring(
         dampingRatio = 0.74f,
-        stiffness = 460f
+        stiffness = 480f
     )
 
     /** Tactile iOS app icon press/release spring. */
     fun <T> iconPress(): SpringSpec<T> = spring(
         dampingRatio = 0.72f,
-        stiffness = 760f
+        stiffness = 780f
     )
 
     /** Silky iOS Home Screen horizontal page snap with zero harsh slam. */
     fun <T> pageSnap(): SpringSpec<T> = spring(
-        dampingRatio = 0.90f,
-        stiffness = 420f
+        dampingRatio = 0.89f,
+        stiffness = 440f
     )
 
     /** Fluid iOS pill morph spring (Page Dots <-> Search pill, Dynamic Island states). */
     fun <T> pillMorph(): SpringSpec<T> = spring(
         dampingRatio = 0.78f,
-        stiffness = 440f
+        stiffness = 460f
     )
 
     fun <T> gentle(): SpringSpec<T> = spring(
-        dampingRatio = 0.94f,
-        stiffness = 310f
+        dampingRatio = 0.92f,
+        stiffness = 330f
     )
 
     /** Smooth, zero-jank spring for Control Centre pull-down and snap. */
     fun <T> controlCenter(): SpringSpec<T> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 400f
+        dampingRatio = 0.85f,
+        stiffness = 430f
     )
 
     /** Fluid page-turn spring for fullscreen SetupWizard transitions. */
     fun <T> setupPage(): SpringSpec<T> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 360f
+        dampingRatio = 0.87f,
+        stiffness = 385f
     )
 
     /** Smooth morphing spring for the redesigned Software Update screen. */
     fun <T> updateMorph(): SpringSpec<T> = spring(
         dampingRatio = 0.82f,
-        stiffness = 320f
+        stiffness = 340f
     )
 }
 
@@ -180,6 +180,7 @@ internal val LocalWippixLiteMode = compositionLocalOf { false }
  * Buttery 120fps iPhone Perspective Zoom device tilt state:
  * - Reads SENSOR_DELAY_GAME gravity/accelerometer into lightweight volatile targets
  * - Chases targets every display VSync via withFrameNanos exponential damping (zero sensor step jitter!)
+ * - Automatically naps when stationary so zero VSync callbacks are wasted on a desk!
  * - Read only inside graphicsLayer / Canvas draw scopes (ZERO Compose recompositions!).
  */
 @Composable
@@ -258,7 +259,7 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
         }
     }
 
-    // 120fps VSync-locked damped chase — eliminates all sensor quantization & stutter!
+    // 120fps VSync-locked damped chase with automatic stationary nap (zero idle battery/frame waste!)
     val isBudgetLoop = remember(context) { WippixDeviceTier.isBudgetDevice(context) }
     androidx.compose.runtime.LaunchedEffect(active, isBudgetLoop) {
         if (!active) return@LaunchedEffect
@@ -268,19 +269,31 @@ internal fun rememberDeviceTiltState(enabled: Boolean): State<Offset> {
         val minStepNs = if (isBudgetLoop) 22_000_000L else 0L
         var lastEmitNs = 0L
         val deadband = if (isBudgetLoop) 0.0012f else 0.0005f
+        var settledFrames = 0
         while (true) {
+            if (settledFrames >= 12 &&
+                abs(targetRef[0] - curX) <= deadband &&
+                abs(targetRef[1] - curY) <= deadband
+            ) {
+                kotlinx.coroutines.delay(32L)
+                lastNanos = System.nanoTime()
+                continue
+            }
             androidx.compose.runtime.withFrameNanos { now ->
                 if (minStepNs > 0L && now - lastEmitNs < minStepNs) return@withFrameNanos
                 val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
-                val alpha = 1f - kotlin.math.exp(-10.5f * dt)
+                val alpha = 1f - kotlin.math.exp(-11.2f * dt)
                 val nextX = curX + (targetRef[0] - curX) * alpha
                 val nextY = curY + (targetRef[1] - curY) * alpha
                 if (abs(nextX - curX) > deadband || abs(nextY - curY) > deadband) {
+                    settledFrames = 0
                     lastEmitNs = now
                     curX = nextX
                     curY = nextY
                     tiltState.value = Offset(curX, curY)
+                } else {
+                    settledFrames = (settledFrames + 1).coerceAtMost(20)
                 }
             }
         }

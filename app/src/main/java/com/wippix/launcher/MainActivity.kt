@@ -2490,32 +2490,39 @@ private fun WippixLauncher(
             rootPrefs.registerOnSharedPreferenceChangeListener(l)
             onDispose { rootPrefs.unregisterOnSharedPreferenceChangeListener(l) }
         }
-        if (christmasEnabled.value && christmasSnow.value && !showSettings && !showWippixConnect && !setupRequired) {
+        val showHolidayLayers = !showSettings && !showWippixConnect && !setupRequired &&
+            !showControlCentre && !showSpotlight && !showLibrary && !showWippixAI && activeOverlayScreen == null
+        if (christmasEnabled.value && christmasSnow.value && showHolidayLayers) {
             WippixChristmasSnowOverlay(enabled = true)
         }
-        if (christmasEnabled.value && christmasLights.value && !showSettings && !showWippixConnect && !setupRequired) {
+        if (christmasEnabled.value && christmasLights.value && showHolidayLayers) {
             Box(Modifier.fillMaxWidth().statusBarsPadding()) {
                 WippixChristmasLightsStrand(enabled = true)
             }
         }
 
-        // Background Wippix Connect listener (receives live messages & pings from Wippix Desktop!)
+        // Background Wippix Connect listener (sleeps idle when unpaired to save CPU/battery!)
         LaunchedEffect(Unit) {
             WippixConnectManager.loadSavedMessages(context)
             while (true) {
-                val incoming = WippixConnectManager.pollOnce(context)
-                incoming.lastOrNull()?.let { latest ->
-                    rootPrefs.edit()
-                        .putString("island_notification_title", latest.device)
-                        .putString("island_notification_text", latest.text)
-                        .putString("island_notification_app", "Wippix Connect")
-                        .putString("island_notification_package", context.packageName)
-                        .putString("island_notification_key", "connect-${latest.id}")
-                        .putString("island_activity_kind", "notification")
-                        .apply()
-                    context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED).setPackage(context.packageName))
+                val pairedCode = rootPrefs.getString("connect_pair_code", "").orEmpty()
+                if (pairedCode.isNotBlank()) {
+                    val incoming = WippixConnectManager.pollOnce(context)
+                    incoming.lastOrNull()?.let { latest ->
+                        rootPrefs.edit()
+                            .putString("island_notification_title", latest.device)
+                            .putString("island_notification_text", latest.text)
+                            .putString("island_notification_app", "Wippix Connect")
+                            .putString("island_notification_package", context.packageName)
+                            .putString("island_notification_key", "connect-${latest.id}")
+                            .putString("island_activity_kind", "notification")
+                            .apply()
+                        context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_NOTIFICATION_UPDATED).setPackage(context.packageName))
+                    }
+                    delay(5000L)
+                } else {
+                    delay(15000L)
                 }
-                delay(5000L)
             }
         }
 
@@ -2686,6 +2693,15 @@ private fun IOSHomeScreen(
     var gridColumns by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_columns", 4).coerceIn(3, 6)) }
     var gridRows by remember { mutableIntStateOf(gridPrefs.getInt("home_grid_rows", 4).coerceIn(3, 6)) }
     var hiddenHomeApps by remember { mutableStateOf(gridPrefs.getString("home_hidden_apps", "").orEmpty().split("|").filter { it.isNotBlank() }.toSet()) }
+    DisposableEffect(gridPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            if (key == "home_hidden_apps") {
+                hiddenHomeApps = sp.getString(key, "").orEmpty().split("|").filter { it.isNotBlank() }.toSet()
+            }
+        }
+        gridPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { gridPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     val appBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var dockBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var homeGridBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -8974,9 +8990,20 @@ private fun NotificationCentreScreen(
     // with swipeable Lock Screen faces, Focus link pill, Customize pill, and blue + Wallpaper button!
     var lockDragY by remember { mutableFloatStateOf(0f) }
     var showPinPrompt by remember { mutableStateOf(false) }
-    val lockPinEnabled = remember { lockPrefs.getBoolean("lock_pin_enabled", false) }
-    val lockFpEnabled = remember { lockPrefs.getBoolean("lock_fingerprint_enabled", false) }
-    val lockPinCode = remember { lockPrefs.getString("lock_pin_code", "0000").orEmpty().ifBlank { "0000" } }
+    var lockPinEnabled by remember(lockPrefs) { mutableStateOf(lockPrefs.getBoolean("lock_pin_enabled", false)) }
+    var lockFpEnabled by remember(lockPrefs) { mutableStateOf(lockPrefs.getBoolean("lock_fingerprint_enabled", false)) }
+    var lockPinCode by remember(lockPrefs) { mutableStateOf(lockPrefs.getString("lock_pin_code", "0000").orEmpty().ifBlank { "0000" }) }
+    DisposableEffect(lockPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            when (key) {
+                "lock_pin_enabled" -> lockPinEnabled = sp.getBoolean(key, false)
+                "lock_fingerprint_enabled" -> lockFpEnabled = sp.getBoolean(key, false)
+                "lock_pin_code" -> lockPinCode = sp.getString(key, "0000").orEmpty().ifBlank { "0000" }
+            }
+        }
+        lockPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { lockPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     fun triggerLockBiometric() {
         val activity = context as? android.app.Activity ?: return
@@ -10061,7 +10088,13 @@ private fun ControlCentreScreen(
     val ccView = LocalView.current
     val ccScope = rememberCoroutineScope()
     val ccScrollState = rememberScrollState()
-    val ccOverscroll = remember { Animatable(0f) }
+    var ccDragOverscroll by remember { mutableFloatStateOf(0f) }
+    var ccIsDragging by remember { mutableStateOf(false) }
+    val ccAnimatedOverscroll by animateFloatAsState(
+        targetValue = ccDragOverscroll,
+        animationSpec = if (ccIsDragging) tween(0) else WippixSprings.bouncyPop(),
+        label = "cc-border-stretch"
+    )
     var showExpandedConnectivity by remember { mutableStateOf(false) }
     var showExpandedMedia by remember { mutableStateOf(false) }
     var showExpandedFocus by remember { mutableStateOf(false) }
@@ -10073,12 +10106,12 @@ private fun ControlCentreScreen(
                 available: Offset,
                 source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
             ): Offset {
-                val cur = ccOverscroll.value
+                val cur = ccDragOverscroll
                 if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput &&
                     cur != 0f && ((cur > 0f && available.y < 0f) || (cur < 0f && available.y > 0f))
                 ) {
-                    val next = if (cur > 0f) (cur + available.y).coerceAtLeast(0f) else (cur + available.y).coerceAtMost(0f)
-                    ccScope.launch { ccOverscroll.snapTo(next) }
+                    ccIsDragging = true
+                    ccDragOverscroll = if (cur > 0f) (cur + available.y).coerceAtLeast(0f) else (cur + available.y).coerceAtMost(0f)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
@@ -10090,24 +10123,25 @@ private fun ControlCentreScreen(
                 source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
             ): Offset {
                 if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y != 0f) {
-                    val resisted = available.y * 0.55f
-                    val next = (ccOverscroll.value + resisted).coerceIn(-380f, 320f)
-                    ccScope.launch { ccOverscroll.snapTo(next) }
+                    ccIsDragging = true
+                    ccDragOverscroll = (ccDragOverscroll + available.y * 0.55f).coerceIn(-380f, 320f)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-                val cur = ccOverscroll.value
+                val cur = ccDragOverscroll
                 val atBottom = ccScrollState.value >= (ccScrollState.maxValue - 4).coerceAtLeast(0)
+                ccIsDragging = false
                 if (cur < -95f || (atBottom && available.y < -1100f && cur < -20f)) {
+                    ccDragOverscroll = 0f
                     WippixHaptics.tap(ccView)
                     onBack()
                     return available
                 }
                 if (cur != 0f) {
-                    ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                    ccDragOverscroll = 0f
                     return available
                 }
                 return androidx.compose.ui.unit.Velocity.Zero
@@ -10117,11 +10151,13 @@ private fun ControlCentreScreen(
                 consumed: androidx.compose.ui.unit.Velocity,
                 available: androidx.compose.ui.unit.Velocity
             ): androidx.compose.ui.unit.Velocity {
-                if (ccOverscroll.value < -95f) {
+                ccIsDragging = false
+                if (ccDragOverscroll < -95f) {
+                    ccDragOverscroll = 0f
                     WippixHaptics.tap(ccView)
                     onBack()
-                } else if (ccOverscroll.value != 0f) {
-                    ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                } else if (ccDragOverscroll != 0f) {
+                    ccDragOverscroll = 0f
                 }
                 return androidx.compose.ui.unit.Velocity.Zero
             }
@@ -10129,7 +10165,7 @@ private fun ControlCentreScreen(
     }
 
     // Exact iOS 27 Control Center layout matching official reference (Image 3 left)
-    val overVal = ccOverscroll.value
+    val overVal = if (ccIsDragging) ccDragOverscroll else ccAnimatedOverscroll
     val stretchMag = (kotlin.math.abs(overVal) / 260f).coerceIn(0f, 1f)
     val dismissFade = if (overVal < 0f) (1f - ((-overVal) / 340f).coerceIn(0f, 0.55f)) else 1f
     Box(
@@ -10700,22 +10736,26 @@ private fun ControlCentreScreen(
                     var dragY = 0f
                     detectVerticalDragGestures(
                         onVerticalDrag = { change, amount ->
+                            ccIsDragging = true
                             dragY += amount
-                            ccScope.launch { ccOverscroll.snapTo((ccOverscroll.value + amount * 0.7f).coerceIn(-380f, 120f)) }
+                            ccDragOverscroll = (ccDragOverscroll + amount * 0.7f).coerceIn(-380f, 120f)
                             change.consume()
                         },
                         onDragEnd = {
+                            ccIsDragging = false
                             if (dragY < -44.dp.toPx()) {
+                                ccDragOverscroll = 0f
                                 WippixHaptics.tap(ccView)
                                 onBack()
                             } else {
-                                ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                                ccDragOverscroll = 0f
                             }
                             dragY = 0f
                         },
                         onDragCancel = {
+                            ccIsDragging = false
                             dragY = 0f
-                            ccScope.launch { ccOverscroll.animateTo(0f, WippixSprings.bouncyPop()) }
+                            ccDragOverscroll = 0f
                         }
                     )
                 },
@@ -12342,9 +12382,13 @@ private fun AppLibrary(
 
                     // iOS 27 Biometric-Protected Hidden Apps Vault pod
                     item(key = "hidden-vault-pod", contentType = "app-library-pod") {
+                        val settingsPrefs = remember(context) {
+                            context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
+                        }
                         var showHiddenVault by remember { mutableStateOf(false) }
-                        val hiddenPkgs = remember(showHiddenVault) {
-                            prefs.getString("home_hidden_apps", "").orEmpty()
+                        var hiddenVersion by remember { mutableIntStateOf(0) }
+                        val hiddenPkgs = remember(showHiddenVault, hiddenVersion) {
+                            settingsPrefs.getString("home_hidden_apps", "").orEmpty()
                                 .split("|").filter { it.isNotBlank() }.toSet()
                         }
                         val hiddenAppsList = remember(apps, hiddenPkgs) {
@@ -12459,8 +12503,8 @@ private fun AppLibrary(
                                                         fontWeight = FontWeight.SemiBold,
                                                         modifier = Modifier.clickable {
                                                             val next = hiddenPkgs - app.packageName
-                                                            prefs.edit().putString("home_hidden_apps", next.joinToString("|")).apply()
-                                                            showHiddenVault = false
+                                                            settingsPrefs.edit().putString("home_hidden_apps", next.joinToString("|")).apply()
+                                                            hiddenVersion++
                                                         }.padding(6.dp)
                                                     )
                                                 }
