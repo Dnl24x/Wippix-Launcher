@@ -7717,8 +7717,9 @@ private fun SettingsScreen(
                             val g2Island = matchRow("dynamic island notch cutout camera pill live activities")
                             val g2CC = matchRow("control centre center quick settings swipe apps anywhere")
                             val g2Lock = matchRow("lock screen clock notifications unlock switcher cards")
+                            val g2Fp = matchRow("fingerprint passcode pin password biometrics security face id touch id lock")
                             val g2Status = matchRow("status bar battery wifi time carrier ios")
-                            if (g2Island || g2CC || g2Lock || g2Status) {
+                            if (g2Island || g2CC || g2Lock || g2Fp || g2Status) {
                                 IOSSettingsGroup {
                                     if (g2Island) {
                                         IOS27NavRow(
@@ -7726,7 +7727,7 @@ private fun SettingsScreen(
                                             iconBg = Color(0xFF1C1C1E),
                                             title = "Dynamic Island",
                                             value = if (dynamicIslandEnabled) "On" else "Off",
-                                            showDivider = g2CC || g2Lock || g2Status,
+                                            showDivider = g2CC || g2Lock || g2Fp || g2Status,
                                             onClick = onOpenDynamicIsland
                                         )
                                     }
@@ -7736,7 +7737,7 @@ private fun SettingsScreen(
                                             iconBg = Color(0xFF0A84FF),
                                             title = "Control Centre",
                                             value = if (controlCentreFeatureEnabled && controlCentreAnywhere) "Everywhere" else if (controlCentreFeatureEnabled) "Home" else "Off",
-                                            showDivider = g2Lock || g2Status
+                                            showDivider = g2Lock || g2Fp || g2Status
                                         ) { subPage = "control_centre" }
                                     }
                                     if (g2Lock) {
@@ -7745,6 +7746,22 @@ private fun SettingsScreen(
                                             iconBg = Color(0xFFFF2D55),
                                             title = "Lock Screen",
                                             value = if (lockOnUnlock) "On Unlock" else "Swipe Down",
+                                            showDivider = g2Fp || g2Status
+                                        ) { subPage = "lock_screen" }
+                                    }
+                                    if (g2Fp) {
+                                        val fpOn = settingsPrefs.getBoolean("lock_fingerprint_enabled", false)
+                                        val pinOn = settingsPrefs.getBoolean("lock_pin_enabled", false)
+                                        IOS27NavRow(
+                                            icon = Icons.Default.Fingerprint,
+                                            iconBg = Color(0xFF34C759),
+                                            title = "Fingerprint & Passcode",
+                                            value = when {
+                                                fpOn && pinOn -> "Finger + PIN"
+                                                fpOn -> "Fingerprint"
+                                                pinOn -> "4-Digit PIN"
+                                                else -> "Off"
+                                            },
                                             showDivider = g2Status
                                         ) { subPage = "lock_screen" }
                                     }
@@ -8388,8 +8405,7 @@ private fun SettingsScreen(
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            IOS27SubHeader("Lock Screen") { subPage = null }
-                            IOS27HeroCard(Icons.Default.Lock, Color(0xFFFF2D55), "Lock Screen", "Touch and hold anywhere on the Wippix Lock Screen to enter Apple's card switcher carousel.")
+                            IOS27SubHeader("Lock Screen & Security") { subPage = null }
                             // Slight security note: secondary lock screen only
                             Row(
                                 Modifier
@@ -8409,25 +8425,19 @@ private fun SettingsScreen(
                                     lineHeight = 16.sp
                                 )
                             }
+                            Text("FINGERPRINT & PASSCODE (SECONDARY)", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
                             IOSSettingsGroup {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Enable Lock Screen", color = settingsPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                    IOSSettingsSwitch(checked = lockScreenFeatureEnabled, onCheckedChange = { enabled ->
-                                        lockScreenFeatureEnabled = enabled
-                                        settingsPrefs.edit().putBoolean("lock_screen_feature_enabled", enabled).apply()
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Unlock with Fingerprint", color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                        Text("Show fingerprint sensor button on Wippix Lock Screen", color = settingsSecondary, fontSize = 11.sp)
+                                    }
+                                    IOSSettingsSwitch(checked = lockFpEnabled, onCheckedChange = { enabled ->
+                                        lockFpEnabled = enabled
+                                        settingsPrefs.edit().putBoolean("lock_fingerprint_enabled", enabled).apply()
                                     })
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Show Lock Screen on Unlock", color = settingsPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                    IOSSettingsSwitch(checked = lockOnUnlock, onCheckedChange = { enabled ->
-                                        lockOnUnlock = enabled
-                                        settingsPrefs.edit().putBoolean("lock_screen_on_unlock", enabled).apply()
-                                    })
-                                }
-                            }
-                            Text("PASSCODE & BIOMETRICS (SECONDARY)", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
-                            IOSSettingsGroup {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text("Require 4-Digit PIN", color = settingsPrimary, fontSize = 15.sp)
@@ -8482,15 +8492,22 @@ private fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                            Text("LOCK SCREEN BEHAVIOR", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            IOSSettingsGroup {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Enable Lock Screen", color = settingsPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                    IOSSettingsSwitch(checked = lockScreenFeatureEnabled, onCheckedChange = { enabled ->
+                                        lockScreenFeatureEnabled = enabled
+                                        settingsPrefs.edit().putBoolean("lock_screen_feature_enabled", enabled).apply()
+                                    })
+                                }
                                 Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text("Unlock with Fingerprint", color = settingsPrimary, fontSize = 15.sp)
-                                        Text("Prompt device biometrics on Wippix Lock Screen", color = settingsSecondary, fontSize = 11.sp)
-                                    }
-                                    IOSSettingsSwitch(checked = lockFpEnabled, onCheckedChange = { enabled ->
-                                        lockFpEnabled = enabled
-                                        settingsPrefs.edit().putBoolean("lock_fingerprint_enabled", enabled).apply()
+                                    Text("Show Lock Screen on Unlock", color = settingsPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                    IOSSettingsSwitch(checked = lockOnUnlock, onCheckedChange = { enabled ->
+                                        lockOnUnlock = enabled
+                                        settingsPrefs.edit().putBoolean("lock_screen_on_unlock", enabled).apply()
                                     })
                                 }
                             }
@@ -9832,21 +9849,78 @@ private fun NotificationCentreScreen(
                         )
                     }
                 }
-                Text(
-                    if (lockPinEnabled || lockFpEnabled) "Swipe up or tap to unlock" else "Swipe up to unlock",
-                    color = Color(0xB8FFFFFF),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable {
-                        if (lockPinEnabled) {
-                            showPinPrompt = true
-                        } else if (lockFpEnabled) {
-                            triggerLockBiometric()
-                        } else {
-                            onBack()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (lockFpEnabled) {
+                        LiquidGlassPanel(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .border(1.2.dp, Color(0x8864D2FF), CircleShape)
+                                .clickable {
+                                    WippixHaptics.tap(view)
+                                    triggerLockBiometric()
+                                },
+                            shape = CircleShape,
+                            dockStyle = true,
+                            cornerRadiusDp = 29f,
+                            tintOverride = Color(0xFF0A84FF),
+                            tintAlphaOverride = 0.30f
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Fingerprint,
+                                    contentDescription = "Unlock with Fingerprint",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
                         }
-                    }.padding(8.dp)
-                )
+                    } else if (lockPinEnabled) {
+                        LiquidGlassPanel(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clickable {
+                                    WippixHaptics.tap(view)
+                                    showPinPrompt = true
+                                },
+                            shape = CircleShape,
+                            dockStyle = true,
+                            cornerRadiusDp = 27f,
+                            tintOverride = Color(0xFF141822),
+                            tintAlphaOverride = 0.50f
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Dialpad,
+                                    contentDescription = "Enter PIN",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        when {
+                            lockFpEnabled -> "Touch fingerprint or swipe up"
+                            lockPinEnabled -> "Swipe up for PIN"
+                            else -> "Swipe up to unlock"
+                        },
+                        color = Color(0xC8FFFFFF),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable {
+                            if (lockFpEnabled) {
+                                triggerLockBiometric()
+                            } else if (lockPinEnabled) {
+                                showPinPrompt = true
+                            } else {
+                                onBack()
+                            }
+                        }.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
                 LiquidGlassPanel(
                     modifier = Modifier.size(52.dp).clickable {
                         runCatching {
