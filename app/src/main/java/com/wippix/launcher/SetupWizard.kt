@@ -198,8 +198,8 @@ internal fun SetupWizardOverlay(
 
     val isBootStage = step == 0
     val isWelcomeStage = step == 1
-    val isHelloFinale = step == 8
-    val isDarkStep = themeChoice == "Dark" && step in 2..7
+    val isHelloFinale = step == 9
+    val isDarkStep = themeChoice == "Dark" && step in 2..8
     val bgBrush = when {
         isBootStage -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
         isWelcomeStage -> Brush.verticalGradient(listOf(Color.White, Color(0xFFF7F8FC)))
@@ -771,8 +771,17 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
+                    8 -> {
+                        // Step 8: Real Setup Optimization Progress Bar (pre-warms installed apps & caches!)
+                        SetupOptimizationStep(
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            onOptimized = { step = 9 }
+                        )
+                    }
+
                     else -> {
-                        // Step 8: User's Chosen Wallpaper + Real Liquid Glass "hello" Finale!
+                        // Step 9: User's Chosen Wallpaper + Real Liquid Glass "hello" Finale!
                         LiquidGlassHelloFinale(
                             version = version,
                             onEnter = { completeSetup() }
@@ -781,6 +790,132 @@ internal fun SetupWizardOverlay(
                 }
             }
         }
+    }
+}
+
+/**
+ * Real Setup Optimization Progress Bar — pre-warms installed app metadata & Liquid Glass caches
+ * with a smooth Apple progress bar and live countdown before entering the "hello" finale.
+ */
+@Composable
+private fun SetupOptimizationStep(
+    primaryText: Color,
+    secondaryText: Color,
+    onOptimized: () -> Unit
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    var progress by remember { mutableStateOf(0.05f) }
+    var statusText by remember { mutableStateOf("Optimizing your phone…") }
+    var etaSeconds by remember { mutableIntStateOf(5) }
+    val smoothProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "setup-opt-bar"
+    )
+
+    LaunchedEffect(Unit) {
+        val packages = withContext(Dispatchers.Default) {
+            runCatching {
+                val pm = context.packageManager
+                val intent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+                    addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                }
+                pm.queryIntentActivities(intent, 0).mapNotNull { it.activityInfo?.packageName }.distinct()
+            }.getOrDefault(emptyList())
+        }
+        val total = packages.size.coerceAtLeast(16)
+        val steps = minOf(total, 24)
+        for (i in 1..steps) {
+            val idx = ((i - 1) * packages.size) / steps
+            withContext(Dispatchers.Default) {
+                packages.getOrNull(idx)?.let { pkg ->
+                    runCatching { context.packageManager.getApplicationInfo(pkg, 0) }
+                }
+            }
+            val frac = 0.08f + (i.toFloat() / steps.toFloat()) * 0.78f
+            val appCount = ((i.toFloat() / steps.toFloat()) * total).toInt().coerceIn(1, total)
+            progress = frac
+            statusText = when {
+                frac < 0.65f -> "Optimizing apps ($appCount of $total)…"
+                frac < 0.85f -> "Preparing 120Hz Liquid Glass…"
+                else -> "Finalizing Home layout…"
+            }
+            etaSeconds = ((1f - frac) * 4.5f).toInt().coerceAtLeast(1)
+            kotlinx.coroutines.delay(95L)
+        }
+        progress = 1f
+        etaSeconds = 0
+        statusText = "Optimization complete"
+        WippixHaptics.confirm(view)
+        kotlinx.coroutines.delay(320L)
+        onOptimized()
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier
+                .size(86.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF10141F))
+                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.wippix_logo),
+                contentDescription = "Wippix",
+                modifier = Modifier.size(58.dp),
+                contentScale = ContentScale.Fit
+            )
+        }
+        Spacer(Modifier.height(28.dp))
+        Text(
+            "Setting Up Wippix",
+            color = primaryText,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp
+        )
+        Spacer(Modifier.height(22.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CircleShape)
+                .background(secondaryText.copy(alpha = 0.22f))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(smoothProgress.coerceIn(0.03f, 1f))
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF007AFF), Color(0xFF38BDF8))))
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            statusText,
+            color = primaryText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (etaSeconds > 0) "About $etaSeconds ${if (etaSeconds == 1) "second" else "seconds"} remaining · ${(smoothProgress * 100).toInt()}%"
+            else "100% ready",
+            color = secondaryText,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

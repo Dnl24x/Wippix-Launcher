@@ -340,6 +340,15 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         refreshWallpaper()
         refreshLockWallpaper()
@@ -622,9 +631,9 @@ class MainActivity : ComponentActivity() {
                     updateFlowActive = false
                 )
             }
-        } else if (updateUi.updateFlowActive && updateUi.message.startsWith("Opening Android")) {
+        } else if (updateUi.updateFlowActive && (updateUi.message.startsWith("Opening Android") || (!updateUi.isBusy && updateUi.downloadedFilePath == null))) {
             updateUi = updateUi.copy(
-                message = "Installation wasn't completed. You can check for the update again whenever you're ready.",
+                message = "",
                 isBusy = false,
                 updateAvailable = false,
                 updateFlowActive = false
@@ -2612,9 +2621,10 @@ private fun WippixLauncher(
                 )
             }
             if (showUpdateWelcome && !setupRequired) {
-                WippixUpdateWelcome(
+                WippixApplePostUpdateFlow(
                     version = appVersion,
                     previousVersion = updateWelcomeFromVersion,
+                    apps = apps,
                     onContinue = onDismissUpdateWelcome
                 )
             }
@@ -5282,6 +5292,16 @@ private fun AppActionMenuCard(
                 Icon(Icons.Default.ViewAgenda, contentDescription = null, tint = Color(0x8814151A), modifier = Modifier.size(18.dp))
             }
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).height(0.6.dp).background(Color(0x1F000000)))
+            val ctxMenu = LocalContext.current
+            val appShortcuts = remember(app.packageName) { WippixAppShortcutsHelper.loadShortcuts(ctxMenu, app.packageName) }
+            if (appShortcuts.isNotEmpty()) {
+                appShortcuts.forEach { sc ->
+                    HomeAppAction(Icons.Default.Bolt, sc.label, Color(0xFF0A84FF)) {
+                        WippixAppShortcutsHelper.launchShortcut(ctxMenu, sc)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).height(0.6.dp).background(Color(0x1F000000)))
+            }
             HomeAppAction(Icons.Default.OpenInNew, "Open ${app.label}", ink, onOpen)
             if (onSendToDock != null) {
                 HomeAppAction(Icons.Default.PushPin, "Send to Dock", Color(0xFF007AFF), onSendToDock)
@@ -6315,17 +6335,25 @@ private fun WippixUpdateExperience(
         label = "update-pulse-v2"
     )
 
+    val etaSeconds = remember(updateState.downloadProgress, isReady, isVerifying) {
+        when {
+            isReady -> 0
+            isVerifying -> 2
+            updateState.downloadProgress in 1..99 -> ((100 - updateState.downloadProgress) * 0.22f).toInt().coerceAtLeast(1)
+            else -> 18
+        }
+    }
     val statusTitle = when {
         isReady -> "Ready to Install"
-        isVerifying -> "Verifying Package"
+        isVerifying -> "Optimizing & Verifying"
         updateState.downloadProgress > 0 -> "Downloading Update"
         else -> "Preparing Update"
     }
     val statusDetail = when {
         isReady -> "Verified · Tap Install Now to finish"
-        isVerifying -> "Checking integrity before handoff"
-        updateState.downloadProgress > 0 -> "${updateState.downloadProgress}% complete"
-        else -> "Connecting to Wippix releases..."
+        isVerifying -> "About $etaSeconds seconds remaining · Checking integrity"
+        updateState.downloadProgress > 0 -> "${updateState.downloadProgress}% · About $etaSeconds ${if (etaSeconds == 1) "second" else "seconds"} remaining"
+        else -> "Estimating time remaining…"
     }
 
     Box(
@@ -8478,7 +8506,7 @@ private fun SettingsScreen(
                                                         pinDraft = finalPin
                                                         settingsPrefs.edit().putString("lock_pin_code", finalPin).apply()
                                                         editingPin = false
-                                                        Toast.makeText(context, "Lock Screen PIN saved", Toast.LENGTH_SHORT).show()
+                                                        WippixIslandToast.show(context, "Lock Screen PIN Saved", "Secondary 4-digit passcode active")
                                                     }
                                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                                             ) {
@@ -9489,8 +9517,9 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
-            // Authentic iOS 27 Liquid Glass Stretched Clock (full-width glass numerals + circular colon)
+            // Authentic iOS 27 Liquid Glass Stretched Clock with 3D gyroscope depth parallax
             Spacer(Modifier.height(4.dp))
+            val lockClockTilt = LocalWippixTilt.current
             IOS27LiquidGlassClock(
                 timeText = timeLine,
                 stretchY = savedClockStretch,
@@ -9499,7 +9528,13 @@ private fun NotificationCentreScreen(
                 tintColor = Color(savedClockColorArgb),
                 opacity = savedClockOpacity,
                 isGlass = savedClockGlass,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val t = lockClockTilt.value
+                        translationX = -t.x * 10.dp.toPx()
+                        translationY = -t.y * 7.dp.toPx()
+                    }
             )
             if (isChargingNow) {
                 Spacer(Modifier.height(6.dp))
@@ -13102,7 +13137,10 @@ private fun IOSTodayViewPage(onOpenSpotlight: () -> Unit) {
             .padding(top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Native Wippix Liquid Glass Live Analog Clock + Battery/Weather Widgets
+        // 0a. Swipeable Liquid Glass Smart Stack (Weather / Calendar / Battery / Spotlight)
+        WippixSmartStackWidget(onOpenSpotlight = onOpenSpotlight)
+
+        // 0b. Native Wippix Liquid Glass Live Analog Clock + Battery/Weather Widgets
         WippixNativeGlassWidgetsRow(Modifier.fillMaxWidth())
 
         // 1. Wide 4-ring Batteries Liquid Glass Widget (matches top of 10.jpg!)

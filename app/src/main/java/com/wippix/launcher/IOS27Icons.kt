@@ -457,6 +457,12 @@ internal fun IOS27AppIconTile(
 
     Box(modifier = modifier.size(size)) {
     when {
+        !hasCustomBitmap && !isClearGlass && !isTintedGlass && isWippixLiveClockApp(packageName, label) -> {
+            WippixLiveClockIcon(size = size, modifier = Modifier.fillMaxSize())
+        }
+        !hasCustomBitmap && !isClearGlass && !isTintedGlass && isWippixLiveCalendarApp(packageName, label) -> {
+            WippixLiveCalendarIcon(size = size, modifier = Modifier.fillMaxSize())
+        }
         isClearGlass -> {
             // True iOS 26 ClearLight Liquid Glass: etched translucent crystal artwork (NEVER solid white!)
             val clearMatrix = remember {

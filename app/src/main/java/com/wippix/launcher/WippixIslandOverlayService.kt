@@ -223,7 +223,22 @@ class WippixIslandOverlayService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
-            if (pkg.isNotBlank() && pkg != "com.android.systemui") {
+            val cls = event.className?.toString().orEmpty()
+            // Ignore keyboards, system dialogs, permission prompts, toasts, and transient overlays
+            // so the global status bar NEVER flashes a black bar on top of Wippix Home!
+            val isTransient = pkg.isBlank() ||
+                pkg == "android" ||
+                pkg == "com.android.systemui" ||
+                pkg.contains("inputmethod", ignoreCase = true) ||
+                pkg.contains("keyboard", ignoreCase = true) ||
+                pkg.contains("gboard", ignoreCase = true) ||
+                pkg.contains("swiftkey", ignoreCase = true) ||
+                pkg.contains("honeyboard", ignoreCase = true) ||
+                pkg.contains("permissioncontroller", ignoreCase = true) ||
+                cls.contains("PopupWindow", ignoreCase = true) ||
+                cls.contains("Toast", ignoreCase = true) ||
+                cls.contains("Dialog", ignoreCase = true)
+            if (!isTransient) {
                 val isLauncher = pkg == packageName
                 if (launcherInForeground != isLauncher) {
                     launcherInForeground = isLauncher
@@ -231,6 +246,11 @@ class WippixIslandOverlayService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncGlobalStatusBarVisibility()
     }
     override fun onInterrupt() { }
 
@@ -956,8 +976,10 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     private fun syncGlobalStatusBarVisibility() {
         val bar = globalStatusBarView ?: return
-        bar.visibility = if (launcherInForeground) View.GONE else View.VISIBLE
-        if (!launcherInForeground) {
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val shouldHide = launcherInForeground || isLandscape
+        bar.visibility = if (shouldHide) View.GONE else View.VISIBLE
+        if (!shouldHide) {
             updateGlobalStatusBar(-1, null)
         }
     }
