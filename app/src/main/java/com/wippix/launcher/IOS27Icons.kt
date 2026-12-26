@@ -454,9 +454,19 @@ internal fun IOS27AppIconTile(
     } else null
     val bundledRes = coreIcon?.let { figmaIOS26DrawableRes(it) }
     val badgeCount = LocalWippixNotificationBadges.current[packageName] ?: 0
+    val packBitmap = if (!hasCustomBitmap) LocalWippixIconPackBitmaps.current[packageName] else null
 
     Box(modifier = modifier.size(size)) {
     when {
+        packBitmap != null -> {
+            Image(
+                bitmap = packBitmap,
+                contentDescription = label,
+                modifier = Modifier.fillMaxSize().clip(shape),
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High
+            )
+        }
         !hasCustomBitmap && !isClearGlass && !isTintedGlass && isWippixLiveClockApp(packageName, label) -> {
             WippixLiveClockIcon(size = size, modifier = Modifier.fillMaxSize())
         }

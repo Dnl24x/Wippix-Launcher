@@ -124,7 +124,24 @@ internal fun isWippixLiveCalendarApp(packageName: String, label: String): Boolea
 internal fun WippixLiveClockIcon(size: Dp, modifier: Modifier = Modifier) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val reduceMotion = LocalWippixReduceMotion.current
-    LaunchedEffect(reduceMotion) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isResumed by remember { mutableStateOf(true) }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    nowMs = System.currentTimeMillis()
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(reduceMotion, isResumed) {
+        if (!isResumed) return@LaunchedEffect
         while (true) {
             nowMs = System.currentTimeMillis()
             delay(if (reduceMotion) 15_000L else 1000L)

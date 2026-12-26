@@ -1999,6 +1999,26 @@ private fun WippixLauncher(
         }
         val settingsDark = when (settingsTheme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
         val coreIconAssignments = remember(apps) { assignUniqueIOS27CoreIcons(apps) }
+        var activeIconPackPkg by remember(rootPrefs) {
+            mutableStateOf(rootPrefs.getString("active_icon_pack_pkg", "").orEmpty())
+        }
+        DisposableEffect(rootPrefs) {
+            val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+                if (key == "active_icon_pack_pkg") {
+                    activeIconPackPkg = sp.getString(key, "").orEmpty()
+                }
+            }
+            rootPrefs.registerOnSharedPreferenceChangeListener(l)
+            onDispose { rootPrefs.unregisterOnSharedPreferenceChangeListener(l) }
+        }
+        var loadedIconPackBitmaps by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+        LaunchedEffect(activeIconPackPkg, apps) {
+            loadedIconPackBitmaps = if (activeIconPackPkg.isBlank()) {
+                emptyMap()
+            } else {
+                WippixIconPackLoader.loadPackBitmaps(context, activeIconPackPkg, apps.map { it.packageName })
+            }
+        }
         LaunchedEffect(wallpaper) {
             if (wallpaper != null) {
                 withContext(Dispatchers.Default) { LiquidGlassBackdropStore.getOrCreate(wallpaper) }
@@ -2008,6 +2028,7 @@ private fun WippixLauncher(
             LocalWippixWallpaper provides wallpaper,
             LocalWippixGlassBackdrop provides wallpaper,
             LocalWippixCoreIconAssignments provides coreIconAssignments,
+            LocalWippixIconPackBitmaps provides loadedIconPackBitmaps,
             LocalWippixIconAppearance provides iconAppearance,
             LocalWippixNotificationBadges provides notificationBadges,
             LocalWippixSettingsDark provides settingsDark,
@@ -3072,12 +3093,24 @@ private fun IOSHomeScreen(
                         }
                     },
                     onDoubleTap = {
-                        if (!currentEditing && gridPrefs.getBoolean("double_tap_lock_enabled", true)) {
-                            WippixHaptics.tap(view)
-                            context.sendBroadcast(
-                                Intent(WippixIslandOverlayService.ACTION_LOCK_SCREEN)
-                                    .setPackage(context.packageName)
-                            )
+                        if (!currentEditing) {
+                            val action = gridPrefs.getString(
+                                "home_double_tap_action",
+                                if (gridPrefs.getBoolean("double_tap_lock_enabled", true)) "lock_screen" else "none"
+                            ).orEmpty().ifBlank { "lock_screen" }
+                            when (action) {
+                                "lock_screen" -> {
+                                    WippixHaptics.tap(view)
+                                    context.sendBroadcast(
+                                        Intent(WippixIslandOverlayService.ACTION_LOCK_SCREEN)
+                                            .setPackage(context.packageName)
+                                    )
+                                }
+                                "spotlight" -> { WippixHaptics.tap(view); onOpenSpotlight() }
+                                "control_centre" -> { WippixHaptics.tap(view); onOpenControlCentre() }
+                                "app_library" -> { WippixHaptics.tap(view); onOpenLibrary() }
+                                "wippix_ai" -> { WippixHaptics.tap(view); onOpenWippixAI() }
+                            }
                         }
                     },
                     onTap = {
@@ -4878,13 +4911,19 @@ private fun EditTrayAction(icon: ImageVector, label: String, onClick: () -> Unit
 
 @Composable
 private fun rememberWippixWobble(enabled: Boolean, label: String): Float {
-    val target = if (enabled) {
-        if ((label.hashCode() and 1) == 0) 1.4f else -1.4f
-    } else 0f
-    val angle by animateFloatAsState(
-        targetValue = target,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 360f),
-        label = "wobble-$label"
+    if (!enabled) return 0f
+    val hash = kotlin.math.abs(label.hashCode())
+    val dir = if ((hash and 1) == 0) 1f else -1f
+    val durationMs = 122 + (hash % 46)
+    val infinite = rememberInfiniteTransition(label = "jiggle-$label")
+    val angle by infinite.animateFloat(
+        initialValue = -1.75f * dir,
+        targetValue = 1.75f * dir,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "jiggle-angle-$label"
     )
     return angle
 }
@@ -4899,11 +4938,25 @@ private fun HomeWidgetsSection(
     onRemoveWidget: (Int) -> Unit,
     onReorderWidgets: (List<Int>) -> Unit
 ) {
+    val homeWidgetCtx = LocalContext.current
+    val homeWidgetPrefs = remember(homeWidgetCtx) { homeWidgetCtx.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
+    var showSmartStack by remember { mutableStateOf(homeWidgetPrefs.getBoolean("home_show_smart_stack", false)) }
+    DisposableEffect(homeWidgetPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            if (key == "home_show_smart_stack") showSmartStack = sp.getBoolean(key, false)
+        }
+        homeWidgetPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { homeWidgetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     if (homeWidgetIds.isEmpty()) {
-        WippixInteractiveWidgetDeck(
-            weatherSlot = { mod -> WeatherWidgetCard(mod) },
-            calendarSlot = { mod -> InteractiveCalendarWidgetCard(mod) }
-        )
+        if (showSmartStack) {
+            WippixSmartStackWidget(onOpenSpotlight = {})
+        } else {
+            WippixInteractiveWidgetDeck(
+                weatherSlot = { mod -> WeatherWidgetCard(mod) },
+                calendarSlot = { mod -> InteractiveCalendarWidgetCard(mod) }
+            )
+        }
         return
     }
 
@@ -5778,7 +5831,7 @@ private fun IOSAppIcon(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnContextMenu by rememberUpdatedState(onContextMenu)
     val currentEditing by rememberUpdatedState(editing)
-    val wobbleAngle = rememberWippixWobble(editing, "home-icon-wobble")
+    val wobbleAngle = rememberWippixWobble(editing, app.packageName)
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (dragDelta != Offset.Zero) 1.09f else 1f,
         animationSpec = WippixSprings.bouncyPop(),
@@ -5899,7 +5952,7 @@ private fun IOSDockApp(
     val currentLaunch by rememberUpdatedState(onLaunch)
     val currentMove by rememberUpdatedState(onMove)
     val currentContextMenu by rememberUpdatedState(onContextMenu)
-    val wobbleAngle = rememberWippixWobble(editing, "dock-icon-wobble")
+    val wobbleAngle = rememberWippixWobble(editing, app.packageName)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val animatedDragScale by androidx.compose.animation.core.animateFloatAsState(
@@ -8315,18 +8368,53 @@ private fun SettingsScreen(
                                     }
                                 }
                             }
-                            Text("GESTURES", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
-                            var doubleTapLockEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("double_tap_lock_enabled", true)) }
+                            Text("HOME WIDGETS & GESTURES", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            var showHomeSmartStack by remember { mutableStateOf(settingsPrefs.getBoolean("home_show_smart_stack", false)) }
+                            var doubleTapAction by remember {
+                                mutableStateOf(
+                                    settingsPrefs.getString(
+                                        "home_double_tap_action",
+                                        if (settingsPrefs.getBoolean("double_tap_lock_enabled", true)) "lock_screen" else "none"
+                                    ).orEmpty().ifBlank { "lock_screen" }
+                                )
+                            }
                             IOSSettingsGroup {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("Double-Tap Home to Lock", color = settingsPrimary, fontSize = 15.sp)
-                                        Text("Double-tap empty Home space to lock screen (uses Accessibility)", color = settingsSecondary, fontSize = 11.sp)
+                                        Text("Home Screen Smart Stack", color = settingsPrimary, fontSize = 15.sp)
+                                        Text("Place swipeable Liquid Glass Smart Stack on Home Page 1", color = settingsSecondary, fontSize = 11.sp)
                                     }
-                                    IOSSettingsSwitch(checked = doubleTapLockEnabled, onCheckedChange = { enabled ->
-                                        doubleTapLockEnabled = enabled
-                                        settingsPrefs.edit().putBoolean("double_tap_lock_enabled", enabled).apply()
+                                    IOSSettingsSwitch(checked = showHomeSmartStack, onCheckedChange = { enabled ->
+                                        showHomeSmartStack = enabled
+                                        settingsPrefs.edit().putBoolean("home_show_smart_stack", enabled).apply()
                                     })
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Double-Tap Empty Home", color = settingsPrimary, fontSize = 15.sp)
+                                        Text(WippixHomeGestures.labelFor(doubleTapAction), color = Color(0xFF007AFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        WippixHomeGestures.options.forEach { (key, label) ->
+                                            val sel = doubleTapAction == key
+                                            Box(
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(if (sel) Color(0xFF007AFF) else settingsTile)
+                                                    .clickable {
+                                                        doubleTapAction = key
+                                                        settingsPrefs.edit()
+                                                            .putString("home_double_tap_action", key)
+                                                            .putBoolean("double_tap_lock_enabled", key == "lock_screen")
+                                                            .apply()
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(label, color = if (sel) Color.White else settingsPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             val installedPacks = remember { WippixIconPackManager.listInstalledPacks(context) }
@@ -8336,13 +8424,14 @@ private fun SettingsScreen(
                                 if (installedPacks.isEmpty()) {
                                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text("No Play Store Icon Packs Detected", color = settingsPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        Text("Install any ADW or Nova compatible icon pack from Google Play and it will appear here automatically.", color = settingsSecondary, fontSize = 12.sp)
+                                        Text("Install any ADW or Nova compatible icon pack from Google Play and it will apply here automatically.", color = settingsSecondary, fontSize = 12.sp)
                                     }
                                 } else {
                                     Row(
                                         Modifier.fillMaxWidth().clickable {
                                             activePackPkg = ""
                                             settingsPrefs.edit().putString("active_icon_pack_pkg", "").apply()
+                                            WippixIslandToast.show(context, "Wippix Icons Active", "Using built-in crisp icons")
                                         }.padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -8355,7 +8444,7 @@ private fun SettingsScreen(
                                             Modifier.fillMaxWidth().clickable {
                                                 activePackPkg = pack.packageName
                                                 settingsPrefs.edit().putString("active_icon_pack_pkg", pack.packageName).apply()
-                                                Toast.makeText(context, "Selected icon pack: ${pack.label}", Toast.LENGTH_SHORT).show()
+                                                WippixIslandToast.show(context, "Icon Pack Applied", pack.label)
                                             }.padding(horizontal = 16.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -8371,13 +8460,13 @@ private fun SettingsScreen(
                                     val backupJson = WippixLayoutBackup.exportJson(context)
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                     cm?.setPrimaryClip(android.content.ClipData.newPlainText("Wippix Layout Backup", backupJson))
-                                    Toast.makeText(context, "Layout backup copied to clipboard!", Toast.LENGTH_SHORT).show()
+                                    WippixIslandToast.show(context, "Layout Backup Copied", "Saved to clipboard")
                                 }
                                 IOS27NavRow(Icons.Default.Restore, Color(0xFF34C759), "Restore Layout from Clipboard", "Import JSON", showDivider = false) {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                     val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                                     val res = WippixLayoutBackup.importJson(context, clip)
-                                    Toast.makeText(context, res.getOrElse { it.message ?: "Invalid backup JSON in clipboard" }, Toast.LENGTH_LONG).show()
+                                    WippixIslandToast.show(context, "Layout Restore", res.getOrElse { it.message ?: "Invalid backup JSON" })
                                 }
                             }
                             Spacer(Modifier.height(20.dp))
@@ -9517,9 +9606,14 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
-            // Authentic iOS 27 Liquid Glass Stretched Clock with 3D gyroscope depth parallax
+            // Authentic iOS 27 Liquid Glass Stretched Clock with 3D gyroscope depth parallax + AOD Wake Morph
             Spacer(Modifier.height(4.dp))
             val lockClockTilt = LocalWippixTilt.current
+            val aodWakeAnim = remember { Animatable(0f) }
+            LaunchedEffect(Unit) {
+                aodWakeAnim.snapTo(0f)
+                aodWakeAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
+            }
             IOS27LiquidGlassClock(
                 timeText = timeLine,
                 stretchY = savedClockStretch,
@@ -9532,8 +9626,13 @@ private fun NotificationCentreScreen(
                     .fillMaxWidth()
                     .graphicsLayer {
                         val t = lockClockTilt.value
+                        val w = aodWakeAnim.value.coerceIn(0f, 1.05f)
+                        val wakeScale = 0.93f + 0.07f * w
+                        scaleX = wakeScale
+                        scaleY = wakeScale
+                        alpha = (0.42f + 0.58f * w).coerceIn(0f, 1f)
                         translationX = -t.x * 10.dp.toPx()
-                        translationY = -t.y * 7.dp.toPx()
+                        translationY = -t.y * 7.dp.toPx() + (1f - w) * 14.dp.toPx()
                     }
             )
             if (isChargingNow) {
@@ -10780,6 +10879,9 @@ private fun ControlCentreScreen(
                     }
                 }
             }
+
+            // Row 4: Dynamic Island Live Activity Countdown Timer quick-launcher
+            ControlCentreLiveTimerTile()
 
             if (editMode) {
                 LiquidGlassPanel(

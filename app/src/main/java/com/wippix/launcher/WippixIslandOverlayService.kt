@@ -657,14 +657,17 @@ class WippixIslandOverlayService : AccessibilityService() {
         }
 
         if (hasMusic) {
-            activityProgressBar.visibility = View.GONE
+            activityProgressBar.visibility = View.VISIBLE
+            activityProgressBar.isIndeterminate = false
+            val savedMediaPct = prefs.getInt("island_media_progress", -1)
+            activityProgressBar.progress = if (savedMediaPct in 0..100) savedMediaPct else if (mediaPlaying) 42 else 28
             activityChronometer.stop()
             activityChronometer.visibility = View.GONE
             currentPackage = mediaPackage
             appName.text = if (mediaArtist.isBlank()) "NOW PLAYING" else mediaArtist
             appName.visibility = View.VISIBLE
             titleText.text = mediaTitle
-            messageText.text = if (mediaPlaying) "Now playing" else "Paused"
+            messageText.text = if (mediaPlaying) "Now playing · Swipe to skip" else "Paused"
             messageText.visibility = View.VISIBLE
             appIcon.setImageDrawable(runCatching { packageManager.getApplicationIcon(mediaPackage) }.getOrNull())
             mediaControls?.visibility = View.VISIBLE
