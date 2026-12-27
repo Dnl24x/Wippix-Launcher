@@ -9166,23 +9166,25 @@ private fun NotificationCentreScreen(
         }
     }
 
+    var lockIsDragging by remember { mutableStateOf(false) }
     val animatedLockDragY by androidx.compose.animation.core.animateFloatAsState(
         targetValue = lockDragY,
-        animationSpec = WippixSprings.sheet(),
+        animationSpec = if (lockIsDragging) tween(0) else WippixSprings.bouncyPop(),
         label = "ios27-lock-drag-y"
     )
+    val effectiveLockDragY = if (lockIsDragging) lockDragY else animatedLockDragY
     val lockChristmasSnow = remember(lockPrefs) { WippixChristmasPrefs.isSnowEnabled(context) }
 
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                if (!switcherMode && !showPinPrompt && animatedLockDragY < 0f) {
-                    translationY = animatedLockDragY * 0.55f
-                    val p = (-animatedLockDragY / 620f).coerceIn(0f, 1f)
+                if (!switcherMode && !showPinPrompt && effectiveLockDragY < 0f) {
+                    translationY = effectiveLockDragY * 0.65f
+                    val p = (-effectiveLockDragY / 560f).coerceIn(0f, 1f)
                     alpha = 1f - p * 0.45f
-                    scaleX = 1f - p * 0.03f
-                    scaleY = 1f - p * 0.03f
+                    scaleX = 1f - p * 0.035f
+                    scaleY = 1f - p * 0.035f
                 }
             }
             .pointerInput(switcherMode, showPinPrompt) {
@@ -9198,11 +9200,13 @@ private fun NotificationCentreScreen(
             .pointerInput(onBack, switcherMode, showPinPrompt, lockPinEnabled, lockFpEnabled) {
                 if (!switcherMode && !showPinPrompt) {
                     detectVerticalDragGestures(
+                        onDragStart = { lockIsDragging = true },
                         onVerticalDrag = { change, amount ->
                             lockDragY = (lockDragY + amount).coerceAtMost(0f)
                             change.consume()
                         },
                         onDragEnd = {
+                            lockIsDragging = false
                             if (lockDragY < -64.dp.toPx()) {
                                 WippixHaptics.confirm(view)
                                 lockDragY = 0f
@@ -9217,7 +9221,31 @@ private fun NotificationCentreScreen(
                                 lockDragY = 0f
                             }
                         },
-                        onDragCancel = { lockDragY = 0f }
+                        onDragCancel = {
+                            lockIsDragging = false
+                            lockDragY = 0f
+                        }
+                    )
+                }
+            }
+            .pointerInput(switcherMode, showPinPrompt) {
+                if (!switcherMode && !showPinPrompt) {
+                    var dragX = 0f
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { _, amount -> dragX += amount },
+                        onDragEnd = {
+                            if (dragX < -96.dp.toPx()) {
+                                WippixHaptics.tap(view)
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                            dragX = 0f
+                        },
+                        onDragCancel = { dragX = 0f }
                     )
                 }
             }
@@ -9230,14 +9258,16 @@ private fun NotificationCentreScreen(
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
             )
         }
+        // Cinematic top/bottom vignette keeps center wallpaper vivid while clock & controls stay razor-sharp
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0x28000000),
-                        0.45f to activeScrimTint,
-                        1f to Color(0x48000000)
+                        0f to Color(0x46000000),
+                        0.40f to Color(0x06000000),
+                        0.72f to Color(0x18000000),
+                        1f to Color(0x60000000)
                     )
                 )
         )
@@ -9560,24 +9590,29 @@ private fun NotificationCentreScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
+                .padding(horizontal = 18.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Authentic iOS 27 Lock Screen Glass Clock + 3-Widget Row (matched to Figma 12740:35191)
+            // Crisp iOS Status Bar at the very top of the Lock Screen
+            IOSStatusBar(Modifier.fillMaxWidth().height(22.dp))
+
+            // Authentic iOS 27 Lock Screen Glass Clock + Under-Clock 3-Widget Row
             val lockCity = remember(now) { lockPrefs.getString("weather_location", "").orEmpty() }
             val lockTemp = remember(now) { lockPrefs.getInt("weather_temp", 0) }
-            val lockCond = remember(now) { lockPrefs.getString("weather_condition", "Clear sky").orEmpty().ifBlank { "Clear sky" } }
+            val lockCond = remember(now) { lockPrefs.getString("weather_condition", "Clear").orEmpty().ifBlank { "Clear" } }
             val shortDateLine = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
+            val dayNameOnly = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(now) }
+            val dayNumOnly = remember(now) { SimpleDateFormat("d", Locale.getDefault()).format(now) }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             // Authentic iOS 27 top Lock glyph + crisp Date & Holiday pill
             Icon(
                 Icons.Default.Lock,
                 contentDescription = null,
                 tint = Color(0xCCFFFFFF),
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(5.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -9585,9 +9620,9 @@ private fun NotificationCentreScreen(
                 Text(
                     if (lockCity.isNotBlank()) "$shortDateLine · $lockCity" else dateLine,
                     color = Color(0xF5FFFFFF),
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(shadow = Shadow(Color(0x70000000), Offset(0f, 1f), 6f))
+                    style = TextStyle(shadow = Shadow(Color(0x88000000), Offset(0f, 1.5f), 8f))
                 )
                 if (WippixChristmasPrefs.isEnabled(context)) {
                     Box(
@@ -9607,7 +9642,7 @@ private fun NotificationCentreScreen(
                 }
             }
             // Authentic iOS 27 Liquid Glass Stretched Clock with 3D gyroscope depth parallax + AOD Wake Morph
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
             val lockClockTilt = LocalWippixTilt.current
             val aodWakeAnim = remember { Animatable(0f) }
             LaunchedEffect(Unit) {
@@ -9657,54 +9692,59 @@ private fun NotificationCentreScreen(
                 }
             }
 
-            // Keep center of wallpaper 100% open & unobstructed — push widgets + notifications to lower third like iOS 27!
-            Spacer(Modifier.weight(1f))
-
-            // Authentic iOS 27 Liquid Glass 3-Widget Lock Screen Row
-            if (groups.isEmpty() && mediaTitle.isBlank() && !mediaPlaying) {
+            // Authentic iOS Under-Clock 3-Widget Row (always cleanly anchored beneath clock!)
+            Spacer(Modifier.height(10.dp))
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp, start = 8.dp, end = 8.dp),
+                    .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Liquid Glass Weather Capsule
+                // 1. Liquid Glass Weather / Calendar Capsule
                 LiquidGlassPanel(
-                    modifier = Modifier.weight(1.35f).height(62.dp),
-                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.weight(1.35f).height(58.dp),
+                    shape = RoundedCornerShape(20.dp),
                     dockStyle = true,
-                    cornerRadiusDp = 22f,
+                    cornerRadiusDp = 20f,
                     tintOverride = Color(0xFFF8F8F8),
-                    tintAlphaOverride = 0.12f,
-                    frostStrength = 0.22f
+                    tintAlphaOverride = 0.14f,
+                    frostStrength = 0.24f
                 ) {
                     Row(
                         Modifier.fillMaxSize().padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text("${lockTemp}°", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text(lockCond, color = Color(0xDDFFFFFF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (lockCity.isNotBlank() || lockTemp != 0) {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text("${lockTemp}°", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                Text(lockCond, color = Color(0xDDFFFFFF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD166), modifier = Modifier.size(21.dp))
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(dayNameOnly, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(shortDateLine, color = Color(0xCCFFFFFF), fontSize = 11.sp, maxLines = 1)
+                            }
+                            Text(dayNumOnly, color = Color(0xFF64D2FF), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         }
-                        Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD166), modifier = Modifier.size(22.dp))
                     }
                 }
 
                 // 2. Liquid Glass Circular Battery Gauge Ring
                 LiquidGlassPanel(
-                    modifier = Modifier.size(62.dp),
+                    modifier = Modifier.size(58.dp),
                     shape = CircleShape,
                     dockStyle = true,
-                    cornerRadiusDp = 31f,
+                    cornerRadiusDp = 29f,
                     tintOverride = Color(0xFFF8F8F8),
-                    tintAlphaOverride = 0.12f,
-                    frostStrength = 0.22f
+                    tintAlphaOverride = 0.14f,
+                    frostStrength = 0.24f
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        androidx.compose.foundation.Canvas(Modifier.size(48.dp)) {
-                            val stroke = 4.dp.toPx()
+                        androidx.compose.foundation.Canvas(Modifier.size(44.dp)) {
+                            val stroke = 3.8.dp.toPx()
                             val inset = stroke / 2f
                             val sz = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
                             drawArc(
@@ -9726,36 +9766,38 @@ private fun NotificationCentreScreen(
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                             )
                         }
-                        Text("$batteryPct%", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("$batteryPct%", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 // 3. Circular Liquid Glass Orb (Notifications count)
                 LiquidGlassPanel(
-                    modifier = Modifier.size(62.dp),
+                    modifier = Modifier.size(58.dp),
                     shape = CircleShape,
                     dockStyle = true,
-                    cornerRadiusDp = 31f,
+                    cornerRadiusDp = 29f,
                     tintOverride = Color(0xFFF8F8F8),
-                    tintAlphaOverride = 0.12f,
-                    frostStrength = 0.22f
+                    tintAlphaOverride = 0.14f,
+                    frostStrength = 0.24f
                 ) {
                     Column(
                         Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(15.dp))
                         Text(
                             if (groups.isEmpty()) "0" else "${groups.sumOf { it.second.size }}",
                             color = Color.White,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
-            }
+
+            // Keep center of wallpaper 100% open & unobstructed — anchor notifications & controls cleanly at bottom!
+            Spacer(Modifier.weight(1f))
 
             // Stacked Liquid Glass Notification Cards anchored above bottom controls (Image 2 left!)
             if (groups.isNotEmpty()) {
@@ -9827,10 +9869,41 @@ private fun NotificationCentreScreen(
                                     tintAlphaOverride = 0.36f
                                 ) { }
                             }
-                            // Front primary Liquid Glass notification card
+                            // Front primary Liquid Glass notification card (swipe horizontally to dismiss like iOS!)
+                            var cardSwipeX by remember(appName, orderedItems.size) { mutableFloatStateOf(0f) }
+                            val smoothSwipeX by animateFloatAsState(
+                                targetValue = cardSwipeX,
+                                animationSpec = WippixSprings.bouncyPop(),
+                                label = "lock-notif-swipe-$appName"
+                            )
                             LiquidGlassPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .graphicsLayer {
+                                        translationX = smoothSwipeX
+                                        alpha = (1f - kotlin.math.abs(smoothSwipeX) / 420f).coerceIn(0.25f, 1f)
+                                    }
+                                    .pointerInput(appName, latest?.optString("key")) {
+                                        detectHorizontalDragGestures(
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                cardSwipeX = (cardSwipeX + dragAmount).coerceIn(-360f, 360f)
+                                                change.consume()
+                                            },
+                                            onDragEnd = {
+                                                val dismissKey = latest?.optString("key").orEmpty()
+                                                if (kotlin.math.abs(cardSwipeX) > 76.dp.toPx() && dismissKey.isNotBlank()) {
+                                                    WippixHaptics.tick(view)
+                                                    context.sendBroadcast(
+                                                        Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
+                                                            .setPackage(context.packageName)
+                                                            .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, dismissKey)
+                                                    )
+                                                }
+                                                cardSwipeX = 0f
+                                            },
+                                            onDragCancel = { cardSwipeX = 0f }
+                                        )
+                                    }
                                     .animateContentSize()
                                     .clickable {
                                         if (orderedItems.size > 1) expandedApps[appName] = !expanded
@@ -9840,7 +9913,7 @@ private fun NotificationCentreScreen(
                                 dockStyle = true,
                                 cornerRadiusDp = 24f,
                                 tintOverride = Color(0xFF1A1D26),
-                                tintAlphaOverride = 0.46f,
+                                tintAlphaOverride = 0.48f,
                                 frostStrength = 0.30f
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -10080,6 +10153,15 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
+            // Authentic iOS Lock Screen Home Indicator bar
+            Box(
+                Modifier
+                    .padding(top = 4.dp, bottom = 4.dp)
+                    .width(134.dp)
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xA8FFFFFF))
+            )
         }
 
         // Secondary iOS 27 Liquid Glass 4-Digit PIN & Fingerprint Passcode Overlay
@@ -12442,6 +12524,14 @@ private fun AppLibrary(
                     items(categories, key = { it.first }, contentType = { "app-library-pod" }) { (category, categoryApps) ->
                         val podShape = RoundedCornerShape(28.dp)
                         val iconStyle = LocalWippixIconAppearance.current
+                        val podInteraction = remember { MutableInteractionSource() }
+                        val podPressed by podInteraction.collectIsPressedAsState()
+                        val podScale by animateFloatAsState(
+                            targetValue = if (podPressed) 0.94f else 1f,
+                            animationSpec = WippixSprings.iconPress(),
+                            label = "lib-pod-press"
+                        )
+                        val podView = LocalView.current
                         Column(
                             Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -12451,8 +12541,18 @@ private fun AppLibrary(
                                 Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
+                                    .graphicsLayer {
+                                        scaleX = podScale
+                                        scaleY = podScale
+                                    }
                                     .clip(podShape)
-                                    .clickable { selectedCategory = category }
+                                    .clickable(
+                                        interactionSource = podInteraction,
+                                        indication = null
+                                    ) {
+                                        WippixHaptics.tap(podView)
+                                        selectedCategory = category
+                                    }
                             ) {
                                 LiquidGlassPanel(
                                     modifier = Modifier.fillMaxSize(),
