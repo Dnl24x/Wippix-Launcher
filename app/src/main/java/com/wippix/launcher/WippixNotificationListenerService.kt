@@ -47,6 +47,40 @@ class WippixNotificationListenerService : NotificationListenerService() {
     private val mediaControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
+                ACTION_OPEN_NOTIFICATION -> {
+                    val key = intent.getStringExtra(EXTRA_NOTIFICATION_KEY).orEmpty()
+                    val fallbackPkg = intent.getStringExtra(EXTRA_MEDIA_PACKAGE).orEmpty()
+                    val sbn = runCatching {
+                        activeNotifications.orEmpty().firstOrNull { it.key == key }
+                    }.getOrNull()
+                    val pi = sbn?.notification?.contentIntent
+                    var launched = false
+                    if (pi != null) {
+                        launched = runCatching {
+                            if (Build.VERSION.SDK_INT >= 34) {
+                                val opts = android.app.ActivityOptions.makeBasic()
+                                    .setPendingIntentBackgroundActivityStartMode(
+                                        android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                                    ).toBundle()
+                                pi.send(this@WippixNotificationListenerService, 0, null, null, null, null, opts)
+                            } else {
+                                pi.send()
+                            }
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (!launched) {
+                        val pkg = sbn?.packageName ?: fallbackPkg
+                        if (pkg.isNotBlank()) {
+                            runCatching {
+                                packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }?.let { startActivity(it) }
+                            }
+                        }
+                    }
+                    return
+                }
                 ACTION_DISMISS_NOTIFICATION -> {
                     val key = intent.getStringExtra(EXTRA_NOTIFICATION_KEY).orEmpty()
                     if (key.isNotBlank()) runCatching { cancelNotification(key) }
@@ -85,7 +119,12 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 Handler(Looper.getMainLooper())
             )
         }
-        val filter = IntentFilter().apply { addAction(ACTION_MEDIA_CONTROL); addAction(ACTION_DISMISS_NOTIFICATION); addAction(ACTION_DISMISS_ALL) }
+        val filter = IntentFilter().apply {
+            addAction(ACTION_MEDIA_CONTROL)
+            addAction(ACTION_OPEN_NOTIFICATION)
+            addAction(ACTION_DISMISS_NOTIFICATION)
+            addAction(ACTION_DISMISS_ALL)
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(mediaControlReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -359,6 +398,7 @@ class WippixNotificationListenerService : NotificationListenerService() {
 
     companion object {
         const val ACTION_MEDIA_CONTROL = "com.wippix.launcher.MEDIA_CONTROL"
+        const val ACTION_OPEN_NOTIFICATION = "com.wippix.launcher.OPEN_NOTIFICATION"
         const val ACTION_DISMISS_NOTIFICATION = "com.wippix.launcher.DISMISS_NOTIFICATION"
         const val ACTION_DISMISS_ALL = "com.wippix.launcher.DISMISS_ALL"
         const val EXTRA_NOTIFICATION_KEY = "notification_key"

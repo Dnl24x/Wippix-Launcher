@@ -1947,7 +1947,7 @@ private fun WippixLauncher(
             val controller = activity?.window?.let {
                 WindowCompat.getInsetsController(it, it.decorView)
             }
-            val replaceStatusBar = activeScreen == "home" && !showControlCentre && !showNotificationCentre &&
+            val replaceStatusBar = (activeScreen == "home" || showNotificationCentre) && !showControlCentre &&
                 iosStatusBarEnabled && !setupRequired && !showUpdateWelcome
             if (replaceStatusBar) {
                 controller?.systemBarsBehavior =
@@ -9588,13 +9588,12 @@ private fun NotificationCentreScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Crisp iOS Status Bar at the very top of the Lock Screen
-            IOSStatusBar(Modifier.fillMaxWidth().height(22.dp))
+            // Crisp single iOS Status Bar at the very top of the Lock Screen
+            IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
 
             // Authentic iOS 27 Lock Screen Glass Clock + Under-Clock 3-Widget Row
             val lockCity = remember(now) { lockPrefs.getString("weather_location", "").orEmpty() }
@@ -9799,221 +9798,243 @@ private fun NotificationCentreScreen(
             // Keep center of wallpaper 100% open & unobstructed — anchor notifications & controls cleanly at bottom!
             Spacer(Modifier.weight(1f))
 
-            // Stacked Liquid Glass Notification Cards anchored above bottom controls (Image 2 left!)
-            if (groups.isNotEmpty()) {
+            // Unified iOS 27 Lock Screen Notification Stack: ALL notifications stack together cleanly!
+            val allNotifs = remember(groups) {
+                groups.flatMap { it.second }.sortedByDescending { it.optLong("posted_at") }
+            }
+            var stackExpanded by remember { mutableStateOf(false) }
+
+            fun openNotificationInApp(item: JSONObject) {
+                val nKey = item.optString("key")
+                val nPkg = item.optString("package")
+                WippixHaptics.tap(view)
+                context.sendBroadcast(
+                    Intent(WippixNotificationListenerService.ACTION_OPEN_NOTIFICATION)
+                        .setPackage(context.packageName)
+                        .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, nKey)
+                        .putExtra(WippixNotificationListenerService.EXTRA_MEDIA_PACKAGE, nPkg)
+                )
+                onBack()
+            }
+
+            if (allNotifs.isNotEmpty()) {
+                val isCollapsedStack = allNotifs.size > 1 && !stackExpanded
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 8.dp, start = 4.dp, end = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Notification Center", color = Color(0xE8FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    LiquidGlassPanel(
-                        modifier = Modifier.wrapContentWidth().height(28.dp).clickable {
-                            context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_ALL).setPackage(context.packageName))
-                        },
-                        shape = CircleShape,
-                        dockStyle = true,
-                        cornerRadiusDp = 14f,
-                        tintOverride = Color(0xFF1A1E2A),
-                        tintAlphaOverride = 0.40f
-                    ) {
-                        Box(Modifier.fillMaxHeight().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                            Text("Clear", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (isCollapsedStack) "${allNotifs.size} Notifications" else "Notification Center",
+                        color = Color(0xEBFFFFFF),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (allNotifs.size > 1) {
+                            LiquidGlassPanel(
+                                modifier = Modifier.wrapContentWidth().height(28.dp).clickable {
+                                    WippixHaptics.tick(view)
+                                    stackExpanded = !stackExpanded
+                                },
+                                shape = CircleShape,
+                                dockStyle = true,
+                                cornerRadiusDp = 14f,
+                                tintOverride = Color(0xFF1A1E2A),
+                                tintAlphaOverride = 0.44f
+                            ) {
+                                Box(Modifier.fillMaxHeight().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                    Text(if (stackExpanded) "Stack" else "Show all", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                        LiquidGlassPanel(
+                            modifier = Modifier.wrapContentWidth().height(28.dp).clickable {
+                                WippixHaptics.tick(view)
+                                context.sendBroadcast(Intent(WippixNotificationListenerService.ACTION_DISMISS_ALL).setPackage(context.packageName))
+                            },
+                            shape = CircleShape,
+                            dockStyle = true,
+                            cornerRadiusDp = 14f,
+                            tintOverride = Color(0xFF1A1E2A),
+                            tintAlphaOverride = 0.44f
+                        ) {
+                            Box(Modifier.fillMaxHeight().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                Text("Clear", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    groups.forEach { (appName, items) ->
-                        val expanded = expandedApps[appName] ?: false
-                        val orderedItems = items.sortedByDescending { it.optLong("posted_at") }
-                        val latest = orderedItems.firstOrNull()
-                        val showStack = !expanded && orderedItems.size > 1
-                        val appPackage = items.firstOrNull()?.optString("package").orEmpty()
-                        val appIcon = remember(appPackage) {
-                            runCatching { context.packageManager.getApplicationIcon(appPackage) }.getOrNull()
-                        }
 
-                        // 3D Stepped Stacked Liquid Glass Notification Card (Image 2 left)
-                        Box(Modifier.fillMaxWidth().padding(bottom = if (showStack) 12.dp else 0.dp)) {
-                            if (showStack) {
-                                // Back-most 3rd depth layer
-                                LiquidGlassPanel(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                        .offset(y = 11.dp)
-                                        .height(66.dp),
-                                    shape = RoundedCornerShape(22.dp),
-                                    dockStyle = true,
-                                    cornerRadiusDp = 22f,
-                                    tintOverride = Color(0xFF1A1D26),
-                                    tintAlphaOverride = 0.28f
-                                ) { }
-                                // Middle 2nd depth layer
-                                LiquidGlassPanel(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 7.dp)
-                                        .offset(y = 6.dp)
-                                        .height(66.dp),
-                                    shape = RoundedCornerShape(23.dp),
-                                    dockStyle = true,
-                                    cornerRadiusDp = 23f,
-                                    tintOverride = Color(0xFF1A1D26),
-                                    tintAlphaOverride = 0.36f
-                                ) { }
-                            }
-                            // Front primary Liquid Glass notification card (swipe horizontally to dismiss like iOS!)
-                            var cardSwipeX by remember(appName, orderedItems.size) { mutableFloatStateOf(0f) }
-                            val smoothSwipeX by animateFloatAsState(
-                                targetValue = cardSwipeX,
-                                animationSpec = WippixSprings.bouncyPop(),
-                                label = "lock-notif-swipe-$appName"
-                            )
+                @Composable
+                fun LockNotificationCard(
+                    item: JSONObject,
+                    stackedCount: Int = 0,
+                    onClickCard: () -> Unit
+                ) {
+                    val nKey = item.optString("key")
+                    val nPkg = item.optString("package")
+                    val nApp = item.optString("app").ifBlank { "App" }
+                    val nTitle = item.optString("title").ifBlank { nApp }
+                    val nText = item.optString("text")
+                    val postedAt = item.optLong("posted_at")
+                    val stamp = if (postedAt > 0L) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(postedAt)) else "now"
+                    val appIcon = remember(nPkg) {
+                        runCatching { context.packageManager.getApplicationIcon(nPkg) }.getOrNull()
+                    }
+                    var cardSwipeX by remember(nKey) { mutableFloatStateOf(0f) }
+                    val smoothSwipeX by animateFloatAsState(
+                        targetValue = cardSwipeX,
+                        animationSpec = WippixSprings.bouncyPop(),
+                        label = "lock-notif-swipe-$nKey"
+                    )
+
+                    Box(Modifier.fillMaxWidth().padding(bottom = if (stackedCount > 1) 14.dp else 0.dp)) {
+                        if (stackedCount > 2) {
                             LiquidGlassPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer {
-                                        translationX = smoothSwipeX
-                                        alpha = (1f - kotlin.math.abs(smoothSwipeX) / 420f).coerceIn(0.25f, 1f)
-                                    }
-                                    .pointerInput(appName, latest?.optString("key")) {
-                                        detectHorizontalDragGestures(
-                                            onHorizontalDrag = { change, dragAmount ->
-                                                cardSwipeX = (cardSwipeX + dragAmount).coerceIn(-360f, 360f)
-                                                change.consume()
-                                            },
-                                            onDragEnd = {
-                                                val dismissKey = latest?.optString("key").orEmpty()
-                                                if (kotlin.math.abs(cardSwipeX) > 76.dp.toPx() && dismissKey.isNotBlank()) {
-                                                    WippixHaptics.tick(view)
-                                                    context.sendBroadcast(
-                                                        Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
-                                                            .setPackage(context.packageName)
-                                                            .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, dismissKey)
-                                                    )
-                                                }
-                                                cardSwipeX = 0f
-                                            },
-                                            onDragCancel = { cardSwipeX = 0f }
-                                        )
-                                    }
-                                    .animateContentSize()
-                                    .clickable {
-                                        if (orderedItems.size > 1) expandedApps[appName] = !expanded
-                                        else if (latest != null) onOpenApp(latest.optString("package"))
-                                    },
-                                shape = RoundedCornerShape(24.dp),
+                                    .padding(horizontal = 16.dp)
+                                    .offset(y = 12.dp)
+                                    .height(66.dp),
+                                shape = RoundedCornerShape(22.dp),
                                 dockStyle = true,
-                                cornerRadiusDp = 24f,
+                                cornerRadiusDp = 22f,
                                 tintOverride = Color(0xFF1A1D26),
-                                tintAlphaOverride = 0.48f,
-                                frostStrength = 0.30f
+                                tintAlphaOverride = 0.28f
+                            ) { }
+                        }
+                        if (stackedCount > 1) {
+                            LiquidGlassPanel(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp)
+                                    .offset(y = 6.dp)
+                                    .height(66.dp),
+                                shape = RoundedCornerShape(23.dp),
+                                dockStyle = true,
+                                cornerRadiusDp = 23f,
+                                tintOverride = Color(0xFF1A1D26),
+                                tintAlphaOverride = 0.38f
+                            ) { }
+                        }
+                        LiquidGlassPanel(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationX = smoothSwipeX
+                                    alpha = (1f - kotlin.math.abs(smoothSwipeX) / 420f).coerceIn(0.25f, 1f)
+                                }
+                                .pointerInput(nKey) {
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            cardSwipeX = (cardSwipeX + dragAmount).coerceIn(-360f, 360f)
+                                            change.consume()
+                                        },
+                                        onDragEnd = {
+                                            if (kotlin.math.abs(cardSwipeX) > 76.dp.toPx() && nKey.isNotBlank()) {
+                                                WippixHaptics.tick(view)
+                                                context.sendBroadcast(
+                                                    Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
+                                                        .setPackage(context.packageName)
+                                                        .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, nKey)
+                                                )
+                                            }
+                                            cardSwipeX = 0f
+                                        },
+                                        onDragCancel = { cardSwipeX = 0f }
+                                    )
+                                }
+                                .clickable(onClick = onClickCard),
+                            shape = RoundedCornerShape(24.dp),
+                            dockStyle = true,
+                            cornerRadiusDp = 24f,
+                            tintOverride = Color(0xFF1A1D26),
+                            tintAlphaOverride = 0.52f,
+                            frostStrength = 0.30f
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Box(
-                                            Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x28FFFFFF)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (appIcon != null) {
-                                                AndroidView(
-                                                    factory = { android.widget.ImageView(it).apply {
-                                                        setImageDrawable(appIcon)
-                                                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                                                    } },
-                                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
-                                                )
-                                            } else {
-                                                Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                            }
-                                        }
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    latest?.optString("title")?.ifBlank { appName } ?: appName,
-                                                    color = Color.White,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                val postedAt = latest?.optLong("posted_at") ?: 0L
-                                                val stamp = if (postedAt > 0L) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(postedAt)) else "now"
-                                                Text(stamp, color = Color(0xB3FFFFFF), fontSize = 11.sp)
-                                            }
-                                            val preview = latest?.optString("text").orEmpty()
-                                            Text(
-                                                if (preview.isNotBlank()) preview else if (showStack) "${orderedItems.size} notifications from $appName" else appName,
-                                                color = Color(0xE0FFFFFF),
-                                                fontSize = 13.sp,
-                                                lineHeight = 17.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
+                                Box(
+                                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x28FFFFFF)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (appIcon != null) {
+                                        androidx.compose.runtime.key(nPkg) {
+                                            AndroidView(
+                                                factory = { android.widget.ImageView(it).apply {
+                                                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                                                } },
+                                                update = { iv -> iv.setImageDrawable(appIcon) },
+                                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
                                             )
                                         }
-                                    }
-
-                                    AnimatedVisibility(
-                                        visible = expanded,
-                                        enter = fadeIn(tween(160)) + expandVertically(tween(200)),
-                                        exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0x28FFFFFF)))
-                                            orderedItems.drop(1).forEach { item ->
-                                                val key = item.optString("key")
-                                                Row(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .background(Color(0x1EFFFFFF))
-                                                        .clickable { onOpenApp(item.optString("package")) }
-                                                        .padding(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text(
-                                                            item.optString("title").ifBlank { appName },
-                                                            color = Color.White,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        val body = item.optString("text")
-                                                        if (body.isNotBlank()) {
-                                                            Text(body, color = Color(0xD6FFFFFF), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                        }
-                                                    }
-                                                    Icon(
-                                                        Icons.Default.Close,
-                                                        "Dismiss",
-                                                        tint = Color(0xB3FFFFFF),
-                                                        modifier = Modifier.size(18.dp).clickable {
-                                                            context.sendBroadcast(
-                                                                Intent(WippixNotificationListenerService.ACTION_DISMISS_NOTIFICATION)
-                                                                    .setPackage(context.packageName)
-                                                                    .putExtra(WippixNotificationListenerService.EXTRA_NOTIFICATION_KEY, key)
-                                                            )
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
+                                    } else {
+                                        Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(20.dp))
                                     }
                                 }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            nTitle,
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(stamp, color = Color(0xB3FFFFFF), fontSize = 11.sp)
+                                    }
+                                    Text(
+                                        if (nText.isNotBlank()) nText else nApp,
+                                        color = Color(0xE2FFFFFF),
+                                        fontSize = 13.sp,
+                                        lineHeight = 17.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (stackedCount > 1) {
+                                        Text(
+                                            "+${stackedCount - 1} more ${if (stackedCount - 1 == 1) "notification" else "notifications"} · Tap to expand",
+                                            color = Color(0xFF7DD3FC),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isCollapsedStack) {
+                    LockNotificationCard(
+                        item = allNotifs.first(),
+                        stackedCount = allNotifs.size,
+                        onClickCard = {
+                            WippixHaptics.tick(view)
+                            stackExpanded = true
+                        }
+                    )
+                } else {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 350.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        allNotifs.forEach { notif ->
+                            androidx.compose.runtime.key(notif.optString("key")) {
+                                LockNotificationCard(
+                                    item = notif,
+                                    stackedCount = 0,
+                                    onClickCard = { openNotificationInApp(notif) }
+                                )
                             }
                         }
                     }
@@ -10153,15 +10174,6 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
-            // Authentic iOS Lock Screen Home Indicator bar
-            Box(
-                Modifier
-                    .padding(top = 4.dp, bottom = 4.dp)
-                    .width(134.dp)
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xA8FFFFFF))
-            )
         }
 
         // Secondary iOS 27 Liquid Glass 4-Digit PIN & Fingerprint Passcode Overlay
