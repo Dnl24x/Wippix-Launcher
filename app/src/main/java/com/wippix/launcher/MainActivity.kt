@@ -4494,7 +4494,7 @@ private fun IOSHomeScreen(
 }
 
 @Composable
-private fun IOSStatusBar(modifier: Modifier = Modifier) {
+internal fun IOSStatusBar(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
     val connectivityManager = remember(context) {
@@ -9050,21 +9050,40 @@ private fun NotificationCentreScreen(
     }
     val standbyEnabled = remember(now) { lockPrefs.getBoolean("lock_standby_charging_enabled", true) }
     var standbyDismissed by remember { mutableStateOf(false) }
-    var savedClockStretch by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_height", 1.08f).coerceIn(1.0f, 2.35f)) }
-    var savedClockWeight by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_weight", 0.62f).coerceIn(0f, 1f)) }
-    var savedClockOpacity by remember { mutableFloatStateOf(lockPrefs.getFloat("lock_clock_opacity", 0.84f).coerceIn(0.18f, 1.0f)) }
-    var savedClockGlass by remember { mutableStateOf(lockPrefs.getBoolean("lock_clock_glass", true)) }
-    var savedClockStyle by remember { mutableStateOf(lockPrefs.getString("lock_clock_style", "Classic").orEmpty().ifBlank { "Classic" }) }
-    var savedClockColorArgb by remember { mutableIntStateOf(lockPrefs.getInt("lock_clock_color_argb", android.graphics.Color.WHITE)) }
+    val activeFace = savedFaces.getOrElse(activePreset.coerceIn(0, (savedFaces.size - 1).coerceAtLeast(0))) {
+        LockScreenFace("main", "Main Lock Screen")
+    }
+    var savedClockStretch by remember(activeFace) { mutableFloatStateOf(activeFace.clockHeight.coerceIn(1.0f, 2.65f)) }
+    var savedClockWidth by remember(activeFace) { mutableFloatStateOf(activeFace.clockWidth.coerceIn(0.76f, 1.06f)) }
+    var savedClockOffsetY by remember(activeFace) { mutableFloatStateOf(activeFace.clockOffsetY.coerceIn(-0.06f, 0.24f)) }
+    var savedClockWeight by remember(activeFace) { mutableFloatStateOf(activeFace.clockWeight.coerceIn(0f, 1f)) }
+    var savedClockOpacity by remember(activeFace) { mutableFloatStateOf(activeFace.clockOpacity.coerceIn(0.20f, 1.0f)) }
+    var savedClockGlass by remember(activeFace) { mutableStateOf(activeFace.clockGlass) }
+    var savedClockStyle by remember(activeFace) { mutableStateOf(activeFace.clockStyle.ifBlank { "Classic" }) }
+    var savedClockColorArgb by remember(activeFace) { mutableIntStateOf(activeFace.clockColorArgb) }
+    var savedDepthEnabled by remember(activeFace) { mutableStateOf(activeFace.depthEnabled) }
+    var savedDepthManualCutoff by remember(activeFace) { mutableFloatStateOf(activeFace.depthManualCutoff) }
+    var savedDepthSensitivity by remember(activeFace) { mutableFloatStateOf(activeFace.depthSensitivity.coerceIn(0.2f, 0.9f)) }
+    var savedLockWidgets by remember(activeFace) { mutableStateOf(activeFace.lockWidgets) }
     DisposableEffect(lockPrefs) {
         val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
             when (key) {
-                "lock_clock_height" -> savedClockStretch = sp.getFloat(key, 1.08f).coerceIn(1.0f, 2.35f)
+                "lock_saved_faces_v2", "lock_active_preset" -> {
+                    val reloaded = LockScreenFaceStore.loadFaces(context)
+                    savedFaces = reloaded
+                    activePreset = LockScreenFaceStore.activeIndex(context, reloaded.size)
+                }
+                "lock_clock_height" -> savedClockStretch = sp.getFloat(key, 1.12f).coerceIn(1.0f, 2.65f)
+                "lock_clock_width" -> savedClockWidth = sp.getFloat(key, 0.94f).coerceIn(0.76f, 1.06f)
+                "lock_clock_offset_y" -> savedClockOffsetY = sp.getFloat(key, 0f).coerceIn(-0.06f, 0.24f)
                 "lock_clock_weight" -> savedClockWeight = sp.getFloat(key, 0.62f).coerceIn(0f, 1f)
-                "lock_clock_opacity" -> savedClockOpacity = sp.getFloat(key, 0.84f).coerceIn(0.18f, 1.0f)
+                "lock_clock_opacity" -> savedClockOpacity = sp.getFloat(key, 0.88f).coerceIn(0.20f, 1.0f)
                 "lock_clock_glass" -> savedClockGlass = sp.getBoolean(key, true)
                 "lock_clock_style" -> savedClockStyle = sp.getString(key, "Classic").orEmpty().ifBlank { "Classic" }
                 "lock_clock_color_argb" -> savedClockColorArgb = sp.getInt(key, android.graphics.Color.WHITE)
+                "lock_depth_enabled" -> savedDepthEnabled = sp.getBoolean(key, true)
+                "lock_depth_manual_cutoff" -> savedDepthManualCutoff = sp.getFloat(key, -1f)
+                "lock_depth_sensitivity" -> savedDepthSensitivity = sp.getFloat(key, 0.52f).coerceIn(0.2f, 0.9f)
             }
         }
         lockPrefs.registerOnSharedPreferenceChangeListener(l)
@@ -9389,7 +9408,8 @@ private fun NotificationCentreScreen(
                                     Spacer(Modifier.height(4.dp))
                                     IOS27LiquidGlassClock(
                                         timeText = timeLine,
-                                        stretchY = face.clockHeight.coerceIn(1.0f, 1.55f),
+                                        stretchY = face.clockHeight.coerceIn(1.0f, 1.65f),
+                                        widthScale = face.clockWidth,
                                         weightFraction = face.clockWeight,
                                         fontStyle = face.clockStyle,
                                         tintColor = Color(face.clockColorArgb),
@@ -9587,26 +9607,42 @@ private fun NotificationCentreScreen(
             }
             return@Box
         }
+        // Precompute 3-Layer Foreground Subject Cutout off the main thread (120Hz zero-jank!)
+        var lockDepthResult by remember {
+            mutableStateOf(DepthCutoutResult(null, 0f, DepthSafetyState.DISABLED))
+        }
+        LaunchedEffect(lockWallpaper, savedDepthEnabled, savedDepthManualCutoff, savedDepthSensitivity, savedClockOffsetY, activeFace.manualMaskPath) {
+            lockDepthResult = WippixDepthCutoutEngine.extractForegroundCutout(
+                context = context,
+                wallpaper = lockWallpaper,
+                depthEnabled = savedDepthEnabled,
+                manualCutoff = savedDepthManualCutoff,
+                sensitivity = savedDepthSensitivity,
+                manualMaskPath = activeFace.manualMaskPath,
+                clockOffsetY = savedClockOffsetY
+            )
+        }
+        val screenHeightDpLock = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat().coerceAtLeast(640f)
+        val lockClockOffsetDp = (savedClockOffsetY * screenHeightDpLock).dp
+        val lockCity = remember(now) { lockPrefs.getString("weather_location", "").orEmpty() }
+        val lockTemp = remember(now) { lockPrefs.getInt("weather_temp", 0) }
+        val lockCond = remember(now) { lockPrefs.getString("weather_condition", "Clear").orEmpty().ifBlank { "Clear" } }
+        val shortDateLine = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
+        val lockClockTilt = LocalWippixTilt.current
+        val aodWakeAnim = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            aodWakeAnim.snapTo(0f)
+            aodWakeAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
+        }
+
+        // LAYER 2: Date + Vertical-Stretched Clock (sits cleanly BEHIND Layer 3 subject cutout!)
         Column(
-            Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 40.dp)
+                .offset(y = lockClockOffsetDp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Crisp single iOS Status Bar at the very top of the Lock Screen
-            IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
-
-            // Authentic iOS 27 Lock Screen Glass Clock + Under-Clock 3-Widget Row
-            val lockCity = remember(now) { lockPrefs.getString("weather_location", "").orEmpty() }
-            val lockTemp = remember(now) { lockPrefs.getInt("weather_temp", 0) }
-            val lockCond = remember(now) { lockPrefs.getString("weather_condition", "Clear").orEmpty().ifBlank { "Clear" } }
-            val shortDateLine = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
-            val dayNameOnly = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(now) }
-            val dayNumOnly = remember(now) { SimpleDateFormat("d", Locale.getDefault()).format(now) }
-
-            Spacer(Modifier.height(8.dp))
-            // Authentic iOS 27 top Lock glyph + crisp Date & Holiday pill
             Icon(
                 Icons.Default.Lock,
                 contentDescription = null,
@@ -9642,17 +9678,11 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
-            // Authentic iOS 27 Liquid Glass Stretched Clock with 3D gyroscope depth parallax + AOD Wake Morph
             Spacer(Modifier.height(2.dp))
-            val lockClockTilt = LocalWippixTilt.current
-            val aodWakeAnim = remember { Animatable(0f) }
-            LaunchedEffect(Unit) {
-                aodWakeAnim.snapTo(0f)
-                aodWakeAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
-            }
             IOS27LiquidGlassClock(
                 timeText = timeLine,
                 stretchY = savedClockStretch,
+                widthScale = savedClockWidth,
                 weightFraction = savedClockWeight,
                 fontStyle = savedClockStyle,
                 tintColor = Color(savedClockColorArgb),
@@ -9671,6 +9701,44 @@ private fun NotificationCentreScreen(
                         translationY = -t.y * 7.dp.toPx() + (1f - w) * 14.dp.toPx()
                     }
             )
+        }
+
+        // LAYER 3: True Foreground Subject Cutout Mask (rendered directly ABOVE the clock!)
+        val lockSubjectCutout = lockDepthResult.foregroundCutout
+        if (savedDepthEnabled && lockSubjectCutout != null) {
+            val cutoutAlpha by animateFloatAsState(
+                targetValue = when (lockDepthResult.safetyState) {
+                    DepthSafetyState.TOO_OCCLUDED -> 0.34f // Keep clock legible if subject covers >58%
+                    DepthSafetyState.ACTIVE, DepthSafetyState.NO_OVERLAP -> 1.0f
+                    DepthSafetyState.DISABLED -> 0f
+                },
+                animationSpec = tween(220),
+                label = "lock-depth-mask-alpha"
+            )
+            Image(
+                bitmap = lockSubjectCutout,
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = cutoutAlpha },
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+        }
+
+        // LAYER 4: Foreground Interactive Chrome (Status Bar + Widgets + Notifications + Controls)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Crisp single iOS Status Bar at the very top of the Lock Screen
+            IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
+
+            // Reserve exact vertical height occupied by Layer 2 Date + Clock + optional vertical offset
+            Spacer(Modifier.height((56f + 98f * savedClockStretch.coerceIn(1.0f, 2.65f)).dp + lockClockOffsetDp.coerceAtLeast(0.dp)))
+
             if (isChargingNow) {
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -9693,109 +9761,20 @@ private fun NotificationCentreScreen(
                 }
             }
 
-            // Authentic iOS Under-Clock 3-Widget Row (always cleanly anchored beneath clock!)
+            // Shared Customizable iOS 27 Under-Clock Widget Row (1:1 visual parity with Editor!)
             Spacer(Modifier.height(10.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 1. Liquid Glass Weather / Calendar Capsule
-                LiquidGlassPanel(
-                    modifier = Modifier.weight(1.35f).height(58.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    dockStyle = true,
-                    cornerRadiusDp = 20f,
-                    tintOverride = Color(0xFFF8F8F8),
-                    tintAlphaOverride = 0.14f,
-                    frostStrength = 0.24f
-                ) {
-                    Row(
-                        Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        if (lockCity.isNotBlank() || lockTemp != 0) {
-                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text("${lockTemp}°", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                                Text(lockCond, color = Color(0xDDFFFFFF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(Icons.Default.WbSunny, null, tint = Color(0xFFFFD166), modifier = Modifier.size(21.dp))
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(dayNameOnly, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                Text(shortDateLine, color = Color(0xCCFFFFFF), fontSize = 11.sp, maxLines = 1)
-                            }
-                            Text(dayNumOnly, color = Color(0xFF64D2FF), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                // 2. Liquid Glass Circular Battery Gauge Ring
-                LiquidGlassPanel(
-                    modifier = Modifier.size(58.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 29f,
-                    tintOverride = Color(0xFFF8F8F8),
-                    tintAlphaOverride = 0.14f,
-                    frostStrength = 0.24f
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        androidx.compose.foundation.Canvas(Modifier.size(44.dp)) {
-                            val stroke = 3.8.dp.toPx()
-                            val inset = stroke / 2f
-                            val sz = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
-                            drawArc(
-                                color = Color(0x38FFFFFF),
-                                startAngle = 135f,
-                                sweepAngle = 270f,
-                                useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = sz,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            )
-                            drawArc(
-                                color = if (isChargingNow) Color(0xFF5CFF8A) else Color(0xF5FFFFFF),
-                                startAngle = 135f,
-                                sweepAngle = 270f * (batteryPct / 100f),
-                                useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = sz,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            )
-                        }
-                        Text("$batteryPct%", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                // 3. Circular Liquid Glass Orb (Notifications count)
-                LiquidGlassPanel(
-                    modifier = Modifier.size(58.dp),
-                    shape = CircleShape,
-                    dockStyle = true,
-                    cornerRadiusDp = 29f,
-                    tintOverride = Color(0xFFF8F8F8),
-                    tintAlphaOverride = 0.14f,
-                    frostStrength = 0.24f
-                ) {
-                    Column(
-                        Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                        Text(
-                            if (groups.isEmpty()) "0" else "${groups.sumOf { it.second.size }}",
-                            color = Color.White,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
+            LockScreenWidgetRow(
+                widgetIds = savedLockWidgets,
+                isGlass = savedClockGlass,
+                lockCity = lockCity,
+                lockTemp = lockTemp,
+                lockCond = lockCond,
+                batteryPct = batteryPct,
+                isChargingNow = isChargingNow,
+                unreadCount = if (groups.isEmpty()) 0 else groups.sumOf { it.second.size },
+                now = now,
+                editable = false
+            )
 
             // Keep center of wallpaper 100% open & unobstructed — anchor notifications & controls cleanly at bottom!
             Spacer(Modifier.weight(1f))

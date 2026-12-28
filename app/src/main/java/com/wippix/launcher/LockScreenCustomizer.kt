@@ -1,8 +1,14 @@
 package com.wippix.launcher
 
 import android.content.Context
+import android.os.BatteryManager
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,20 +25,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,20 +56,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class LockFontOption(
     val id: String,
@@ -76,28 +93,27 @@ private val LOCK_FONT_OPTIONS = listOf(
     LockFontOption("Condensed", "12", FontFamily.SansSerif, FontWeight.Light)
 )
 
+// Clean monochrome/curated iOS 27 palette — zero loud rainbow swatches
 private val LOCK_COLOR_SWATCHES = listOf(
-    "Adaptive" to Color(0xFFE8EEF8),
+    "Frosted" to Color(0xFFF2F5FA),
     "White" to Color(0xFFFFFFFF),
-    "Ice" to Color(0xFF8BE2FF),
+    "Ice" to Color(0xFFB5E3FF),
     "Sky" to Color(0xFF9AC5FF),
-    "Lavender" to Color(0xFFD5C4FF),
-    "Violet" to Color(0xFFD38CFF),
-    "Rose" to Color(0xFFFFA5C8),
-    "Champagne" to Color(0xFFFFDCB0),
-    "Mint" to Color(0xFF9EFFCC)
+    "Slate" to Color(0xFFCBD5E1),
+    "Sand" to Color(0xFFF5E6D3),
+    "Rose" to Color(0xFFFFC1D6),
+    "Mint" to Color(0xFFB8F5D4),
+    "Obsidian" to Color(0xFF1F2430)
 )
 
+private enum class LockEditorSheetTab { FONT_COLOR, DEPTH, WIDGETS }
+
 /**
- * 1:1 iOS 26 / iOS 27 Lock Screen "Font & Color" Studio.
- * - Live full-bleed Lock Screen preview with thin rounded selection frame around the clock
- * - Bottom-right curved Liquid Glass corner handle: drag vertically to stretch the clock tall (1.0x -> 2.55x)!
- * - Bottom frosted Liquid Glass "Font & Color" sheet with:
- *   - Horizontal "12" font cards
- *   - Weight / Thickness IOS27LiquidSlider
- *   - Color swatch circles (Adaptive glass orb + pastel/vibrant tints)
- *   - Opacity / Shade IOS27LiquidSlider
- *   - Bottom [ Glass | Solid ] segmented pill
+ * 1:1 iOS 26 / iOS 27 Lock Screen Studio with:
+ * - True 3-layer depth rendering (Background -> Vertical Stretched Clock -> Foreground Subject Cutout)
+ * - Height-first vertical clock stretch via minimal fading bottom drag pill & corner handle
+ * - Consistent IOSStatusBar, Dynamic Island spacing, and live editable LockScreenWidgetRow
+ * - Clean bottom frosted sheet with Font & Color, Depth (Auto/Manual cutout), and Widgets tabs
  */
 @Composable
 internal fun LockScreenCustomizer(
@@ -107,6 +123,7 @@ internal fun LockScreenCustomizer(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat().coerceAtLeast(640f)
     val prefs = remember(context) { context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE) }
 
     val initialFace = remember(context) {
@@ -115,31 +132,103 @@ internal fun LockScreenCustomizer(
     }
 
     var fontStyle by remember { mutableStateOf(initialFace.clockStyle) }
-    var stretchY by remember { mutableFloatStateOf(initialFace.clockHeight.coerceIn(1.0f, 2.35f)) }
+    var stretchY by remember { mutableFloatStateOf(initialFace.clockHeight.coerceIn(1.0f, 2.65f)) }
+    var widthScale by remember { mutableFloatStateOf(initialFace.clockWidth.coerceIn(0.76f, 1.06f)) }
+    var clockOffsetY by remember { mutableFloatStateOf(initialFace.clockOffsetY.coerceIn(-0.06f, 0.24f)) }
     var weightFraction by remember { mutableFloatStateOf(initialFace.clockWeight.coerceIn(0f, 1f)) }
-    var opacity by remember { mutableFloatStateOf(initialFace.clockOpacity.coerceIn(0.18f, 1.0f)) }
+    var opacity by remember { mutableFloatStateOf(initialFace.clockOpacity.coerceIn(0.20f, 1.0f)) }
     var isGlass by remember { mutableStateOf(initialFace.clockGlass) }
     var colorArgb by remember { mutableIntStateOf(initialFace.clockColorArgb) }
+    var depthEnabled by remember { mutableStateOf(initialFace.depthEnabled) }
+    var depthManualCutoff by remember { mutableFloatStateOf(initialFace.depthManualCutoff) }
+    var depthSensitivity by remember { mutableFloatStateOf(initialFace.depthSensitivity.coerceIn(0.2f, 0.9f)) }
+    var lockWidgets by remember { mutableStateOf(initialFace.lockWidgets) }
 
-    val dateLine = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
+    var activeTab by remember { mutableStateOf(LockEditorSheetTab.FONT_COLOR) }
+    var isDraggingHandle by remember { mutableStateOf(false) }
+    var showHandleHint by remember { mutableStateOf(true) }
+
+    // Minimal Apple-like selection handle fades softly after release
+    LaunchedEffect(isDraggingHandle) {
+        if (isDraggingHandle) {
+            showHandleHint = true
+        } else {
+            delay(1500L)
+            showHandleHint = false
+        }
+    }
+    val frameAlpha by animateFloatAsState(
+        targetValue = when {
+            isDraggingHandle -> 0.85f
+            showHandleHint -> 0.42f
+            else -> 0.16f
+        },
+        animationSpec = tween(260),
+        label = "editor-frame-alpha"
+    )
+    val handleAlpha by animateFloatAsState(
+        targetValue = when {
+            isDraggingHandle -> 1.0f
+            showHandleHint -> 0.65f
+            else -> 0.18f
+        },
+        animationSpec = tween(280),
+        label = "editor-handle-alpha"
+    )
+
+    // Compute 3-layer foreground subject cutout asynchronously (zero main-thread jank)
+    var depthResult by remember {
+        mutableStateOf(DepthCutoutResult(null, 0f, DepthSafetyState.DISABLED))
+    }
+    LaunchedEffect(wallpaper, depthEnabled, depthManualCutoff, depthSensitivity, clockOffsetY) {
+        depthResult = WippixDepthCutoutEngine.extractForegroundCutout(
+            context = context,
+            wallpaper = wallpaper,
+            depthEnabled = depthEnabled,
+            manualCutoff = depthManualCutoff,
+            sensitivity = depthSensitivity,
+            manualMaskPath = initialFace.manualMaskPath,
+            clockOffsetY = clockOffsetY
+        )
+    }
+
+    val now = remember { Date() }
+    val dateLine = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
     val is24h = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
-    val timeLine = remember(is24h) { SimpleDateFormat(if (is24h) "HH:mm" else "h:mm", Locale.getDefault()).format(Date()) }
+    val timeLine = remember(is24h, now) { SimpleDateFormat(if (is24h) "HH:mm" else "h:mm", Locale.getDefault()).format(now) }
+    val lockCity = remember(prefs) { prefs.getString("weather_location", "").orEmpty() }
+    val lockTemp = remember(prefs) { prefs.getInt("weather_temp", 0) }
+    val lockCond = remember(prefs) { prefs.getString("weather_condition", "Clear").orEmpty().ifBlank { "Clear" } }
+    val batteryPct = remember(context) {
+        runCatching {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+        }.getOrDefault(84)
+    }
 
     fun persist() {
         LockScreenFaceStore.updateActiveFace(context) { face ->
             face.copy(
                 clockStyle = fontStyle,
                 clockHeight = stretchY,
+                clockWidth = widthScale,
+                clockOffsetY = clockOffsetY,
                 clockWeight = weightFraction,
                 clockOpacity = opacity,
                 clockGlass = isGlass,
-                clockColorArgb = colorArgb
+                clockColorArgb = colorArgb,
+                depthEnabled = depthEnabled,
+                depthManualCutoff = depthManualCutoff,
+                depthSensitivity = depthSensitivity,
+                lockWidgets = lockWidgets
             )
         }
     }
 
+    val clockOffsetPxY = (clockOffsetY * screenHeightDp).roundToInt()
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0D14))) {
-        // Full-bleed Lock Screen Wallpaper backdrop
+        // LAYER 1: Full-bleed Background Wallpaper
         if (wallpaper != null) {
             Image(
                 bitmap = wallpaper,
@@ -153,7 +242,7 @@ internal fun LockScreenCustomizer(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFF3E1010), Color(0xFF1A0709), Color(0xFF0A0507))
+                            listOf(Color(0xFF28344A), Color(0xFF131926), Color(0xFF0A0D14))
                         )
                     )
             )
@@ -163,148 +252,287 @@ internal fun LockScreenCustomizer(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0x36000000),
-                        0.45f to Color(0x16000000),
-                        1f to Color(0x66000000)
+                        0f to Color(0x38000000),
+                        0.42f to Color(0x08000000),
+                        0.76f to Color(0x22000000),
+                        1f to Color(0x64000000)
                     )
                 )
         )
 
+        // LAYER 2: Date + Vertical-Stretched Clock (sits cleanly BEHIND Layer 3 subject cutout!)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 80.dp, start = 18.dp, end = 18.dp)
+                .offset { IntOffset(0, clockOffsetPxY.dp.roundToPx()) },
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                Icons.Default.Lock,
+                contentDescription = null,
+                tint = Color(0xCCFFFFFF),
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = if (lockCity.isNotBlank()) "$dateLine · $lockCity" else dateLine,
+                color = Color(0xF5FFFFFF),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(shadow = Shadow(Color(0x88000000), Offset(0f, 1.5f), 8f)),
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+            IOS27LiquidGlassClock(
+                timeText = timeLine,
+                stretchY = stretchY,
+                widthScale = widthScale,
+                weightFraction = weightFraction,
+                fontStyle = fontStyle,
+                tintColor = Color(colorArgb),
+                opacity = opacity,
+                isGlass = isGlass,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // LAYER 3: True Foreground Subject Cutout Mask (rendered directly ABOVE the clock!)
+        val subjectCutout = depthResult.foregroundCutout
+        if (depthEnabled && subjectCutout != null) {
+            val maskAlpha by animateFloatAsState(
+                targetValue = when (depthResult.safetyState) {
+                    DepthSafetyState.TOO_OCCLUDED -> 0.34f // Graceful legibility safeguard
+                    DepthSafetyState.ACTIVE, DepthSafetyState.NO_OVERLAP -> 1.0f
+                    DepthSafetyState.DISABLED -> 0f
+                },
+                animationSpec = tween(220),
+                label = "editor-depth-mask-alpha"
+            )
+            Image(
+                bitmap = subjectCutout,
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = maskAlpha },
+                contentScale = ContentScale.Crop
+            )
+        }
+
+        // LAYER 4: Interactive Chrome (Status Bar + Top Bar + Minimal Fading Selection Frame + Widgets + Sheet)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Cancel / Wallpaper / Done action bar
+            // Identical top spacing & IOSStatusBar to the live Lock Screen
+            Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp)) {
+                IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
+            }
+
+            // Minimal Apple Top Action Bar: Cancel | Depth + Wallpaper + Done
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0x4A1C1E26))
-                        .border(0.9.dp, Color(0x45FFFFFF), CircleShape)
+                        .background(Color(0x52181A22))
+                        .border(0.8.dp, Color(0x3DFFFFFF), CircleShape)
                         .clickable {
                             WippixHaptics.tick(view)
                             onBack()
                         }
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
                 ) {
                     Text("Cancel", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Quick Depth Effect Toggle Pill
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color(0x4A1C1E26))
-                            .border(0.9.dp, Color(0x45FFFFFF), CircleShape)
+                            .background(if (depthEnabled) Color(0x55FFFFFF) else Color(0x52181A22))
+                            .border(0.8.dp, if (depthEnabled) Color(0x99FFFFFF) else Color(0x3DFFFFFF), CircleShape)
+                            .clickable {
+                                WippixHaptics.tick(view)
+                                depthEnabled = !depthEnabled
+                                persist()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Layers,
+                            contentDescription = "Depth Effect",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x52181A22))
+                            .border(0.8.dp, Color(0x3DFFFFFF), CircleShape)
                             .clickable {
                                 WippixHaptics.tick(view)
                                 onPickWallpaper()
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.PhotoLibrary, contentDescription = "Wallpaper", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = "Wallpaper", tint = Color.White, modifier = Modifier.size(17.dp))
                     }
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(Color(0xFF0A84FF))
-                            .border(0.9.dp, Color(0x70FFFFFF), CircleShape)
+                            .border(0.8.dp, Color(0x66FFFFFF), CircleShape)
                             .clickable {
                                 WippixHaptics.confirm(view)
                                 persist()
                                 onBack()
                             }
-                            .padding(horizontal = 18.dp, vertical = 8.dp)
+                            .padding(horizontal = 18.dp, vertical = 7.dp)
                     ) {
                         Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            // Live Interactive Lock Screen Clock + Selection Frame + Draggable Bottom-Right Stretch Handle
-            Column(
+            // Minimal Apple Selection Frame directly aligned over Layer 2 Clock (transparent hit layer)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = dateLine,
-                    color = Color(0xF0FFFFFF),
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .border(1.2.dp, Color(0x66FFFFFF), RoundedCornerShape(24.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    IOS27LiquidGlassClock(
-                        timeText = timeLine,
-                        stretchY = stretchY,
-                        weightFraction = weightFraction,
-                        fontStyle = fontStyle,
-                        tintColor = Color(colorArgb),
-                        opacity = opacity,
-                        isGlass = isGlass
-                    )
-
-                    // Authentic Apple bottom-right curved corner handle to stretch the clock tall!
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(44.dp)
-                            .pointerInput(Unit) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val next = (stretchY + dragAmount.y / 220f).coerceIn(1.0f, 2.55f)
-                                    if (kotlin.math.abs(next - stretchY) > 0.01f) {
-                                        stretchY = next
-                                        persist()
-                                    }
-                                }
+                    .padding(horizontal = 18.dp)
+                    .padding(top = 44.dp)
+                    .offset { IntOffset(0, clockOffsetPxY.dp.roundToPx()) }
+                    .height((98f * stretchY + 14f).dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(1.1.dp, Color.White.copy(alpha = frameAlpha), RoundedCornerShape(22.dp))
+                    // Vertical drag on clock body repositions clockOffsetY so lower digits can tuck behind subject
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = {
+                                isDraggingHandle = true
+                                activeTab = LockEditorSheetTab.FONT_COLOR
                             },
-                        contentAlignment = Alignment.BottomEnd
-                    ) {
-                        Canvas(modifier = Modifier.size(28.dp).padding(4.dp)) {
-                            drawArc(
-                                color = Color.White,
-                                startAngle = 0f,
-                                sweepAngle = 90f,
-                                useCenter = false,
-                                style = Stroke(width = 4.2.dp.toPx(), cap = StrokeCap.Round)
-                            )
+                            onDragEnd = {
+                                isDraggingHandle = false
+                                persist()
+                            },
+                            onDragCancel = { isDraggingHandle = false }
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val deltaFrac = dragAmount.y / (screenHeightDp * density)
+                            clockOffsetY = (clockOffsetY + deltaFrac).coerceIn(-0.06f, 0.24f)
                         }
                     }
+            ) {
+                // Minimal Bottom-Center Vertical Stretch Pill (height-first, fades smoothly on release!)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 4.dp)
+                        .width(64.dp)
+                        .height(22.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { isDraggingHandle = true },
+                                onDragEnd = {
+                                    isDraggingHandle = false
+                                    persist()
+                                },
+                                onDragCancel = { isDraggingHandle = false }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val nextH = (stretchY + dragAmount.y / 190f).coerceIn(1.0f, 2.65f)
+                                if (kotlin.math.abs(nextH - stretchY) > 0.004f) {
+                                    stretchY = nextH
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = handleAlpha))
+                    )
                 }
 
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Drag bottom-right corner to stretch · ${String.format(Locale.US, "%.1f", stretchY)}x",
-                    color = Color(0xAAFFFFFF),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                // Minimal Bottom-Right Curved Corner Handle (height-first + optional subtle horizontal width)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(40.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { isDraggingHandle = true },
+                                onDragEnd = {
+                                    isDraggingHandle = false
+                                    persist()
+                                },
+                                onDragCancel = { isDraggingHandle = false }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                stretchY = (stretchY + dragAmount.y / 195f).coerceIn(1.0f, 2.65f)
+                                if (kotlin.math.abs(dragAmount.x) > kotlin.math.abs(dragAmount.y) * 0.65f) {
+                                    widthScale = (widthScale + dragAmount.x / 460f).coerceIn(0.76f, 1.06f)
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.BottomEnd
+                ) {
+                    Canvas(modifier = Modifier.size(24.dp).padding(4.dp)) {
+                        drawArc(
+                            color = Color.White.copy(alpha = handleAlpha),
+                            startAngle = 0f,
+                            sweepAngle = 90f,
+                            useCenter = false,
+                            style = Stroke(width = 3.4.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
             }
 
-            // Bottom Frosted Liquid Glass "Font & Color" Sheet (1:1 to iOS 26/27 screenshot)
+            // Live Editable Lock Screen Widget Row (consistent with live Lock Screen!)
+            Spacer(Modifier.height(10.dp))
+            LockScreenWidgetRow(
+                widgetIds = lockWidgets,
+                isGlass = isGlass,
+                lockCity = lockCity,
+                lockTemp = lockTemp,
+                lockCond = lockCond,
+                batteryPct = batteryPct,
+                isChargingNow = false,
+                unreadCount = 0,
+                now = now,
+                editable = true,
+                onRemoveWidget = { id ->
+                    if (lockWidgets.size > 1) {
+                        WippixHaptics.tick(view)
+                        lockWidgets = lockWidgets.filterNot { it == id }
+                        persist()
+                    }
+                },
+                onTapRowToEdit = {
+                    WippixHaptics.tick(view)
+                    activeTab = LockEditorSheetTab.WIDGETS
+                },
+                modifier = Modifier.padding(horizontal = 18.dp)
+            )
+
+            Spacer(Modifier.weight(1f))
+
+            // Bottom Frosted Liquid Glass Studio Sheet (1:1 to iOS 26/27)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -312,23 +540,23 @@ internal fun LockScreenCustomizer(
                     .clip(RoundedCornerShape(34.dp))
                     .background(
                         Brush.verticalGradient(
-                            0f to Color(0xBB1E1C22),
-                            1f to Color(0xD6121116)
+                            0f to Color(0xCC1C1B22),
+                            1f to Color(0xE0111016)
                         )
                     )
                     .border(
-                        width = 1.dp,
+                        width = 0.9.dp,
                         brush = Brush.verticalGradient(
-                            0f to Color(0x55FFFFFF),
-                            0.5f to Color(0x22FFFFFF),
-                            1f to Color(0x35FFFFFF)
+                            0f to Color(0x48FFFFFF),
+                            0.5f to Color(0x1CFFFFFF),
+                            1f to Color(0x2EFFFFFF)
                         ),
                         shape = RoundedCornerShape(34.dp)
                     )
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Sheet Header: Globe | Font & Color | Stretch Preset
+                // Sheet Header: Globe | Tab Title | Depth & Widgets quick icons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -336,174 +564,362 @@ internal fun LockScreenCustomizer(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Public,
-                        contentDescription = "Script",
-                        tint = Color(0xDDFFFFFF),
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Font & Color",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Icon(
-                        imageVector = Icons.Default.ViewAgenda,
-                        contentDescription = "Toggle Tall Stretch",
-                        tint = Color(0xDDFFFFFF),
+                        contentDescription = "Font & Color",
+                        tint = if (activeTab == LockEditorSheetTab.FONT_COLOR) Color.White else Color(0x88FFFFFF),
                         modifier = Modifier
                             .size(22.dp)
                             .clickable {
                                 WippixHaptics.tick(view)
-                                stretchY = if (stretchY < 1.85f) 2.20f else 1.10f
-                                persist()
+                                activeTab = LockEditorSheetTab.FONT_COLOR
                             }
                     )
-                }
-
-                // Horizontal "12" Font Picker Row (all 5 cards fit cleanly with zero clipping!)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LOCK_FONT_OPTIONS.forEach { opt ->
-                        val selected = fontStyle == opt.id
-                        Box(
+                    Text(
+                        text = when (activeTab) {
+                            LockEditorSheetTab.FONT_COLOR -> "Font & Color"
+                            LockEditorSheetTab.DEPTH -> "Depth Effect"
+                            LockEditorSheetTab.WIDGETS -> "Add Widgets"
+                        },
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Layers,
+                            contentDescription = "Depth Settings",
+                            tint = if (activeTab == LockEditorSheetTab.DEPTH) Color(0xFF64D2FF) else Color(0xAAFFFFFF),
                             modifier = Modifier
-                                .weight(1f)
-                                .height(54.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(if (selected) Color(0x2CFFFFFF) else Color(0x10FFFFFF))
-                                .border(
-                                    width = if (selected) 1.5.dp else 0.8.dp,
-                                    color = if (selected) Color(0xDDFFFFFF) else Color(0x2AFFFFFF),
-                                    shape = RoundedCornerShape(15.dp)
-                                )
+                                .size(21.dp)
                                 .clickable {
                                     WippixHaptics.tick(view)
-                                    fontStyle = opt.id
-                                    persist()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = opt.label,
-                                color = Color.White,
-                                fontSize = 24.sp,
-                                fontFamily = opt.family,
-                                fontWeight = opt.weight
-                            )
-                        }
-                    }
-                }
-
-                // Font Weight / Thickness Liquid Glass Slider
-                IOS27LiquidSlider(
-                    value = weightFraction,
-                    onValueChange = {
-                        weightFraction = it
-                        persist()
-                    },
-                    valueRange = 0f..1f,
-                    accentColor = Color(0xFFFFFFFF),
-                    darkTrack = true
-                )
-
-                // Color Swatches Row (Adaptive glass orb + curated iOS 27 palette)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LOCK_COLOR_SWATCHES.forEachIndexed { idx, (_, swatch) ->
-                        val swatchArgb = swatch.toArgb()
-                        val selected = colorArgb == swatchArgb
-                        Box(
+                                    activeTab = if (activeTab == LockEditorSheetTab.DEPTH) LockEditorSheetTab.FONT_COLOR else LockEditorSheetTab.DEPTH
+                                }
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Widgets,
+                            contentDescription = "Lock Widgets",
+                            tint = if (activeTab == LockEditorSheetTab.WIDGETS) Color(0xFF64D2FF) else Color(0xAAFFFFFF),
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .border(
-                                    width = if (selected) 2.2.dp else 1.dp,
-                                    color = if (selected) Color.White else Color(0x40FFFFFF),
-                                    shape = CircleShape
-                                )
-                                .padding(3.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (idx == 0) {
-                                        Brush.sweepGradient(
-                                            listOf(
-                                                Color(0xFF7FD4FF),
-                                                Color(0xFFB5FFCF),
-                                                Color(0xFFFFD8A8),
-                                                Color(0xFFC8A8FF),
-                                                Color(0xFF7FD4FF)
-                                            )
-                                        )
-                                    } else {
-                                        Brush.verticalGradient(listOf(swatch, swatch))
-                                    }
-                                )
+                                .size(21.dp)
                                 .clickable {
                                     WippixHaptics.tick(view)
-                                    colorArgb = swatchArgb
-                                    persist()
+                                    activeTab = if (activeTab == LockEditorSheetTab.WIDGETS) LockEditorSheetTab.FONT_COLOR else LockEditorSheetTab.WIDGETS
                                 }
                         )
                     }
                 }
 
-                // Glass Opacity / Tint Intensity Liquid Glass Slider
-                IOS27LiquidSlider(
-                    value = opacity,
-                    onValueChange = {
-                        opacity = it
-                        persist()
-                    },
-                    valueRange = 0.18f..1.0f,
-                    accentColor = Color(colorArgb),
-                    darkTrack = true
-                )
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(140))) },
+                    label = "lock-editor-sheet-tab"
+                ) { tab ->
+                    when (tab) {
+                        LockEditorSheetTab.FONT_COLOR -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                // Horizontal "12" Font Picker Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    LOCK_FONT_OPTIONS.forEach { opt ->
+                                        val selected = fontStyle == opt.id
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(50.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (selected) Color(0x2EFFFFFF) else Color(0x10FFFFFF))
+                                                .border(
+                                                    width = if (selected) 1.4.dp else 0.8.dp,
+                                                    color = if (selected) Color(0xE0FFFFFF) else Color(0x26FFFFFF),
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
+                                                .clickable {
+                                                    WippixHaptics.tick(view)
+                                                    fontStyle = opt.id
+                                                    persist()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = opt.label,
+                                                color = Color.White,
+                                                fontSize = 23.sp,
+                                                fontFamily = opt.family,
+                                                fontWeight = opt.weight
+                                            )
+                                        }
+                                    }
+                                }
 
-                // Bottom Segmented Pill: [ Glass | Solid ]
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x28FFFFFF))
-                        .border(0.8.dp, Color(0x30FFFFFF), CircleShape)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf("Glass" to true, "Solid" to false).forEach { (label, glassVal) ->
-                        val active = isGlass == glassVal
-                        val bg by animateColorAsState(
-                            targetValue = if (active) Color(0x45FFFFFF) else Color.Transparent,
-                            animationSpec = tween(180),
-                            label = "lock-mode-pill"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                                .background(bg)
-                                .clickable {
-                                    WippixHaptics.tick(view)
-                                    isGlass = glassVal
-                                    persist()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) Color.White else Color(0x99FFFFFF),
-                                fontSize = 14.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                            )
+                                // Weight / Thickness Slider
+                                IOS27LiquidSlider(
+                                    value = weightFraction,
+                                    onValueChange = {
+                                        weightFraction = it
+                                        persist()
+                                    },
+                                    valueRange = 0f..1f,
+                                    accentColor = Color.White,
+                                    darkTrack = true
+                                )
+
+                                // Monochrome & Curated Color Swatches Row (zero rainbow artifacts)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    LOCK_COLOR_SWATCHES.forEachIndexed { idx, (_, swatch) ->
+                                        val swatchArgb = swatch.toArgb()
+                                        val selected = colorArgb == swatchArgb
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    width = if (selected) 2.2.dp else 1.dp,
+                                                    color = if (selected) Color.White else Color(0x3DFFFFFF),
+                                                    shape = CircleShape
+                                                )
+                                                .padding(3.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (idx == 0) {
+                                                        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFAAB4C4)))
+                                                    } else {
+                                                        Brush.verticalGradient(listOf(swatch, swatch))
+                                                    }
+                                                )
+                                                .clickable {
+                                                    WippixHaptics.tick(view)
+                                                    colorArgb = swatchArgb
+                                                    persist()
+                                                }
+                                        )
+                                    }
+                                }
+
+                                // Opacity / Shade Slider
+                                IOS27LiquidSlider(
+                                    value = opacity,
+                                    onValueChange = {
+                                        opacity = it
+                                        persist()
+                                    },
+                                    valueRange = 0.20f..1.0f,
+                                    accentColor = Color(colorArgb),
+                                    darkTrack = true
+                                )
+
+                                // Bottom Segmented Pill: [ Glass | Solid ]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x24FFFFFF))
+                                        .border(0.8.dp, Color(0x2EFFFFFF), CircleShape)
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf("Glass" to true, "Solid" to false).forEach { (label, glassVal) ->
+                                        val active = isGlass == glassVal
+                                        val bg by animateColorAsState(
+                                            targetValue = if (active) Color(0x46FFFFFF) else Color.Transparent,
+                                            animationSpec = tween(180),
+                                            label = "lock-mode-pill"
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .background(bg)
+                                                .clickable {
+                                                    WippixHaptics.tick(view)
+                                                    isGlass = glassVal
+                                                    persist()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                color = if (active) Color.White else Color(0x99FFFFFF),
+                                                fontSize = 14.sp,
+                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        LockEditorSheetTab.DEPTH -> {
+                            val isManual = depthManualCutoff in 0.14f..0.86f
+                            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                                // Auto vs Manual Subject Cutout Mode + On/Off
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf("Off" to 0, "Auto Subject" to 1, "Manual Cutout" to 2).forEach { (label, mode) ->
+                                        val active = when (mode) {
+                                            0 -> !depthEnabled
+                                            1 -> depthEnabled && !isManual
+                                            else -> depthEnabled && isManual
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .clip(CircleShape)
+                                                .background(if (active) Color(0x42FFFFFF) else Color(0x16FFFFFF))
+                                                .border(0.8.dp, if (active) Color(0x88FFFFFF) else Color(0x24FFFFFF), CircleShape)
+                                                .clickable {
+                                                    WippixHaptics.tick(view)
+                                                    when (mode) {
+                                                        0 -> depthEnabled = false
+                                                        1 -> { depthEnabled = true; depthManualCutoff = -1f }
+                                                        2 -> {
+                                                            depthEnabled = true
+                                                            if (!isManual) depthManualCutoff = 0.42f
+                                                        }
+                                                    }
+                                                    persist()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                                        }
+                                    }
+                                }
+
+                                if (depthEnabled) {
+                                    if (isManual) {
+                                        Text("Subject Edge Height", color = Color(0xCCFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        IOS27LiquidSlider(
+                                            value = depthManualCutoff.coerceIn(0.15f, 0.85f),
+                                            onValueChange = {
+                                                depthManualCutoff = it
+                                                persist()
+                                            },
+                                            valueRange = 0.15f..0.85f,
+                                            accentColor = Color(0xFF64D2FF),
+                                            darkTrack = true
+                                        )
+                                    } else {
+                                        Text("Edge Sensitivity", color = Color(0xCCFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        IOS27LiquidSlider(
+                                            value = depthSensitivity,
+                                            onValueChange = {
+                                                depthSensitivity = it
+                                                persist()
+                                            },
+                                            valueRange = 0.2f..0.9f,
+                                            accentColor = Color(0xFF64D2FF),
+                                            darkTrack = true
+                                        )
+                                    }
+                                }
+
+                                // Subtle Horizontal Width & Reset Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Clock Width", color = Color(0xCCFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "Reset Layout",
+                                        color = Color(0xFF64D2FF),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable {
+                                            WippixHaptics.tick(view)
+                                            stretchY = 1.12f
+                                            widthScale = 0.94f
+                                            clockOffsetY = 0f
+                                            persist()
+                                        }
+                                    )
+                                }
+                                IOS27LiquidSlider(
+                                    value = widthScale,
+                                    onValueChange = {
+                                        widthScale = it
+                                        persist()
+                                    },
+                                    valueRange = 0.76f..1.06f,
+                                    accentColor = Color.White,
+                                    darkTrack = true
+                                )
+                            }
+                        }
+
+                        LockEditorSheetTab.WIDGETS -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Tap to add or remove (up to 4 widgets)",
+                                    color = Color(0xAAFFFFFF),
+                                    fontSize = 12.sp
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    LOCK_WIDGET_CATALOG.forEach { item ->
+                                        val isAdded = lockWidgets.contains(item.id)
+                                        Column(
+                                            modifier = Modifier
+                                                .width(86.dp)
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(if (isAdded) Color(0x33FFFFFF) else Color(0x14FFFFFF))
+                                                .border(
+                                                    width = if (isAdded) 1.2.dp else 0.8.dp,
+                                                    color = if (isAdded) Color(0xBBFFFFFF) else Color(0x26FFFFFF),
+                                                    shape = RoundedCornerShape(18.dp)
+                                                )
+                                                .clickable {
+                                                    WippixHaptics.tick(view)
+                                                    lockWidgets = if (isAdded) {
+                                                        if (lockWidgets.size > 1) lockWidgets.filterNot { it == item.id } else lockWidgets
+                                                    } else {
+                                                        (lockWidgets + item.id).takeLast(4)
+                                                    }
+                                                    persist()
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isAdded) Color(0xFF0A84FF) else Color(0x28FFFFFF)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    if (isAdded) Icons.Default.Check else item.icon,
+                                                    contentDescription = item.title,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(item.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            Text(item.subtitle, color = Color(0x99FFFFFF), fontSize = 10.sp, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

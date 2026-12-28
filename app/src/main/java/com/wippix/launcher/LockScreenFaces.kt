@@ -8,19 +8,31 @@ import java.util.UUID
 
 /**
  * Independent Lock Screen face configuration — each saved Lock Screen stores its own
- * clock style, stretch, weight, opacity, Glass/Solid mode, color, and optional wallpaper path.
+ * vertical clock stretch, subtle width, vertical offset, weight, opacity, Glass/Solid mode,
+ * color, 3-layer Depth Effect settings, customizable widget slots, and optional wallpaper path.
  */
 internal data class LockScreenFace(
     val id: String,
     val name: String,
     val clockStyle: String = "Classic",
-    val clockHeight: Float = 1.08f,
+    val clockHeight: Float = 1.12f,
+    val clockWidth: Float = 0.94f,
+    val clockOffsetY: Float = 0.0f,
     val clockWeight: Float = 0.62f,
-    val clockOpacity: Float = 0.84f,
+    val clockOpacity: Float = 0.88f,
     val clockGlass: Boolean = true,
     val clockColorArgb: Int = android.graphics.Color.WHITE,
+    val depthEnabled: Boolean = true,
+    val depthManualCutoff: Float = -1f, // < 0f = Automatic subject segmentation; 0.15f..0.85f = Manual override
+    val depthSensitivity: Float = 0.52f, // 0.2f..0.9f edge sensitivity for auto segmentation
+    val manualMaskPath: String? = null,
+    val lockWidgets: List<String> = DEFAULT_LOCK_WIDGETS,
     val wallpaperPath: String? = null
-)
+) {
+    companion object {
+        val DEFAULT_LOCK_WIDGETS = listOf("weather", "battery", "notifications")
+    }
+}
 
 internal object LockScreenFaceStore {
     private const val PREFS = "wippix_settings"
@@ -35,32 +47,51 @@ internal object LockScreenFaceStore {
                 val arr = JSONArray(raw)
                 (0 until arr.length()).mapNotNull { i ->
                     val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val widgetsArr = o.optJSONArray("lockWidgets")
+                    val widgets = if (widgetsArr != null && widgetsArr.length() > 0) {
+                        (0 until widgetsArr.length()).mapNotNull { wi ->
+                            widgetsArr.optString(wi).takeIf { it.isNotBlank() }
+                        }.take(4)
+                    } else {
+                        LockScreenFace.DEFAULT_LOCK_WIDGETS
+                    }
                     LockScreenFace(
                         id = o.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
                         name = o.optString("name").ifBlank { "Lock Screen ${i + 1}" },
                         clockStyle = o.optString("clockStyle", "Classic").ifBlank { "Classic" },
-                        clockHeight = o.optDouble("clockHeight", 1.08).toFloat().coerceIn(1.0f, 2.35f),
+                        clockHeight = o.optDouble("clockHeight", 1.12).toFloat().coerceIn(1.0f, 2.65f),
+                        clockWidth = o.optDouble("clockWidth", 0.94).toFloat().coerceIn(0.76f, 1.06f),
+                        clockOffsetY = o.optDouble("clockOffsetY", 0.0).toFloat().coerceIn(-0.06f, 0.24f),
                         clockWeight = o.optDouble("clockWeight", 0.62).toFloat().coerceIn(0f, 1f),
-                        clockOpacity = o.optDouble("clockOpacity", 0.84).toFloat().coerceIn(0.18f, 1f),
+                        clockOpacity = o.optDouble("clockOpacity", 0.88).toFloat().coerceIn(0.18f, 1f),
                         clockGlass = o.optBoolean("clockGlass", true),
                         clockColorArgb = o.optInt("clockColorArgb", android.graphics.Color.WHITE),
+                        depthEnabled = o.optBoolean("depthEnabled", true),
+                        depthManualCutoff = o.optDouble("depthManualCutoff", -1.0).toFloat(),
+                        depthSensitivity = o.optDouble("depthSensitivity", 0.52).toFloat().coerceIn(0.2f, 0.9f),
+                        manualMaskPath = o.optString("manualMaskPath", "").ifBlank { null },
+                        lockWidgets = widgets,
                         wallpaperPath = o.optString("wallpaperPath", "").ifBlank { null }
                     )
                 }
             }.getOrDefault(emptyList())
             if (parsed.isNotEmpty()) return parsed
         }
-        // Migrate cleanly from legacy single-face prefs -> 1 default "Main Lock Screen"
         return listOf(
             LockScreenFace(
                 id = "main",
                 name = "Main Lock Screen",
                 clockStyle = sp.getString("lock_clock_style", "Classic").orEmpty().ifBlank { "Classic" },
-                clockHeight = sp.getFloat("lock_clock_height", 1.08f).coerceIn(1.0f, 2.35f),
+                clockHeight = sp.getFloat("lock_clock_height", 1.12f).coerceIn(1.0f, 2.65f),
+                clockWidth = sp.getFloat("lock_clock_width", 0.94f).coerceIn(0.76f, 1.06f),
+                clockOffsetY = sp.getFloat("lock_clock_offset_y", 0f).coerceIn(-0.06f, 0.24f),
                 clockWeight = sp.getFloat("lock_clock_weight", 0.62f).coerceIn(0f, 1f),
-                clockOpacity = sp.getFloat("lock_clock_opacity", 0.84f).coerceIn(0.18f, 1f),
+                clockOpacity = sp.getFloat("lock_clock_opacity", 0.88f).coerceIn(0.18f, 1f),
                 clockGlass = sp.getBoolean("lock_clock_glass", true),
                 clockColorArgb = sp.getInt("lock_clock_color_argb", android.graphics.Color.WHITE),
+                depthEnabled = sp.getBoolean("lock_depth_enabled", true),
+                depthManualCutoff = sp.getFloat("lock_depth_manual_cutoff", -1f),
+                depthSensitivity = sp.getFloat("lock_depth_sensitivity", 0.52f).coerceIn(0.2f, 0.9f),
                 wallpaperPath = sp.getString("custom_lock_wallpaper_path", null)
             )
         )
@@ -76,16 +107,25 @@ internal object LockScreenFaceStore {
         val idx = activeIdx.coerceIn(0, safe.lastIndex)
         val arr = JSONArray()
         safe.forEach { f ->
+            val wArr = JSONArray()
+            f.lockWidgets.take(4).forEach { wArr.put(it) }
             arr.put(
                 JSONObject()
                     .put("id", f.id)
                     .put("name", f.name)
                     .put("clockStyle", f.clockStyle)
                     .put("clockHeight", f.clockHeight.toDouble())
+                    .put("clockWidth", f.clockWidth.toDouble())
+                    .put("clockOffsetY", f.clockOffsetY.toDouble())
                     .put("clockWeight", f.clockWeight.toDouble())
                     .put("clockOpacity", f.clockOpacity.toDouble())
                     .put("clockGlass", f.clockGlass)
                     .put("clockColorArgb", f.clockColorArgb)
+                    .put("depthEnabled", f.depthEnabled)
+                    .put("depthManualCutoff", f.depthManualCutoff.toDouble())
+                    .put("depthSensitivity", f.depthSensitivity.toDouble())
+                    .put("manualMaskPath", f.manualMaskPath.orEmpty())
+                    .put("lockWidgets", wArr)
                     .put("wallpaperPath", f.wallpaperPath.orEmpty())
             )
         }
@@ -109,9 +149,14 @@ internal object LockScreenFaceStore {
         editor
             .putString("lock_clock_style", face.clockStyle)
             .putFloat("lock_clock_height", face.clockHeight)
+            .putFloat("lock_clock_width", face.clockWidth)
+            .putFloat("lock_clock_offset_y", face.clockOffsetY)
             .putFloat("lock_clock_weight", face.clockWeight)
             .putFloat("lock_clock_opacity", face.clockOpacity)
             .putBoolean("lock_clock_glass", face.clockGlass)
             .putInt("lock_clock_color_argb", face.clockColorArgb)
+            .putBoolean("lock_depth_enabled", face.depthEnabled)
+            .putFloat("lock_depth_manual_cutoff", face.depthManualCutoff)
+            .putFloat("lock_depth_sensitivity", face.depthSensitivity)
     }
 }
