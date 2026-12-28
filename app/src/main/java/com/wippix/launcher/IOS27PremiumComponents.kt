@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
@@ -303,7 +305,7 @@ internal fun IOS27LiquidGlassClock(
         val w = size.width
         val h = size.height
 
-        // Authentic iOS 26 / iOS 27 Lock Screen numerals: crisp SF Pro-style SemiBold default, customizable weight & style
+        // Authentic iOS 26/27 & CometOS Lock Screen numerals: clean SF Pro proportions with optical spacing (zero colliding digits!)
         val baseFamily = when (fontStyle) {
             "Serif", "Editorial" -> android.graphics.Typeface.SERIF
             "Rounded" -> android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
@@ -312,30 +314,35 @@ internal fun IOS27LiquidGlassClock(
             else -> android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
         }
         val finalTypeface = if (android.os.Build.VERSION.SDK_INT >= 28) {
-            val wt = (240 + (clampedWeight * 560f).roundToInt()).coerceIn(220, 820)
+            val wt = (340 + (clampedWeight * 520f).roundToInt()).coerceIn(300, 860)
             android.graphics.Typeface.create(baseFamily, wt, false)
         } else {
-            if (clampedWeight >= 0.45f) android.graphics.Typeface.create(baseFamily, android.graphics.Typeface.BOLD)
+            if (clampedWeight >= 0.40f) android.graphics.Typeface.create(baseFamily, android.graphics.Typeface.BOLD)
             else baseFamily
+        }
+        val opticalSpacing = when (fontStyle) {
+            "Serif", "Editorial" -> 0.014f
+            "Condensed", "Tall", "Stencil" -> 0.008f
+            else -> -0.004f
         }
 
         val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = finalTypeface
             textSize = 100f
-            letterSpacing = -0.045f
+            letterSpacing = opticalSpacing
         }
-        val colonRatio = 0.22f
+        val colonRatio = 0.24f
         val leftW100 = probe.measureText(leftText)
         val rightW100 = probe.measureText(rightText)
         val totalW100 = (leftW100 + rightW100 + 100f * colonRatio).coerceAtLeast(1f)
-        val targetW = w * 0.82f
+        val targetW = w * 0.84f
         val targetUnstretchedH = (h / clampedStretch) * 0.90f
-        val textSizePx = minOf((targetW / totalW100) * 100f, targetUnstretchedH * 1.24f).coerceAtLeast(42f)
+        val textSizePx = minOf((targetW / totalW100) * 100f, targetUnstretchedH * 1.24f).coerceAtLeast(44f)
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = finalTypeface
             textSize = textSizePx
-            letterSpacing = -0.045f
+            letterSpacing = opticalSpacing
         }
         val leftW = textPaint.measureText(leftText)
         val rightW = textPaint.measureText(rightText)
@@ -370,48 +377,49 @@ internal fun IOS27LiquidGlassClock(
         fun argb(a: Float, rr: Int = r, gg: Int = g, bb: Int = b): Int =
             android.graphics.Color.argb((a.coerceIn(0f, 1f) * 255f).roundToInt(), rr, gg, bb)
 
-        val sheenShiftX = tilt.x * totalW * 0.24f
-        val sheenShiftY = tilt.y * (botY - topY) * 0.16f
+        val hiR = ((r * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
+        val hiG = ((g * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
+        val hiB = ((b * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
+        val sheenShiftX = tilt.x * totalW * 0.28f
+        val sheenShiftY = tilt.y * (botY - topY) * 0.18f
 
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
 
             if (isGlass) {
-                // 1. Soft atmospheric depth shadow behind Liquid Glass numerals
+                // 1. Soft diffused 3D drop shadow so Liquid Glass numerals float cleanly above any wallpaper
                 val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
-                    color = argb(0.22f, 0, 0, 0)
+                    color = argb(0.26f, 0, 0, 0)
+                    setShadowLayer(18f, 0f, 8f, argb(0.45f, 0, 0, 0))
                 }
-                nc.save()
-                nc.translate(0f, 4.5f)
                 nc.drawPath(fullPath, shadowPaint)
-                nc.restore()
 
-                // 2. Authentic iOS 26/27 translucent Liquid Glass fill with tilt-reactive specular sheen
+                // 2. Luminous iOS 26/27 & CometOS crystal glass body with tilt-reactive specular refraction
                 val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     shader = LinearGradient(
                         startX + sheenShiftX,
                         topY + sheenShiftY,
-                        startX + totalW * 0.90f + sheenShiftX,
+                        startX + totalW * 0.85f + sheenShiftX,
                         botY + sheenShiftY,
                         intArrayOf(
-                            argb(0.92f * clampedOpacity, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2),
-                            argb(0.56f * clampedOpacity, r, g, b),
-                            argb(0.86f * clampedOpacity, 255, 255, 255),
-                            argb(0.46f * clampedOpacity, (r * 0.88f).toInt(), (g * 0.90f).toInt(), (b * 0.95f).toInt()),
-                            argb(0.82f * clampedOpacity, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2)
+                            argb(0.95f * clampedOpacity, 255, 255, 255),
+                            argb(0.46f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.88f * clampedOpacity, 255, 255, 255),
+                            argb(0.38f * clampedOpacity, r, g, b),
+                            argb(0.86f * clampedOpacity, hiR, hiG, hiB)
                         ),
-                        floatArrayOf(0f, 0.26f, 0.50f, 0.76f, 1f),
+                        floatArrayOf(0f, 0.24f, 0.48f, 0.74f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
                 nc.drawPath(fullPath, fillPaint)
 
-                // 3. Crisp hairline specular rim (top-left bright, bottom-right soft glass catchlight)
+                // 3. Crisp bright crystal bevel rim (top-left bright catchlight + bottom-right rim glow)
                 val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = (w * 0.0022f).coerceIn(1.1f, 2.0f)
+                    strokeWidth = (w * 0.0034f).coerceIn(1.7f, 2.7f)
                     strokeJoin = Paint.Join.ROUND
                     shader = LinearGradient(
                         startX + sheenShiftX,
@@ -419,42 +427,53 @@ internal fun IOS27LiquidGlassClock(
                         startX + totalW + sheenShiftX,
                         botY,
                         intArrayOf(
-                            argb(0.82f * clampedOpacity, 255, 255, 255),
-                            argb(0.22f * clampedOpacity, r, g, b),
-                            argb(0.58f * clampedOpacity, 255, 255, 255)
+                            argb(0.96f * clampedOpacity, 255, 255, 255),
+                            argb(0.32f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.76f * clampedOpacity, 255, 255, 255)
                         ),
-                        floatArrayOf(0f, 0.50f, 1f),
+                        floatArrayOf(0f, 0.48f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
                 nc.drawPath(fullPath, bevelPaint)
             } else {
+                // Crisp dimensional Solid mode with soft drop shadow & subtle top-edge sheen
                 val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
-                    color = argb(clampedOpacity, r, g, b)
+                    setShadowLayer(16f, 0f, 6f, argb(0.46f, 0, 0, 0))
+                    shader = LinearGradient(
+                        startX, topY, startX, botY,
+                        intArrayOf(
+                            argb(clampedOpacity, hiR, hiG, hiB),
+                            argb(clampedOpacity, r, g, b)
+                        ),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
                 }
                 nc.drawPath(fullPath, solidPaint)
             }
 
             // 4. Sculpted Liquid Glass colon spheres ':' (cleanly proportioned & centered)
             val colonCx = startX + leftW + colonGap * 0.5f
-            val dotR = (textSizePx * (0.068f + clampedWeight * 0.018f)).coerceIn(6.5f, 15.5f)
+            val dotR = (textSizePx * (0.064f + clampedWeight * 0.016f)).coerceIn(6.2f, 14.5f)
             val dotSpread = (glyphH * clampedStretch * 0.165f).coerceIn(dotR * 2.4f, h * 0.21f)
             val dotRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 1.25f
-                color = argb(0.68f * clampedOpacity, 255, 255, 255)
+                strokeWidth = 1.6f
+                color = argb(0.85f * clampedOpacity, 255, 255, 255)
             }
             listOf(centerY - dotSpread, centerY + dotSpread).forEach { dy ->
                 if (isGlass) {
                     val dotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
+                        setShadowLayer(12f, 0f, 5f, argb(0.42f, 0, 0, 0))
                         shader = LinearGradient(
                             colonCx - dotR, dy - dotR, colonCx + dotR, dy + dotR,
                             intArrayOf(
-                                argb(0.92f * clampedOpacity, 255, 255, 255),
-                                argb(0.52f * clampedOpacity, r, g, b),
-                                argb(0.80f * clampedOpacity, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2)
+                                argb(0.96f * clampedOpacity, 255, 255, 255),
+                                argb(0.44f * clampedOpacity, r, g, b),
+                                argb(0.84f * clampedOpacity, hiR, hiG, hiB)
                             ),
                             floatArrayOf(0f, 0.55f, 1f),
                             Shader.TileMode.CLAMP
@@ -465,6 +484,7 @@ internal fun IOS27LiquidGlassClock(
                 } else {
                     val solidDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
+                        setShadowLayer(12f, 0f, 5f, argb(0.42f, 0, 0, 0))
                         color = argb(clampedOpacity, r, g, b)
                     }
                     nc.drawCircle(colonCx, dy, dotR, solidDot)
@@ -800,26 +820,58 @@ internal fun WippixChargingBurstOverlay(
 }
 
 /**
- * Pure OLED Black iOS StandBy / CometOS Charging Screen featuring the Uniform-Stroke Stretched Liquid Glass Clock.
+ * Flagship Pure OLED Black iOS StandBy / CometOS Charging Screen:
+ * - Spring entrance & gentle OLED ambient breathing glow (clear of Dynamic Island!)
+ * - Sculptural luminous Liquid Glass StandBy Clock centered cleanly in the upper-middle
+ * - Dual OLED StandBy Glass Widgets: animated rotating charging energy ring + live charging readout
  */
 @Composable
 internal fun WippixStandByChargingScreen(
     timeLine: String,
     dateLine: String,
     batteryPct: Int,
-    clockStretchY: Float = 2.0f,
+    clockStretchY: Float = 1.48f,
     clockFontFamily: FontFamily = FontFamily.SansSerif,
     clockFontStyle: String = "Classic",
     onWake: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pulse = rememberInfiniteTransition(label = "standby-pulse")
+    val reduceMotion = LocalWippixReduceMotion.current
+    val entrance = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entrance.snapTo(0f)
+        entrance.animateTo(1f, animationSpec = WippixSprings.sheet())
+    }
+
+    val pulse = rememberInfiniteTransition(label = "standby-pulse-v2")
     val ambientAlpha by pulse.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = 0.14f,
+        targetValue = 0.28f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "standby-ambient"
     )
+    val energySpin by pulse.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(3400, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "standby-energy-spin"
+    )
+    val boltPulse by pulse.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "standby-bolt"
+    )
+    val animatedBatterySweep by animateFloatAsState(
+        targetValue = (batteryPct.coerceIn(1, 100) / 100f) * 360f,
+        animationSpec = WippixSprings.sheet(),
+        label = "standby-battery-sweep"
+    )
+
+    val isFull = batteryPct >= 100
+    val accentPrimary = if (isFull) Color(0xFF34C759) else Color(0xFF30D158)
+    val accentSecondary = if (isFull) Color(0xFF64D2FF) else Color(0xFF5CE1E6)
+    val remainingMins = remember(batteryPct) { ((100 - batteryPct.coerceIn(0, 100)) * 0.75f).roundToInt().coerceAtLeast(1) }
 
     Box(
         modifier = modifier
@@ -836,18 +888,18 @@ internal fun WippixStandByChargingScreen(
                     onDragCancel = { drag = 0f }
                 )
             }
-            .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // Subtle OLED breathing emerald-cyan halo behind the center-lower charging cluster
         Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = 60.dp)
-                .size(280.dp)
+                .align(Alignment.Center)
+                .offset(y = 90.dp)
+                .size(340.dp)
                 .background(
                     Brush.radialGradient(
-                        0f to Color(0xFF30D158).copy(alpha = ambientAlpha),
-                        0.6f to Color(0xFF0A84FF).copy(alpha = ambientAlpha * 0.35f),
+                        0f to accentPrimary.copy(alpha = if (reduceMotion) 0.18f else ambientAlpha),
+                        0.55f to accentSecondary.copy(alpha = (if (reduceMotion) 0.18f else ambientAlpha) * 0.32f),
                         1f to Color.Transparent
                     ),
                     CircleShape
@@ -857,102 +909,208 @@ internal fun WippixStandByChargingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 28.dp),
+                .graphicsLayer {
+                    val p = entrance.value.coerceIn(0f, 1.05f)
+                    alpha = p.coerceIn(0f, 1f)
+                    val s = 0.93f + 0.07f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - p) * 28.dp.toPx()
+                }
+                // Generous top clearance so StandBy NEVER collides with Dynamic Island!
+                .padding(start = 22.dp, end = 22.dp, top = 64.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
+            // Top Date + Live Charging Status Pill
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 18.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accentPrimary.copy(alpha = 0.16f))
+                        .border(0.8.dp, accentPrimary.copy(alpha = 0.45f), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .graphicsLayer {
+                                val s = if (reduceMotion) 1f else boltPulse
+                                scaleX = s; scaleY = s
+                            }
+                            .clip(CircleShape)
+                            .background(accentPrimary)
+                    )
+                    Text(
+                        text = if (isFull) "FULLY CHARGED" else "STANDBY · FAST CHARGING",
+                        color = Color(0xFFD8FFE3),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
+                    )
+                }
+
                 Text(
                     text = dateLine.uppercase(Locale.getDefault()),
-                    color = Color(0xBBFFFFFF),
+                    color = Color(0xCCFFFFFF),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 2.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                IOS27LiquidGlassClock(
-                    timeText = timeLine,
-                    stretchY = clockStretchY.coerceIn(1.25f, 2.35f),
-                    weightFraction = 0.42f,
-                    fontStyle = clockFontStyle,
-                    tintColor = Color(0xFFE0FFE8),
-                    opacity = 0.82f,
-                    isGlass = true
+                    letterSpacing = 2.2.sp
                 )
             }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+            // Centerpiece Luminous StandBy Clock
+            IOS27LiquidGlassClock(
+                timeText = timeLine,
+                stretchY = clockStretchY.coerceIn(1.22f, 1.85f),
+                weightFraction = 0.64f,
+                fontStyle = clockFontStyle,
+                tintColor = Color(0xFFE8FFF0),
+                opacity = 0.94f,
+                isGlass = true
+            )
+
+            // Dual OLED StandBy Widget Cards (Animated Energy Ring + Live Charging Details)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                // Left Card: Rotating Emerald-Cyan Energy Ring
                 Box(
-                    modifier = Modifier.size(118.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(144.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color(0xFF0E131B))
+                        .border(0.9.dp, Color(0x28FFFFFF), RoundedCornerShape(28.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val stroke = 7.dp.toPx()
-                        val inset = stroke / 2f
-                        val sz = Size(size.width - stroke, size.height - stroke)
-                        drawArc(
-                            color = Color(0x2830D158),
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = sz,
-                            style = Stroke(stroke, cap = StrokeCap.Round)
-                        )
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                0f to Color(0xFF30D158),
-                                0.6f to Color(0xFF7BFF9E),
-                                1f to Color(0xFF34C759)
-                            ),
-                            startAngle = -90f,
-                            sweepAngle = 360f * (batteryPct.coerceIn(1, 100) / 100f),
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = sz,
-                            style = Stroke(stroke, cap = StrokeCap.Round)
-                        )
+                    Box(Modifier.size(106.dp), contentAlignment = Alignment.Center) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val stroke = 7.5.dp.toPx()
+                            val inset = stroke / 2f
+                            val sz = Size(size.width - stroke, size.height - stroke)
+                            drawArc(
+                                color = Color(0x2230D158),
+                                startAngle = -90f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = sz,
+                                style = Stroke(stroke, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                brush = Brush.sweepGradient(
+                                    0f to accentPrimary,
+                                    0.55f to accentSecondary,
+                                    1f to accentPrimary
+                                ),
+                                startAngle = -90f,
+                                sweepAngle = animatedBatterySweep,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = sz,
+                                style = Stroke(stroke, cap = StrokeCap.Round)
+                            )
+                            // Live rotating energy comet head
+                            if (!isFull && !reduceMotion) {
+                                drawArc(
+                                    color = Color(0x88FFFFFF),
+                                    startAngle = energySpin - 90f,
+                                    sweepAngle = 28f,
+                                    useCenter = false,
+                                    topLeft = Offset(inset, inset),
+                                    size = sz,
+                                    style = Stroke(stroke * 0.45f, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = accentPrimary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        val s = if (reduceMotion) 1f else boltPulse
+                                        scaleX = s; scaleY = s
+                                    }
+                            )
+                            Text(
+                                text = "$batteryPct%",
+                                color = Color.White,
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = null,
-                            tint = Color(0xFF30D158),
-                            modifier = Modifier.size(22.dp)
-                        )
+                }
+
+                // Right Card: Live Charging Status & Estimate
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(144.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color(0xFF0E131B))
+                        .border(0.9.dp, Color(0x28FFFFFF), RoundedCornerShape(28.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "POWER",
+                        color = accentPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "$batteryPct%",
+                            text = if (isFull) "100% Full" else "~$remainingMins min",
                             color = Color.White,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        Text(
+                            text = if (isFull) "Optimized battery" else "Until full charge",
+                            color = Color(0x99FFFFFF),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    // Sleek mini energy progress pill
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x22FFFFFF))
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth((batteryPct.coerceIn(5, 100) / 100f))
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(accentPrimary, accentSecondary)))
+                        )
                     }
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0x1EFFFFFF))
-                        .border(0.8.dp, Color(0x38FFFFFF), CircleShape)
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = if (batteryPct >= 100) "Charged · Tap to wake" else "StandBy Charging · Tap to wake",
-                        color = Color(0xCCFFFFFF),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
             }
+
+            // Bottom subtle wake hint
+            Text(
+                text = "Tap or swipe up to wake",
+                color = Color(0x88FFFFFF),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.4.sp
+            )
         }
     }
 }

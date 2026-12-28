@@ -2521,7 +2521,8 @@ private fun WippixLauncher(
             onDispose { rootPrefs.unregisterOnSharedPreferenceChangeListener(l) }
         }
         val showHolidayLayers = !showSettings && !showWippixConnect && !setupRequired &&
-            !showControlCentre && !showSpotlight && !showLibrary && !showWippixAI && activeOverlayScreen == null
+            !showControlCentre && !showSpotlight && !showLibrary && !showWippixAI &&
+            !showNotificationCentre && activeOverlayScreen == null
         if (christmasEnabled.value && christmasSnow.value && showHolidayLayers) {
             WippixChristmasSnowOverlay(enabled = true)
         }
@@ -9271,11 +9272,12 @@ private fun NotificationCentreScreen(
                     )
                 )
         )
-        if (lockChristmasSnow && !switcherMode) {
+        val standbyActive = isChargingNow && standbyEnabled && !standbyDismissed && !switcherMode
+        if (lockChristmasSnow && !switcherMode && !standbyActive) {
             WippixChristmasSnowOverlay(enabled = true, flakeCount = 42)
         }
 
-        if (isChargingNow && standbyEnabled && !standbyDismissed && !switcherMode) {
+        if (standbyActive) {
             WippixStandByChargingScreen(
                 timeLine = timeLine,
                 dateLine = dateLine,
@@ -9870,6 +9872,7 @@ private fun NotificationCentreScreen(
                 fun LockNotificationCard(
                     item: JSONObject,
                     stackedCount: Int = 0,
+                    staggerIndex: Int = 0,
                     onClickCard: () -> Unit
                 ) {
                     val nKey = item.optString("key")
@@ -9888,15 +9891,42 @@ private fun NotificationCentreScreen(
                         animationSpec = WippixSprings.bouncyPop(),
                         label = "lock-notif-swipe-$nKey"
                     )
+                    val cardInteraction = remember(nKey) { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val isCardPressed by cardInteraction.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (isCardPressed) 0.965f else 1f,
+                        animationSpec = WippixSprings.iconPress(),
+                        label = "lock-notif-press-$nKey"
+                    )
+                    val enterAnim = remember(nKey, stackedCount > 1) { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(nKey, stackedCount > 1) {
+                        if (staggerIndex > 0) {
+                            kotlinx.coroutines.delay((staggerIndex * 38L).coerceAtMost(220L))
+                        }
+                        enterAnim.animateTo(1f, WippixSprings.bouncyPop())
+                    }
+                    val enterP = enterAnim.value
 
-                    Box(Modifier.fillMaxWidth().padding(bottom = if (stackedCount > 1) 14.dp else 0.dp)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = if (stackedCount > 1) 14.dp else 0.dp)
+                            .graphicsLayer {
+                                alpha = enterP.coerceIn(0f, 1f)
+                                translationY = (1f - enterP) * 22.dp.toPx()
+                                val s = (0.94f + 0.06f * enterP) * pressScale
+                                scaleX = s
+                                scaleY = s
+                            }
+                    ) {
                         if (stackedCount > 2) {
                             LiquidGlassPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp)
                                     .offset(y = 12.dp)
-                                    .height(66.dp),
+                                    .height(66.dp)
+                                    .graphicsLayer { translationX = smoothSwipeX * 0.25f },
                                 shape = RoundedCornerShape(22.dp),
                                 dockStyle = true,
                                 cornerRadiusDp = 22f,
@@ -9910,7 +9940,8 @@ private fun NotificationCentreScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 8.dp)
                                     .offset(y = 6.dp)
-                                    .height(66.dp),
+                                    .height(66.dp)
+                                    .graphicsLayer { translationX = smoothSwipeX * 0.50f },
                                 shape = RoundedCornerShape(23.dp),
                                 dockStyle = true,
                                 cornerRadiusDp = 23f,
@@ -9945,7 +9976,11 @@ private fun NotificationCentreScreen(
                                         onDragCancel = { cardSwipeX = 0f }
                                     )
                                 }
-                                .clickable(onClick = onClickCard),
+                                .clickable(
+                                    interactionSource = cardInteraction,
+                                    indication = null,
+                                    onClick = onClickCard
+                                ),
                             shape = RoundedCornerShape(24.dp),
                             dockStyle = true,
                             cornerRadiusDp = 24f,
@@ -10011,30 +10046,48 @@ private fun NotificationCentreScreen(
                     }
                 }
 
-                if (isCollapsedStack) {
-                    LockNotificationCard(
-                        item = allNotifs.first(),
-                        stackedCount = allNotifs.size,
-                        onClickCard = {
-                            WippixHaptics.tick(view)
-                            stackExpanded = true
-                        }
-                    )
-                } else {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 350.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        allNotifs.forEach { notif ->
-                            androidx.compose.runtime.key(notif.optString("key")) {
-                                LockNotificationCard(
-                                    item = notif,
-                                    stackedCount = 0,
-                                    onClickCard = { openNotificationInApp(notif) }
-                                )
+                androidx.compose.animation.AnimatedContent(
+                    targetState = isCollapsedStack,
+                    modifier = Modifier.fillMaxWidth().animateContentSize(animationSpec = WippixSprings.sheet()),
+                    transitionSpec = {
+                        (fadeIn(tween(220)) +
+                            scaleIn(initialScale = 0.94f, animationSpec = WippixSprings.bouncyPop()) +
+                            slideInVertically(animationSpec = WippixSprings.sheet()) { it / 6 })
+                            .togetherWith(
+                                fadeOut(tween(150)) +
+                                    scaleOut(targetScale = 0.95f, animationSpec = tween(150)) +
+                                    slideOutVertically(animationSpec = tween(150)) { it / 8 }
+                            )
+                    },
+                    label = "lock-notif-stack-morph"
+                ) { collapsed ->
+                    if (collapsed) {
+                        LockNotificationCard(
+                            item = allNotifs.first(),
+                            stackedCount = allNotifs.size,
+                            staggerIndex = 0,
+                            onClickCard = {
+                                WippixHaptics.tick(view)
+                                stackExpanded = true
+                            }
+                        )
+                    } else {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 350.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            allNotifs.forEachIndexed { idx, notif ->
+                                androidx.compose.runtime.key(notif.optString("key")) {
+                                    LockNotificationCard(
+                                        item = notif,
+                                        stackedCount = 0,
+                                        staggerIndex = idx,
+                                        onClickCard = { openNotificationInApp(notif) }
+                                    )
+                                }
                             }
                         }
                     }
