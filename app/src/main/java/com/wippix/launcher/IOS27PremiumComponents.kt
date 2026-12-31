@@ -157,131 +157,141 @@ internal object WippixCrashGuard {
 }
 
 /**
- * Builds a 1:1 Apple iOS 26 / iOS 27 uniform-stroke geometric skeleton Path for a single digit (0-9).
- * Converted into a closed outline via Paint.getFillPath(...) so BOTH outer and inner contours receive
- * crisp crystal bevel catchlights and horizontal/vertical strokes stay 100% uniform at ANY stretch (1.0x..2.85x).
+ * Builds a 1:1 Apple iOS 26/27 uniform-stroke glyph outline for a single digit (0-9).
+ * Each sub-stroke is outlined via Paint.getFillPath() and merged with real two-path Path.Op.UNION,
+ * guaranteeing 100% identical horizontal & vertical stroke thickness at ANY stretch (1.0x..2.85x),
+ * crisp Apple flat terminals (zero round sausage ends), and ZERO internal lines in Glass mode!
  */
-private fun buildIOS27TallDigitPath(
+private fun buildAppleUnifiedDigitOutline(
     digit: Char,
     l: Float,
     t: Float,
     r: Float,
     b: Float,
-    rounded: Boolean,
+    strokePaint: Paint,
     serif: Boolean
 ): Path {
-    val path = Path()
     val w = (r - l).coerceAtLeast(1f)
     val h = (b - t).coerceAtLeast(1f)
-    val rad = (w * if (rounded) 0.49f else 0.45f).coerceAtMost(h * 0.22f)
+    val rad = (w * 0.47f).coerceAtMost(h * 0.22f)
 
-    when (digit) {
-        '0' -> {
-            path.addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW)
+    fun strokeToFill(p: Path): Path = Path().apply { strokePaint.getFillPath(p, this) }
+    fun unionAll(vararg parts: Path): Path {
+        var acc = strokeToFill(parts[0])
+        for (i in 1 until parts.size) {
+            val next = strokeToFill(parts[i])
+            val merged = Path()
+            merged.op(acc, next, Path.Op.UNION)
+            acc = merged
         }
+        return acc
+    }
+
+    return when (digit) {
+        '0' -> unionAll(Path().apply { addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW) })
         '1' -> {
             val stemX = l + w * 0.60f
-            path.moveTo(l + w * 0.14f, t + h * 0.11f)
-            path.lineTo(stemX, t)
-            path.lineTo(stemX, b)
-            if (serif) {
-                path.moveTo(l + w * 0.18f, b)
-                path.lineTo(r - w * 0.04f, b)
+            val main = Path().apply {
+                moveTo(l + w * 0.14f, t + h * 0.11f)
+                lineTo(stemX, t)
+                lineTo(stemX, b)
             }
+            if (serif) {
+                val base = Path().apply { moveTo(l + w * 0.16f, b); lineTo(r - w * 0.04f, b) }
+                unionAll(main, base)
+            } else unionAll(main)
         }
         '2' -> {
-            val topArcH = (rad * 2.0f).coerceAtMost(h * 0.40f)
-            val topOval = RectF(l, t, r, t + topArcH)
-            path.moveTo(l, t + topArcH * 0.50f)
-            path.arcTo(topOval, 180f, 180f, false)
-            path.cubicTo(
-                r, t + topArcH * 0.92f,
-                l + w * 0.04f, b - h * 0.16f,
-                l, b
-            )
-            path.lineTo(r, b)
+            val topArcH = (rad * 2.0f).coerceAtMost(h * 0.38f)
+            val p = Path().apply {
+                moveTo(l, t + topArcH * 0.50f)
+                arcTo(RectF(l, t, r, t + topArcH), 180f, 180f, false)
+                cubicTo(r, t + topArcH * 0.90f, l + w * 0.04f, b - h * 0.16f, l, b)
+                lineTo(r, b)
+            }
+            unionAll(p)
         }
         '3' -> {
-            // Exact iOS 27 '3': tall pill upper arch -> crisp inward waist -> tall pill lower bowl
             val waistY = t + h * 0.48f
-            val arcR = (w * 0.48f).coerceAtMost(h * 0.20f)
-            path.moveTo(l + w * 0.04f, t + arcR * 0.92f)
-            path.arcTo(RectF(l, t, r, t + arcR * 2f), 185f, 175f, false)
-            path.lineTo(r, waistY - arcR * 0.92f)
-            path.arcTo(RectF(l + w * 0.12f, waistY - arcR * 1.85f, r, waistY), 0f, 90f, false)
-            path.lineTo(l + w * 0.42f, waistY)
-            path.lineTo(r - arcR * 0.92f, waistY)
-            path.arcTo(RectF(l + w * 0.12f, waistY, r, waistY + arcR * 1.85f), 270f, 90f, false)
-            path.lineTo(r, b - arcR)
-            path.arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
+            val arcR = (w * 0.47f).coerceAtMost(h * 0.20f)
+            val topPart = Path().apply {
+                moveTo(l + w * 0.04f, t + arcR * 0.92f)
+                arcTo(RectF(l, t, r, t + arcR * 2f), 185f, 175f, false)
+                lineTo(r, waistY - arcR * 0.92f)
+                arcTo(RectF(l + w * 0.12f, waistY - arcR * 1.85f, r, waistY), 0f, 90f, false)
+                lineTo(l + w * 0.42f, waistY)
+            }
+            val botPart = Path().apply {
+                moveTo(l + w * 0.42f, waistY)
+                lineTo(r - arcR * 0.92f, waistY)
+                arcTo(RectF(l + w * 0.12f, waistY, r, waistY + arcR * 1.85f), 270f, 90f, false)
+                lineTo(r, b - arcR)
+                arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
+            }
+            unionAll(topPart, botPart)
         }
         '4' -> {
-            val stemX = l + w * 0.76f
-            val barY = t + h * 0.70f
-            path.moveTo(stemX, b)
-            path.lineTo(stemX, t)
-            path.lineTo(l, barY)
-            path.lineTo(r, barY)
+            val stemX = l + w * 0.74f
+            val barY = t + h * 0.69f
+            val diag = Path().apply { moveTo(stemX, t); lineTo(l, barY); lineTo(r, barY) }
+            val stem = Path().apply { moveTo(stemX, t); lineTo(stemX, b) }
+            unionAll(diag, stem)
         }
         '5' -> {
-            val midY = t + h * 0.44f
-            val arcR = (w * 0.48f).coerceAtMost((b - midY) * 0.44f)
-            path.moveTo(r - w * 0.02f, t)
-            path.lineTo(l + w * 0.04f, t)
-            path.lineTo(l + w * 0.02f, midY + arcR * 0.35f)
-            path.arcTo(RectF(l, midY, r, midY + arcR * 2f), 205f, 155f, false)
-            path.lineTo(r, b - arcR)
-            path.arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
+            val midY = t + h * 0.43f
+            val arcR = (w * 0.47f).coerceAtMost((b - midY) * 0.42f)
+            val p = Path().apply {
+                moveTo(r - w * 0.02f, t)
+                lineTo(l + w * 0.04f, t)
+                lineTo(l + w * 0.02f, midY + arcR * 0.35f)
+                arcTo(RectF(l, midY, r, midY + arcR * 2f), 205f, 155f, false)
+                lineTo(r, b - arcR)
+                arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
+            }
+            unionAll(p)
         }
         '6' -> {
             val botTop = t + h * 0.43f
-            val botRad = (w * 0.48f).coerceAtMost((b - botTop) * 0.44f)
-            path.addRoundRect(RectF(l, botTop, r, b), botRad, botRad, Path.Direction.CW)
-            path.moveTo(l, botTop + botRad)
-            path.lineTo(l, t + rad)
-            path.arcTo(RectF(l, t, r, t + rad * 2f), 180f, 150f, false)
+            val botRad = (w * 0.47f).coerceAtMost((b - botTop) * 0.44f)
+            val loop = Path().apply { addRoundRect(RectF(l, botTop, r, b), botRad, botRad, Path.Direction.CW) }
+            val stem = Path().apply {
+                moveTo(l, botTop + botRad)
+                lineTo(l, t + rad)
+                arcTo(RectF(l, t, r, t + rad * 2f), 180f, 152f, false)
+            }
+            unionAll(loop, stem)
         }
         '7' -> {
-            // Exact iOS 27 '7': crisp flat top bar + sleek sweeping diagonal
-            path.moveTo(l, t)
-            path.lineTo(r, t)
-            path.cubicTo(
-                r - w * 0.04f, t + h * 0.22f,
-                l + w * 0.42f, t + h * 0.58f,
-                l + w * 0.26f, b
-            )
+            val p = Path().apply {
+                moveTo(l, t)
+                lineTo(r, t)
+                cubicTo(r - w * 0.04f, t + h * 0.22f, l + w * 0.42f, t + h * 0.58f, l + w * 0.26f, b)
+            }
+            unionAll(p)
         }
         '8' -> {
             val splitY = t + h * 0.47f
-            val topRad = (w * 0.46f).coerceAtMost((splitY - t) * 0.46f)
-            val botRad = (w * 0.48f).coerceAtMost((b - splitY) * 0.46f)
-            path.addRoundRect(RectF(l + w * 0.03f, t, r - w * 0.03f, splitY), topRad, topRad, Path.Direction.CW)
-            path.addRoundRect(RectF(l, splitY, r, b), botRad, botRad, Path.Direction.CW)
+            val topRad = (w * 0.45f).coerceAtMost((splitY - t) * 0.45f)
+            val botRad = (w * 0.47f).coerceAtMost((b - splitY) * 0.45f)
+            val topLoop = Path().apply { addRoundRect(RectF(l + w * 0.03f, t, r - w * 0.03f, splitY), topRad, topRad, Path.Direction.CW) }
+            val botLoop = Path().apply { addRoundRect(RectF(l, splitY, r, b), botRad, botRad, Path.Direction.CW) }
+            unionAll(topLoop, botLoop)
         }
         '9' -> {
-            // Exact iOS 27 '9': tall sleek stadium upper bowl + straight right stem + rounded tail hook
             val topBot = t + h * 0.56f
-            val topRad = (w * 0.48f).coerceAtMost((topBot - t) * 0.44f)
-            path.addRoundRect(RectF(l, t, r, topBot), topRad, topRad, Path.Direction.CW)
-            path.moveTo(r, topBot - topRad)
-            path.lineTo(r, b - rad)
-            path.arcTo(RectF(l, b - rad * 2f, r, b), 0f, 155f, false)
+            val topRad = (w * 0.47f).coerceAtMost((topBot - t) * 0.44f)
+            val loop = Path().apply { addRoundRect(RectF(l, t, r, topBot), topRad, topRad, Path.Direction.CW) }
+            val stem = Path().apply {
+                moveTo(r, topBot - topRad)
+                lineTo(r, b - rad)
+                arcTo(RectF(l, b - rad * 2f, r, b), 0f, 155f, false)
+            }
+            unionAll(loop, stem)
         }
-        else -> {
-            path.addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW)
-        }
+        else -> unionAll(Path().apply { addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW) })
     }
-    return path
 }
 
-/**
- * 1:1 Apple iOS 26 / iOS 27 Lock Screen Liquid Glass Clock.
- * - Default ("Classic", "Rounded", "Condensed", "Tall"): true uniform-stroke geometric
- *   numerals converted via Paint.getFillPath() so every horizontal & vertical stroke stays
- *   100% uniform at ANY vertical stretch (1.0x -> 2.85x), with crystal-clear translucent
- *   glass interiors and razor-sharp luminous inner + outer specular rims.
- * - "Serif" & "Stencil": stylized editorial/stencil numerals with matching glass/solid shading.
- */
 @Composable
 internal fun IOS27LiquidGlassClock(
     timeText: String,
@@ -301,26 +311,6 @@ internal fun IOS27LiquidGlassClock(
     val clockHeightDp = (98f * clampedStretch).dp
     val tiltState = LocalWippixTilt.current
 
-    // Compensate font weight upward as digits become taller/more condensed so vertical stems stay bold like Apple's 09:37
-    val baseWt = 300f + clampedWeight * 480f
-    val stretchBoost = (clampedStretch - 1f) * 125f
-    val finalWeight = (baseWt + stretchBoost).roundToInt().coerceIn(300, 900)
-
-    val finalTypeface = remember(fontStyle, finalWeight) {
-        val base = when (fontStyle) {
-            "Serif", "Editorial" -> android.graphics.Typeface.SERIF
-            "Rounded" -> android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            "Stencil" -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
-            "Condensed", "Tall" -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
-            else -> android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
-            android.graphics.Typeface.create(base, finalWeight, false)
-        } else {
-            android.graphics.Typeface.create(base, if (finalWeight >= 550) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
-    }
-
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -333,68 +323,68 @@ internal fun IOS27LiquidGlassClock(
         val w = size.width
         val h = size.height
 
-        // FULL-HEIGHT TrueType rendering + horizontal condensation (NEVER scaleY!):
-        // Horizontal bars stay razor-slim & authentic while vertical stems stay bold and clean!
-        val textSizePx = (h * 1.18f).coerceAtLeast(64f)
-        val opticalSpacing = when (fontStyle) {
-            "Serif", "Editorial" -> 0.01f
-            "Condensed", "Tall", "Stencil" -> 0.0f
-            else -> -0.02f
+        val isSerif = fontStyle == "Serif" || fontStyle == "Editorial"
+        val isCondensed = fontStyle == "Condensed" || fontStyle == "Stencil"
+        val styleWidthMult = if (isCondensed) 0.88f else 1.0f
+        val styleWeightOffset = when (fontStyle) {
+            "Condensed" -> -0.14f
+            "Stencil" -> 0.08f
+            "Rounded" -> 0.04f
+            else -> 0f
         }
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            typeface = finalTypeface
-            textSize = textSizePx
-            letterSpacing = opticalSpacing
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                val wdth = (100f / clampedStretch.coerceAtLeast(1f)).roundToInt().coerceIn(55, 100)
-                runCatching { fontVariationSettings = "'wght' $finalWeight, 'wdth' $wdth" }
+        val effWeight = (clampedWeight + styleWeightOffset).coerceIn(0.08f, 1.0f)
+
+        val totalDigits = (leftText.length + rightText.length).coerceAtLeast(3)
+        val usableW = w * (0.88f * clampedWidth * styleWidthMult).coerceIn(0.60f, 0.94f)
+        val digitGap = (usableW * 0.036f).coerceIn(8f, 22f)
+        val colonGap = (usableW * 0.148f).coerceIn(34f, 68f)
+        // True uniform Apple iOS 27 stroke thickness (horizontal == vertical at ANY height!)
+        val strokeW = (usableW * (0.028f + effWeight * 0.056f)).coerceIn(13f, usableW * 0.092f)
+        val digitW = ((usableW - colonGap - digitGap * (totalDigits - 2).coerceAtLeast(1)) / totalDigits)
+            .coerceIn(strokeW * 2.05f, usableW * 0.24f)
+
+        val leftBlockW = leftText.length * digitW + (leftText.length - 1).coerceAtLeast(0) * digitGap
+        val rightBlockW = rightText.length * digitW + (rightText.length - 1).coerceAtLeast(0) * digitGap
+        val totalW = leftBlockW + colonGap + rightBlockW
+        val startX = (w - totalW) * 0.5f
+        val colonCx = startX + leftBlockW + colonGap * 0.5f
+        val topY = h * 0.04f
+        val botY = h * 0.96f
+        val centerY = h * 0.5f
+        val dotR = (strokeW * 0.38f).coerceIn(7.5f, 17.5f)
+        val dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.6f, h * 0.23f)
+
+        val pad = strokeW * 0.52f
+        val digitTop = topY + pad
+        val digitBot = botY - pad
+
+        // Crisp Apple flat terminals (BUTT cap) + smooth rounded corners (ROUND join) — exact 09:37 silhouette!
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+            strokeCap = if (fontStyle == "Rounded") Paint.Cap.ROUND else Paint.Cap.BUTT
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        val fullPath = Path()
+        fun appendDigits(text: String, originX: Float) {
+            var cx = originX
+            text.forEach { ch ->
+                val unified = buildAppleUnifiedDigitOutline(
+                    digit = ch,
+                    l = cx + pad * 0.5f,
+                    t = digitTop,
+                    r = cx + digitW - pad * 0.5f,
+                    b = digitBot,
+                    strokePaint = strokePaint,
+                    serif = isSerif
+                )
+                fullPath.addPath(unified)
+                cx += digitW + digitGap
             }
         }
-
-        val leftNaturalW = textPaint.measureText(leftText).coerceAtLeast(1f)
-        val rightNaturalW = textPaint.measureText(rightText).coerceAtLeast(1f)
-        val styleWidthMult = if (fontStyle == "Condensed" || fontStyle == "Stencil") 0.90f else 1.0f
-        val targetTotalW = w * (0.86f * clampedWidth * styleWidthMult).coerceIn(0.60f, 0.92f)
-        val colonGap = (targetTotalW * 0.125f).coerceIn(28f, 58f)
-        val naturalDigitsW = leftNaturalW + rightNaturalW
-        val scaleX = ((targetTotalW - colonGap) / naturalDigitsW).coerceIn(0.32f, 1.02f)
-
-        val leftScaledW = leftNaturalW * scaleX
-        val rightScaledW = rightNaturalW * scaleX
-        val totalW = leftScaledW + colonGap + rightScaledW
-        val startX = (w - totalW) * 0.5f
-        val colonCx = startX + leftScaledW + colonGap * 0.5f
-
-        // Measure true visual glyph bounds so vertical centering is pixel-exact
-        val sampleBounds = android.graphics.Rect()
-        textPaint.getTextBounds("08", 0, 2, sampleBounds)
-        val glyphVisualH = sampleBounds.height().toFloat().coerceAtLeast(textSizePx * 0.72f)
-        val fitScaleY = ((h * 0.92f) / glyphVisualH).coerceIn(0.75f, 1.08f)
-        val centerY = h * 0.5f
-        val baselineY = centerY + (glyphVisualH * fitScaleY) * 0.5f
-        val topY = centerY - (glyphVisualH * fitScaleY) * 0.5f
-        val botY = centerY + (glyphVisualH * fitScaleY) * 0.5f
-
-        val leftRaw = Path()
-        val rightRaw = Path()
-        textPaint.getTextPath(leftText, 0, leftText.length, 0f, 0f, leftRaw)
-        textPaint.getTextPath(rightText, 0, rightText.length, 0f, 0f, rightRaw)
-
-        val leftMatrix = android.graphics.Matrix().apply {
-            postScale(scaleX, fitScaleY)
-            postTranslate(startX, baselineY)
-        }
-        val rightMatrix = android.graphics.Matrix().apply {
-            postScale(scaleX, fitScaleY)
-            postTranslate(startX + leftScaledW + colonGap, baselineY)
-        }
-        val fullPath = Path().apply {
-            addPath(leftRaw, leftMatrix)
-            addPath(rightRaw, rightMatrix)
-        }
-
-        val dotR = (colonGap * (0.21f + clampedWeight * 0.08f)).coerceIn(7.0f, 16.0f)
-        val dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.5f, h * 0.22f)
+        appendDigits(leftText, startX)
+        appendDigits(rightText, startX + leftBlockW + colonGap)
 
         val baseArgb = tintColor.toArgb()
         val r = android.graphics.Color.red(baseArgb)
