@@ -157,9 +157,9 @@ internal object WippixCrashGuard {
 }
 
 /**
- * Builds a clean, uniform-stroke geometric vector Path for a single tall iOS 26/27 digit (0-9).
- * Unlike canvas.scale(1f, stretchY) which distorts and fattens horizontal bars, every horizontal
- * and vertical stroke stays perfectly uniform at ANY stretch height (1.0x to 2.6x)!
+ * Builds a 1:1 Apple iOS 26 / iOS 27 uniform-stroke geometric skeleton Path for a single digit (0-9).
+ * Converted into a closed outline via Paint.getFillPath(...) so BOTH outer and inner contours receive
+ * crisp crystal bevel catchlights and horizontal/vertical strokes stay 100% uniform at ANY stretch (1.0x..2.85x).
  */
 private fun buildIOS27TallDigitPath(
     digit: Char,
@@ -173,17 +173,15 @@ private fun buildIOS27TallDigitPath(
     val path = Path()
     val w = (r - l).coerceAtLeast(1f)
     val h = (b - t).coerceAtLeast(1f)
-    val cx = (l + r) * 0.5f
-    val cy = (t + b) * 0.5f
-    val rad = (w * if (rounded) 0.48f else 0.44f).coerceAtMost(h * 0.24f)
+    val rad = (w * if (rounded) 0.49f else 0.45f).coerceAtMost(h * 0.22f)
 
     when (digit) {
         '0' -> {
             path.addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW)
         }
         '1' -> {
-            val stemX = l + w * 0.62f
-            path.moveTo(l + w * 0.14f, t + h * 0.14f)
+            val stemX = l + w * 0.60f
+            path.moveTo(l + w * 0.14f, t + h * 0.11f)
             path.lineTo(stemX, t)
             path.lineTo(stemX, b)
             if (serif) {
@@ -192,77 +190,82 @@ private fun buildIOS27TallDigitPath(
             }
         }
         '2' -> {
-            val topArcH = (rad * 2.05f).coerceAtMost(h * 0.44f)
+            val topArcH = (rad * 2.0f).coerceAtMost(h * 0.40f)
             val topOval = RectF(l, t, r, t + topArcH)
-            path.moveTo(l, t + topArcH * 0.52f)
+            path.moveTo(l, t + topArcH * 0.50f)
             path.arcTo(topOval, 180f, 180f, false)
             path.cubicTo(
-                r, t + topArcH * 0.95f,
-                l + w * 0.06f, b - h * 0.18f,
+                r, t + topArcH * 0.92f,
+                l + w * 0.04f, b - h * 0.16f,
                 l, b
             )
             path.lineTo(r, b)
         }
         '3' -> {
-            val upperH = h * 0.48f
-            val topOval = RectF(l, t, r, t + upperH)
-            val botOval = RectF(l, t + upperH, r, b)
-            path.arcTo(topOval, 200f, 250f, true)
-            path.arcTo(botOval, 270f, 250f, false)
+            // Exact iOS 27 '3': tall pill upper arch -> crisp inward waist -> tall pill lower bowl
+            val waistY = t + h * 0.48f
+            val arcR = (w * 0.48f).coerceAtMost(h * 0.20f)
+            path.moveTo(l + w * 0.04f, t + arcR * 0.92f)
+            path.arcTo(RectF(l, t, r, t + arcR * 2f), 185f, 175f, false)
+            path.lineTo(r, waistY - arcR * 0.92f)
+            path.arcTo(RectF(l + w * 0.12f, waistY - arcR * 1.85f, r, waistY), 0f, 90f, false)
+            path.lineTo(l + w * 0.42f, waistY)
+            path.lineTo(r - arcR * 0.92f, waistY)
+            path.arcTo(RectF(l + w * 0.12f, waistY, r, waistY + arcR * 1.85f), 270f, 90f, false)
+            path.lineTo(r, b - arcR)
+            path.arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
         }
         '4' -> {
             val stemX = l + w * 0.76f
-            val barY = t + h * 0.72f
+            val barY = t + h * 0.70f
             path.moveTo(stemX, b)
             path.lineTo(stemX, t)
             path.lineTo(l, barY)
             path.lineTo(r, barY)
         }
         '5' -> {
-            val midY = t + h * 0.43f
-            val botOval = RectF(l, midY, r, b)
-            path.moveTo(r - w * 0.04f, t)
-            path.lineTo(l + w * 0.06f, t)
-            path.lineTo(l + w * 0.02f, midY + (b - midY) * 0.14f)
-            path.arcTo(botOval, 215f, 305f, false)
+            val midY = t + h * 0.44f
+            val arcR = (w * 0.48f).coerceAtMost((b - midY) * 0.44f)
+            path.moveTo(r - w * 0.02f, t)
+            path.lineTo(l + w * 0.04f, t)
+            path.lineTo(l + w * 0.02f, midY + arcR * 0.35f)
+            path.arcTo(RectF(l, midY, r, midY + arcR * 2f), 205f, 155f, false)
+            path.lineTo(r, b - arcR)
+            path.arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
         }
         '6' -> {
-            val botOval = RectF(l, t + h * 0.44f, r, b)
-            path.moveTo(r - w * 0.06f, t + h * 0.10f)
-            path.cubicTo(
-                r - w * 0.18f, t - h * 0.02f,
-                l, t + h * 0.02f,
-                l, t + h * 0.36f
-            )
-            path.lineTo(l, b - (b - (t + h * 0.44f)) * 0.5f)
-            path.addOval(botOval, Path.Direction.CW)
+            val botTop = t + h * 0.43f
+            val botRad = (w * 0.48f).coerceAtMost((b - botTop) * 0.44f)
+            path.addRoundRect(RectF(l, botTop, r, b), botRad, botRad, Path.Direction.CW)
+            path.moveTo(l, botTop + botRad)
+            path.lineTo(l, t + rad)
+            path.arcTo(RectF(l, t, r, t + rad * 2f), 180f, 150f, false)
         }
         '7' -> {
+            // Exact iOS 27 '7': crisp flat top bar + sleek sweeping diagonal
             path.moveTo(l, t)
             path.lineTo(r, t)
             path.cubicTo(
-                r - w * 0.08f, t + h * 0.25f,
-                l + w * 0.36f, t + h * 0.62f,
-                l + w * 0.22f, b
+                r - w * 0.04f, t + h * 0.22f,
+                l + w * 0.42f, t + h * 0.58f,
+                l + w * 0.26f, b
             )
         }
         '8' -> {
-            val splitY = t + h * 0.46f
-            val topOval = RectF(l + w * 0.04f, t, r - w * 0.04f, splitY)
-            val botOval = RectF(l, splitY, r, b)
-            path.addRoundRect(topOval, rad * 0.92f, rad * 0.92f, Path.Direction.CW)
-            path.addRoundRect(botOval, rad, rad, Path.Direction.CW)
+            val splitY = t + h * 0.47f
+            val topRad = (w * 0.46f).coerceAtMost((splitY - t) * 0.46f)
+            val botRad = (w * 0.48f).coerceAtMost((b - splitY) * 0.46f)
+            path.addRoundRect(RectF(l + w * 0.03f, t, r - w * 0.03f, splitY), topRad, topRad, Path.Direction.CW)
+            path.addRoundRect(RectF(l, splitY, r, b), botRad, botRad, Path.Direction.CW)
         }
         '9' -> {
-            val topOval = RectF(l, t, r, t + h * 0.54f)
-            path.addOval(topOval, Path.Direction.CW)
-            path.moveTo(r, t + h * 0.27f)
-            path.lineTo(r, b - h * 0.22f)
-            path.cubicTo(
-                r, b + h * 0.02f,
-                l + w * 0.12f, b + h * 0.02f,
-                l + w * 0.06f, b - h * 0.10f
-            )
+            // Exact iOS 27 '9': tall sleek stadium upper bowl + straight right stem + rounded tail hook
+            val topBot = t + h * 0.56f
+            val topRad = (w * 0.48f).coerceAtMost((topBot - t) * 0.44f)
+            path.addRoundRect(RectF(l, t, r, topBot), topRad, topRad, Path.Direction.CW)
+            path.moveTo(r, topBot - topRad)
+            path.lineTo(r, b - rad)
+            path.arcTo(RectF(l, b - rad * 2f, r, b), 0f, 155f, false)
         }
         else -> {
             path.addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW)
@@ -272,54 +275,43 @@ private fun buildIOS27TallDigitPath(
 }
 
 /**
- * Authentic iOS 26 / iOS 27 Height-First Stretched Lock Screen Clock.
- * - Vertical-first stretching (1.0x -> 2.65x) keeps horizontal width tight/condensed,
- *   never wide or bloated, with optional subtle horizontal widthScale control.
- * - Uses variable font axes ('wght' / 'wdth') on API 26+ plus balanced stroke/anti-alias
- *   compensation so stretched numerals never suffer ugly stroke distortion.
- * - Glass mode: subtle, monochrome frosted crystal glass (zero rainbow edge artifacts).
- * - Solid mode: genuinely opaque crisp numerals with soft dimensional depth shadow.
+ * 1:1 Apple iOS 26 / iOS 27 Lock Screen Liquid Glass Clock.
+ * - Default ("Classic", "Rounded", "Condensed", "Tall"): true uniform-stroke geometric
+ *   numerals converted via Paint.getFillPath() so every horizontal & vertical stroke stays
+ *   100% uniform at ANY vertical stretch (1.0x -> 2.85x), with crystal-clear translucent
+ *   glass interiors and razor-sharp luminous inner + outer specular rims.
+ * - "Serif" & "Stencil": stylized editorial/stencil numerals with matching glass/solid shading.
  */
 @Composable
 internal fun IOS27LiquidGlassClock(
     timeText: String,
-    stretchY: Float = 1.12f,
+    stretchY: Float = 1.48f,
     widthScale: Float = 0.94f,
-    weightFraction: Float = 0.62f,
+    weightFraction: Float = 0.56f,
     fontStyle: String = "Classic",
     tintColor: Color = Color(0xFFFFFFFF),
     opacity: Float = 0.88f,
     isGlass: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val clampedStretch = stretchY.coerceIn(1.0f, 2.65f)
+    val clampedStretch = stretchY.coerceIn(1.0f, 2.85f)
     val clampedWidth = widthScale.coerceIn(0.76f, 1.06f)
     val clampedWeight = weightFraction.coerceIn(0f, 1f)
     val clampedOpacity = opacity.coerceIn(0.20f, 1.0f)
     val clockHeightDp = (98f * clampedStretch).dp
     val tiltState = LocalWippixTilt.current
 
-    // Automatically tighten horizontal width as vertical stretch increases (1:1 Apple tall clock look)
-    val autoCondense = (1f - (clampedStretch - 1f) * 0.12f).coerceIn(0.78f, 1.0f)
-    val effectiveWidthFactor = (clampedWidth * autoCondense).coerceIn(0.68f, 1.04f)
-    val targetWeight = (320 + (clampedWeight * 540f).roundToInt()).coerceIn(300, 860)
-    val targetWdthAxis = (100f * effectiveWidthFactor).roundToInt().coerceIn(72, 106)
-
-    // Memoize native Typeface off the per-frame draw loop for butter-smooth 120Hz rendering
-    val finalTypeface = remember(fontStyle, targetWeight, clampedStretch > 1.45f) {
-        val preferCondensed = fontStyle == "Condensed" || fontStyle == "Tall" || fontStyle == "Stencil" ||
-            (fontStyle == "Classic" && clampedStretch > 1.45f)
-        val baseFamily = when {
-            fontStyle == "Serif" || fontStyle == "Editorial" -> android.graphics.Typeface.SERIF
-            fontStyle == "Rounded" -> android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            preferCondensed -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
-            else -> android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+    val useStyledFont = fontStyle == "Serif" || fontStyle == "Editorial" || fontStyle == "Stencil"
+    val targetWeight = (340 + (clampedWeight * 500f).roundToInt()).coerceIn(300, 860)
+    val styledTypeface = remember(fontStyle, targetWeight) {
+        val base = when (fontStyle) {
+            "Serif", "Editorial" -> android.graphics.Typeface.SERIF
+            else -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
         }
         if (android.os.Build.VERSION.SDK_INT >= 28) {
-            android.graphics.Typeface.create(baseFamily, targetWeight, false)
+            android.graphics.Typeface.create(base, targetWeight, false)
         } else {
-            if (clampedWeight >= 0.42f) android.graphics.Typeface.create(baseFamily, android.graphics.Typeface.BOLD)
-            else baseFamily
+            android.graphics.Typeface.create(base, if (clampedWeight >= 0.42f) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         }
     }
 
@@ -335,65 +327,102 @@ internal fun IOS27LiquidGlassClock(
         val w = size.width
         val h = size.height
 
-        val opticalSpacing = when (fontStyle) {
-            "Serif", "Editorial" -> 0.012f
-            "Condensed", "Tall", "Stencil" -> 0.006f
-            else -> -0.008f
-        }
-
-        val probe = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            typeface = finalTypeface
-            textSize = 100f
-            letterSpacing = opticalSpacing
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                runCatching { fontVariationSettings = "'wght' $targetWeight, 'wdth' $targetWdthAxis" }
-            }
-        }
-        val colonRatio = 0.21f
-        val leftW100 = probe.measureText(leftText)
-        val rightW100 = probe.measureText(rightText)
-        val totalW100 = (leftW100 + rightW100 + 100f * colonRatio).coerceAtLeast(1f)
-
-        // Height-first sizing: lock base textSize to tight horizontal target so vertical drag stretches height, not width!
-        val targetW = w * (0.78f * effectiveWidthFactor).coerceIn(0.54f, 0.86f)
-        val baseUnstretchedH = 98.dp.toPx() * 0.90f
-        val textSizePx = minOf((targetW / totalW100) * 100f, baseUnstretchedH * 1.22f).coerceAtLeast(42f)
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            typeface = finalTypeface
-            textSize = textSizePx
-            letterSpacing = opticalSpacing
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                runCatching { fontVariationSettings = "'wght' $targetWeight, 'wdth' $targetWdthAxis" }
-            }
-        }
-        val leftW = textPaint.measureText(leftText)
-        val rightW = textPaint.measureText(rightText)
-        val colonGap = textSizePx * colonRatio
-        val totalW = leftW + colonGap + rightW
-        val startX = (w - totalW) * 0.5f
-        val fm = textPaint.fontMetrics
-        val glyphH = (-fm.ascent).coerceAtLeast(1f)
+        val fullPath = Path()
+        var colonCx = w * 0.5f
+        var dotR = (w * 0.024f).coerceIn(6.2f, 13.5f)
+        var dotSpread = (h * 0.165f).coerceIn(dotR * 2.5f, h * 0.22f)
+        var startX = w * 0.08f
+        var totalW = w * 0.84f
+        val topY = h * 0.04f
+        val botY = h * 0.96f
         val centerY = h * 0.5f
-        val topY = centerY - (glyphH * clampedStretch) * 0.5f
-        val botY = centerY + (glyphH * clampedStretch) * 0.5f
 
-        val leftPath = Path()
-        val rightPath = Path()
-        textPaint.getTextPath(leftText, 0, leftText.length, startX, 0f, leftPath)
-        textPaint.getTextPath(rightText, 0, rightText.length, startX + leftW + colonGap, 0f, rightPath)
+        if (!useStyledFont) {
+            // 1:1 Apple iOS 26/27 uniform-stroke geometric vector numerals!
+            val totalDigits = (leftText.length + rightText.length).coerceAtLeast(3)
+            val usableW = w * (0.86f * clampedWidth).coerceIn(0.62f, 0.92f)
+            val digitGap = (usableW * 0.036f).coerceIn(6f, 18f)
+            val colonGap = (usableW * 0.105f).coerceIn(22f, 44f)
+            val strokeW = (usableW * (0.032f + clampedWeight * 0.034f)).coerceIn(9.5f, 26f)
+            val digitW = ((usableW - colonGap - digitGap * (totalDigits - 2).coerceAtLeast(1)) / totalDigits)
+                .coerceIn(strokeW * 2.25f, usableW * 0.24f)
 
-        // Transform glyph outlines vertically with subtle horizontal condensation centered around midpoint
-        val extraScaleX = (0.94f + (clampedWidth - 0.94f) * 0.45f).coerceIn(0.84f, 1.04f)
-        val midX = w * 0.5f
-        val matrix = android.graphics.Matrix().apply {
-            postTranslate(-midX, 0f)
-            postScale(extraScaleX, clampedStretch)
-            postTranslate(midX, centerY + glyphH * clampedStretch * 0.42f)
-        }
-        val fullPath = Path().apply {
-            addPath(leftPath, matrix)
-            addPath(rightPath, matrix)
+            val leftBlockW = leftText.length * digitW + (leftText.length - 1).coerceAtLeast(0) * digitGap
+            val rightBlockW = rightText.length * digitW + (rightText.length - 1).coerceAtLeast(0) * digitGap
+            totalW = leftBlockW + colonGap + rightBlockW
+            startX = (w - totalW) * 0.5f
+            colonCx = startX + leftBlockW + colonGap * 0.5f
+            dotR = (strokeW * 0.60f).coerceIn(6.0f, 14.5f)
+            dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.6f, h * 0.23f)
+
+            val pad = strokeW * 0.54f
+            val digitTop = topY + pad
+            val digitBot = botY - pad
+            val isRounded = fontStyle != "Condensed"
+
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = strokeW
+                strokeCap = if (isRounded) Paint.Cap.ROUND else Paint.Cap.SQUARE
+                strokeJoin = Paint.Join.ROUND
+            }
+
+            fun appendDigits(text: String, originX: Float) {
+                var cx = originX
+                text.forEach { ch ->
+                    val skel = buildIOS27TallDigitPath(
+                        digit = ch,
+                        l = cx + pad * 0.5f,
+                        t = digitTop,
+                        r = cx + digitW - pad * 0.5f,
+                        b = digitBot,
+                        rounded = isRounded,
+                        serif = false
+                    )
+                    val outlined = Path()
+                    strokePaint.getFillPath(skel, outlined)
+                    fullPath.addPath(outlined)
+                    cx += digitW + digitGap
+                }
+            }
+            appendDigits(leftText, startX)
+            appendDigits(rightText, startX + leftBlockW + colonGap)
+        } else {
+            // Styled Serif / Stencil fonts with condensed horizontal scaling
+            val probe = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                typeface = styledTypeface
+                textSize = 100f
+                letterSpacing = 0.01f
+            }
+            val colonRatio = 0.21f
+            val totalW100 = (probe.measureText(leftText) + probe.measureText(rightText) + 100f * colonRatio).coerceAtLeast(1f)
+            val targetW = w * (0.78f * clampedWidth).coerceIn(0.56f, 0.86f)
+            val textSizePx = minOf((targetW / totalW100) * 100f, 98.dp.toPx() * 1.18f).coerceAtLeast(42f)
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                typeface = styledTypeface
+                textSize = textSizePx
+                letterSpacing = 0.01f
+            }
+            val leftW = textPaint.measureText(leftText)
+            val rightW = textPaint.measureText(rightText)
+            val colonGap = textSizePx * colonRatio
+            totalW = leftW + colonGap + rightW
+            startX = (w - totalW) * 0.5f
+            colonCx = startX + leftW + colonGap * 0.5f
+            val glyphH = (-textPaint.fontMetrics.ascent).coerceAtLeast(1f)
+            dotR = (textSizePx * (0.056f + clampedWeight * 0.014f)).coerceIn(5.6f, 13.0f)
+            dotSpread = (glyphH * clampedStretch * 0.155f).coerceIn(dotR * 2.3f, h * 0.20f)
+
+            val lp = Path()
+            val rp = Path()
+            textPaint.getTextPath(leftText, 0, leftText.length, startX, 0f, lp)
+            textPaint.getTextPath(rightText, 0, rightText.length, startX + leftW + colonGap, 0f, rp)
+            val m = android.graphics.Matrix().apply {
+                postScale(1f, clampedStretch)
+                postTranslate(0f, centerY + glyphH * clampedStretch * 0.42f)
+            }
+            fullPath.addPath(lp, m)
+            fullPath.addPath(rp, m)
         }
 
         val baseArgb = tintColor.toArgb()
@@ -403,95 +432,99 @@ internal fun IOS27LiquidGlassClock(
         fun argb(a: Float, rr: Int = r, gg: Int = g, bb: Int = b): Int =
             android.graphics.Color.argb((a.coerceIn(0f, 1f) * 255f).roundToInt(), rr, gg, bb)
 
-        // Subtle monochrome highlight (pure luminance lift, zero rainbow/chromatic shift)
-        val hiR = ((r * 0.45f) + 255f * 0.55f).roundToInt().coerceIn(0, 255)
-        val hiG = ((g * 0.45f) + 255f * 0.55f).roundToInt().coerceIn(0, 255)
-        val hiB = ((b * 0.45f) + 255f * 0.55f).roundToInt().coerceIn(0, 255)
-        val sheenShiftX = tilt.x * totalW * 0.22f
-        val sheenShiftY = tilt.y * (botY - topY) * 0.14f
+        val hiR = ((r * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
+        val hiG = ((g * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
+        val hiB = ((b * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
+        val sheenShiftX = tilt.x * totalW * 0.24f
+        val sheenShiftY = tilt.y * (botY - topY) * 0.15f
 
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
 
             if (isGlass) {
-                // 1. Subtle diffused drop shadow so monochrome glass stays legible over bright skies
+                // 1. Soft diffused drop shadow so crystal glass floats above dark or bright wallpapers
                 val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
-                    color = argb(0.16f, 0, 0, 0)
-                    setShadowLayer(16f, 0f, 6f, argb(0.34f, 0, 0, 0))
+                    color = argb(0.10f, 0, 0, 0)
+                    setShadowLayer(20f, 0f, 8f, argb(0.32f, 0, 0, 0))
                 }
                 nc.drawPath(fullPath, shadowPaint)
 
-                // 2. Subtle monochrome frosted crystal fill (clean vertical sheen, zero rainbow edges)
-                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                // 2. Authentic Apple iOS 26/27 translucent crystal glass interior (wallpaper shines cleanly through!)
+                val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     shader = LinearGradient(
                         startX + sheenShiftX,
                         topY + sheenShiftY,
-                        startX + totalW * 0.55f + sheenShiftX,
+                        startX + totalW * 0.60f + sheenShiftX,
                         botY + sheenShiftY,
                         intArrayOf(
-                            argb(0.76f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.46f * clampedOpacity, r, g, b),
-                            argb(0.66f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.42f * clampedOpacity, r, g, b)
+                            argb(0.46f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.24f * clampedOpacity, r, g, b),
+                            argb(0.38f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.26f * clampedOpacity, r, g, b)
                         ),
-                        floatArrayOf(0f, 0.32f, 0.68f, 1f),
+                        floatArrayOf(0f, 0.35f, 0.68f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
-                nc.drawPath(fullPath, fillPaint)
+                nc.drawPath(fullPath, glassFill)
 
-                // 3. Crisp neutral monochrome specular bevel rim (balanced stroke regardless of stretchY)
-                val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                // 3. Soft luminous glass inner-glow rim
+                val glowRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = (w * 0.0028f).coerceIn(1.35f, 2.2f)
+                    strokeWidth = (w * 0.0085f).coerceIn(3.2f, 5.2f)
+                    strokeJoin = Paint.Join.ROUND
+                    color = argb(0.22f * clampedOpacity, hiR, hiG, hiB)
+                }
+                nc.drawPath(fullPath, glowRim)
+
+                // 4. Razor-sharp Apple specular crystal catchlight tracing BOTH outer & inner contours!
+                val crispRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (w * 0.0036f).coerceIn(1.6f, 2.5f)
                     strokeJoin = Paint.Join.ROUND
                     shader = LinearGradient(
                         startX + sheenShiftX,
                         topY,
-                        startX + totalW * 0.75f + sheenShiftX,
+                        startX + totalW * 0.85f + sheenShiftX,
                         botY,
                         intArrayOf(
-                            argb(0.90f * clampedOpacity, 255, 255, 255),
-                            argb(0.28f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.62f * clampedOpacity, 255, 255, 255)
+                            argb(0.95f * clampedOpacity, 255, 255, 255),
+                            argb(0.55f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.88f * clampedOpacity, 255, 255, 255)
                         ),
-                        floatArrayOf(0f, 0.52f, 1f),
+                        floatArrayOf(0f, 0.50f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
-                nc.drawPath(fullPath, bevelPaint)
+                nc.drawPath(fullPath, crispRim)
             } else {
-                // Genuinely opaque, crisp Solid mode (1:1 Apple Solid Lock Screen numerals)
-                val solidAlpha = (clampedOpacity).coerceIn(0.35f, 1.0f)
+                // Genuinely opaque, crisp Solid mode
                 val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
-                    color = argb(solidAlpha, r, g, b)
-                    setShadowLayer(14f, 0f, 5f, argb(0.38f, 0, 0, 0))
+                    color = argb(clampedOpacity.coerceIn(0.40f, 1.0f), r, g, b)
+                    setShadowLayer(16f, 0f, 6f, argb(0.38f, 0, 0, 0))
                 }
                 nc.drawPath(fullPath, solidPaint)
             }
 
-            // 4. Sculpted colon dots ':' (stay perfectly circular even when digits stretch 2.5x tall!)
-            val colonCx = midX + (startX + leftW + colonGap * 0.5f - midX) * extraScaleX
-            val dotR = (textSizePx * (0.056f + clampedWeight * 0.015f)).coerceIn(5.4f, 13.0f)
-            val dotSpread = (glyphH * clampedStretch * 0.155f).coerceIn(dotR * 2.3f, h * 0.20f)
+            // 5. Sculpted Apple Liquid Glass colon dots ':'
             val dotRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 1.4f
-                color = argb(0.82f * clampedOpacity, 255, 255, 255)
+                strokeWidth = 1.8f
+                color = argb(0.92f * clampedOpacity, 255, 255, 255)
             }
             listOf(centerY - dotSpread, centerY + dotSpread).forEach { dy ->
                 if (isGlass) {
                     val dotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
-                        setShadowLayer(10f, 0f, 4f, argb(0.32f, 0, 0, 0))
+                        setShadowLayer(10f, 0f, 4f, argb(0.28f, 0, 0, 0))
                         shader = LinearGradient(
                             colonCx - dotR, dy - dotR, colonCx + dotR, dy + dotR,
                             intArrayOf(
-                                argb(0.80f * clampedOpacity, hiR, hiG, hiB),
-                                argb(0.46f * clampedOpacity, r, g, b)
+                                argb(0.52f * clampedOpacity, hiR, hiG, hiB),
+                                argb(0.26f * clampedOpacity, r, g, b)
                             ),
                             floatArrayOf(0f, 1f),
                             Shader.TileMode.CLAMP
@@ -503,7 +536,7 @@ internal fun IOS27LiquidGlassClock(
                     val solidDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
                         setShadowLayer(10f, 0f, 4f, argb(0.38f, 0, 0, 0))
-                        color = argb(clampedOpacity.coerceIn(0.35f, 1.0f), r, g, b)
+                        color = argb(clampedOpacity.coerceIn(0.40f, 1.0f), r, g, b)
                     }
                     nc.drawCircle(colonCx, dy, dotR, solidDot)
                 }

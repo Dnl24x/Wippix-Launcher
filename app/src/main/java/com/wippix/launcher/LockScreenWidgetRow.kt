@@ -96,10 +96,10 @@ internal fun LockScreenWidgetRow(
         timeZone = TimeZone.getTimeZone("UTC")
     }.format(now)
 
-    // Material consistency: subtle monochrome Glass vs crisp Solid widget surface
-    val panelTint = if (isGlass) Color(0xFFF6F8FC) else Color(0xFF151822)
-    val panelAlpha = if (isGlass) 0.14f else 0.72f
-    val panelFrost = if (isGlass) 0.24f else 0.08f
+    // Material consistency: subtle monochrome Glass vs crisp Solid widget surface (zero streaky bleed)
+    val panelTint = if (isGlass) Color(0xFF141824) else Color(0xFF151822)
+    val panelAlpha = if (isGlass) 0.36f else 0.78f
+    val panelFrost = if (isGlass) 0.14f else 0.06f
 
     Box(
         modifier = modifier

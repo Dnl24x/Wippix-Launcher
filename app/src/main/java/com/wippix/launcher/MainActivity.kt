@@ -9036,8 +9036,16 @@ private fun NotificationCentreScreen(
     val timeLine = remember(now, is24h) {
         SimpleDateFormat(if (is24h) "HH:mm" else "h:mm", Locale.getDefault()).format(now)
     }
-    val batteryPct = remember(now) {
-        runCatching { batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100) }.getOrDefault(80)
+    var batteryPct by remember {
+        mutableIntStateOf(
+            runCatching {
+                val st = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val lvl = st?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = st?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                if (lvl >= 0 && scale > 0) (lvl * 100 / scale).coerceIn(0, 100)
+                else batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+            }.getOrDefault(80)
+        )
     }
     var isChargingNow by remember {
         mutableStateOf(
@@ -9053,7 +9061,7 @@ private fun NotificationCentreScreen(
     val activeFace = savedFaces.getOrElse(activePreset.coerceIn(0, (savedFaces.size - 1).coerceAtLeast(0))) {
         LockScreenFace("main", "Main Lock Screen")
     }
-    var savedClockStretch by remember(activeFace) { mutableFloatStateOf(activeFace.clockHeight.coerceIn(1.0f, 2.65f)) }
+    var savedClockStretch by remember(activeFace) { mutableFloatStateOf(activeFace.clockHeight.coerceIn(1.0f, 2.85f)) }
     var savedClockWidth by remember(activeFace) { mutableFloatStateOf(activeFace.clockWidth.coerceIn(0.76f, 1.06f)) }
     var savedClockOffsetY by remember(activeFace) { mutableFloatStateOf(activeFace.clockOffsetY.coerceIn(-0.06f, 0.24f)) }
     var savedClockWeight by remember(activeFace) { mutableFloatStateOf(activeFace.clockWeight.coerceIn(0f, 1f)) }
@@ -9073,10 +9081,10 @@ private fun NotificationCentreScreen(
                     savedFaces = reloaded
                     activePreset = LockScreenFaceStore.activeIndex(context, reloaded.size)
                 }
-                "lock_clock_height" -> savedClockStretch = sp.getFloat(key, 1.12f).coerceIn(1.0f, 2.65f)
+                "lock_clock_height" -> savedClockStretch = sp.getFloat(key, 1.48f).coerceIn(1.0f, 2.85f)
                 "lock_clock_width" -> savedClockWidth = sp.getFloat(key, 0.94f).coerceIn(0.76f, 1.06f)
                 "lock_clock_offset_y" -> savedClockOffsetY = sp.getFloat(key, 0f).coerceIn(-0.06f, 0.24f)
-                "lock_clock_weight" -> savedClockWeight = sp.getFloat(key, 0.62f).coerceIn(0f, 1f)
+                "lock_clock_weight" -> savedClockWeight = sp.getFloat(key, 0.56f).coerceIn(0f, 1f)
                 "lock_clock_opacity" -> savedClockOpacity = sp.getFloat(key, 0.88f).coerceIn(0.20f, 1.0f)
                 "lock_clock_glass" -> savedClockGlass = sp.getBoolean(key, true)
                 "lock_clock_style" -> savedClockStyle = sp.getString(key, "Classic").orEmpty().ifBlank { "Classic" }
@@ -9105,6 +9113,9 @@ private fun NotificationCentreScreen(
                     Intent.ACTION_BATTERY_CHANGED -> {
                         val s = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
                         isChargingNow = s == BatteryManager.BATTERY_STATUS_CHARGING || s == BatteryManager.BATTERY_STATUS_FULL
+                        val lvl = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                        if (lvl >= 0 && scale > 0) batteryPct = (lvl * 100 / scale).coerceIn(0, 100)
                     }
                 }
             }
@@ -9639,17 +9650,10 @@ private fun NotificationCentreScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 40.dp)
+                .padding(start = 18.dp, end = 18.dp, top = 56.dp)
                 .offset(y = lockClockOffsetDp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                Icons.Default.Lock,
-                contentDescription = null,
-                tint = Color(0xCCFFFFFF),
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(Modifier.height(5.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -9678,7 +9682,7 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
             IOS27LiquidGlassClock(
                 timeText = timeLine,
                 stretchY = savedClockStretch,
@@ -9737,7 +9741,7 @@ private fun NotificationCentreScreen(
             IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
 
             // Reserve exact vertical height occupied by Layer 2 Date + Clock + optional vertical offset
-            Spacer(Modifier.height((56f + 98f * savedClockStretch.coerceIn(1.0f, 2.65f)).dp + lockClockOffsetDp.coerceAtLeast(0.dp)))
+            Spacer(Modifier.height((54f + 98f * savedClockStretch.coerceIn(1.0f, 2.85f)).dp + lockClockOffsetDp.coerceAtLeast(0.dp)))
 
             if (isChargingNow) {
                 Spacer(Modifier.height(6.dp))
@@ -9963,9 +9967,9 @@ private fun NotificationCentreScreen(
                             shape = RoundedCornerShape(24.dp),
                             dockStyle = true,
                             cornerRadiusDp = 24f,
-                            tintOverride = Color(0xFF1A1D26),
-                            tintAlphaOverride = 0.52f,
-                            frostStrength = 0.30f
+                            tintOverride = Color(0xFF10141F),
+                            tintAlphaOverride = 0.62f,
+                            frostStrength = 0.14f
                         ) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),

@@ -132,7 +132,7 @@ internal fun LockScreenCustomizer(
     }
 
     var fontStyle by remember { mutableStateOf(initialFace.clockStyle) }
-    var stretchY by remember { mutableFloatStateOf(initialFace.clockHeight.coerceIn(1.0f, 2.65f)) }
+    var stretchY by remember { mutableFloatStateOf(initialFace.clockHeight.coerceIn(1.0f, 2.85f)) }
     var widthScale by remember { mutableFloatStateOf(initialFace.clockWidth.coerceIn(0.76f, 1.06f)) }
     var clockOffsetY by remember { mutableFloatStateOf(initialFace.clockOffsetY.coerceIn(-0.06f, 0.24f)) }
     var weightFraction by remember { mutableFloatStateOf(initialFace.clockWeight.coerceIn(0f, 1f)) }
@@ -264,24 +264,17 @@ internal fun LockScreenCustomizer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 80.dp, start = 18.dp, end = 18.dp)
+                .padding(top = 68.dp, start = 18.dp, end = 18.dp)
                 .offset { IntOffset(0, clockOffsetPxY.dp.roundToPx()) },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                Icons.Default.Lock,
-                contentDescription = null,
-                tint = Color(0xCCFFFFFF),
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(Modifier.height(5.dp))
             Text(
                 text = if (lockCity.isNotBlank()) "$dateLine · $lockCity" else dateLine,
                 color = Color(0xF5FFFFFF),
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 style = TextStyle(shadow = Shadow(Color(0x88000000), Offset(0f, 1.5f), 8f)),
-                modifier = Modifier.padding(bottom = 2.dp)
+                modifier = Modifier.padding(bottom = 4.dp)
             )
             IOS27LiquidGlassClock(
                 timeText = timeLine,
@@ -451,7 +444,7 @@ internal fun LockScreenCustomizer(
                                 onDragCancel = { isDraggingHandle = false }
                             ) { change, dragAmount ->
                                 change.consume()
-                                val nextH = (stretchY + dragAmount.y / 190f).coerceIn(1.0f, 2.65f)
+                                val nextH = (stretchY + dragAmount.y / 190f).coerceIn(1.0f, 2.85f)
                                 if (kotlin.math.abs(nextH - stretchY) > 0.004f) {
                                     stretchY = nextH
                                 }
