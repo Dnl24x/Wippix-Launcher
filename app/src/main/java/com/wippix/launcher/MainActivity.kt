@@ -9652,12 +9652,11 @@ private fun NotificationCentreScreen(
             aodWakeAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
         }
 
-        // LAYER 2: Date + Vertical-Stretched Clock (sits cleanly BELOW Dynamic Island & BEHIND Layer 3 cutout!)
+        // LAYER 2: Date + Vertical-Stretched Clock (guaranteed 74.dp clearance BELOW Dynamic Island even when statusBarsPadding == 0dp!)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 18.dp, end = 18.dp, top = 26.dp)
+                .padding(start = 18.dp, end = 18.dp, top = 74.dp)
                 .offset(y = lockClockOffsetDp.coerceAtLeast(0.dp)),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -9747,8 +9746,8 @@ private fun NotificationCentreScreen(
             // Crisp single iOS Status Bar at the very top of the Lock Screen
             IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
 
-            // Reserve exact vertical height occupied by Layer 2 Date + Clock + optional vertical offset
-            Spacer(Modifier.statusBarsPadding().height((48f + 98f * savedClockStretch.coerceIn(1.0f, 2.85f)).dp + lockClockOffsetDp.coerceAtLeast(0.dp)))
+            // Reserve exact vertical height occupied by Layer 2 Date + Clock + guaranteed clearance below Dynamic Island
+            Spacer(Modifier.height((76f + 98f * savedClockStretch.coerceIn(1.0f, 2.85f)).dp + lockClockOffsetDp.coerceAtLeast(0.dp)))
 
             if (isChargingNow) {
                 Spacer(Modifier.height(6.dp))
