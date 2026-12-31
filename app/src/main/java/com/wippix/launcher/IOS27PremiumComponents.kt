@@ -332,22 +332,23 @@ internal fun IOS27LiquidGlassClock(
         val effWeight = (clampedWeight + styleWeightOffset).coerceIn(0.08f, 1.0f)
 
         val totalDigits = (leftText.length + rightText.length).coerceAtLeast(3)
-        val usableW = w * (0.86f * clampedWidth * styleWidthMult).coerceIn(0.58f, 0.92f)
-        val digitGap = (usableW * 0.036f).coerceIn(6f, 18f)
-        val colonGap = (usableW * 0.105f).coerceIn(22f, 44f)
-        val strokeW = (usableW * (0.030f + effWeight * 0.032f)).coerceIn(9.0f, 25f)
+        val usableW = w * (0.88f * clampedWidth * styleWidthMult).coerceIn(0.60f, 0.94f)
+        val digitGap = (usableW * 0.038f).coerceIn(8f, 22f)
+        val colonGap = (usableW * 0.118f).coerceIn(26f, 54f)
+        // True Apple iOS 27 proportional thickness: default ~0.58 gives bold sculptural Apple strokes, 1.0 gives ultra-thick!
+        val strokeW = (usableW * (0.032f + effWeight * 0.072f)).coerceIn(14f, usableW * 0.112f)
         val digitW = ((usableW - colonGap - digitGap * (totalDigits - 2).coerceAtLeast(1)) / totalDigits)
-            .coerceIn(strokeW * 2.25f, usableW * 0.24f)
+            .coerceIn(strokeW * 1.95f, usableW * 0.25f)
 
         val leftBlockW = leftText.length * digitW + (leftText.length - 1).coerceAtLeast(0) * digitGap
         val rightBlockW = rightText.length * digitW + (rightText.length - 1).coerceAtLeast(0) * digitGap
         val totalW = leftBlockW + colonGap + rightBlockW
         val startX = (w - totalW) * 0.5f
         val colonCx = startX + leftBlockW + colonGap * 0.5f
-        val dotR = (strokeW * 0.60f).coerceIn(6.0f, 14.5f)
-        val dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.6f, h * 0.23f)
+        val dotR = (strokeW * 0.42f).coerceIn(8.0f, 22.0f)
+        val dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.5f, h * 0.23f)
 
-        val pad = strokeW * 0.54f
+        val pad = strokeW * 0.52f
         val digitTop = topY + pad
         val digitBot = botY - pad
 

@@ -5887,35 +5887,37 @@ private fun IOSAppIcon(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(Modifier.onGloballyPositioned { onPosition(it.boundsInRoot()) }) {
-            val homeIconSize = if (hideLabel) 62.dp else 58.dp
-            IOS27AppIconTile(
-                bitmap = customBitmap ?: app.icon,
-                packageName = app.packageName,
-                label = app.label,
-                size = homeIconSize,
-                appearance = iconAppearance,
-                hasCustomBitmap = customBitmap != null
-            )
-            if (editing) {
-                // Authentic iOS 27 frosted glass minus badge
-                Box(
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = (-6).dp, y = (-6).dp)
-                        .size(22.dp)
-                        .shadow(4.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color(0xD6E4E7F0))
-                        .border(0.8.dp, Color(0xE8FFFFFF), CircleShape)
-                        .clickable { onRemoveFromHome(app.packageName) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.Remove,
-                        contentDescription = "Remove ${app.label} from Home Screen",
-                        tint = Color(0xFF1C1D22),
-                        modifier = Modifier.size(14.dp)
-                    )
+            val homeIconSize = if (hideLabel) 60.dp else 56.dp
+            Box(Modifier.padding(top = 5.dp, start = 5.dp, end = 5.dp)) {
+                IOS27AppIconTile(
+                    bitmap = customBitmap ?: app.icon,
+                    packageName = app.packageName,
+                    label = app.label,
+                    size = homeIconSize,
+                    appearance = iconAppearance,
+                    hasCustomBitmap = customBitmap != null
+                )
+                if (editing) {
+                    // Authentic iOS 27 perfectly round frosted glass minus badge (never clipped!)
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = (-5).dp, y = (-5).dp)
+                            .size(22.dp)
+                            .shadow(3.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(Color(0xE0E5E8F0))
+                            .border(0.8.dp, Color(0xF0FFFFFF), CircleShape)
+                            .clickable { onRemoveFromHome(app.packageName) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Remove,
+                            contentDescription = "Remove ${app.label} from Home Screen",
+                            tint = Color(0xFF1C1D22),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -6007,33 +6009,35 @@ private fun IOSDockApp(
             },
         contentAlignment = Alignment.Center
     ) {
-        IOS27AppIconTile(
-            bitmap = customBitmap ?: app.icon,
-            packageName = app.packageName,
-            label = app.label,
-            size = iconSize.dp,
-            appearance = iconAppearance,
-            hasCustomBitmap = customBitmap != null
-        )
-        if (editing) {
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = (-2).dp, y = (-2).dp)
-                    .size(21.dp)
-                    .shadow(4.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color(0xD6E4E7F0))
-                    .border(0.8.dp, Color(0xE8FFFFFF), CircleShape)
-                    .clickable(onClick = onRemoveFromDock),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.Remove,
-                    contentDescription = "Remove ${app.label} from Dock",
-                    tint = Color(0xFF1C1D22),
-                    modifier = Modifier.size(13.dp)
-                )
+        Box(Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp)) {
+            IOS27AppIconTile(
+                bitmap = customBitmap ?: app.icon,
+                packageName = app.packageName,
+                label = app.label,
+                size = (iconSize - 2f).coerceAtLeast(48f).dp,
+                appearance = iconAppearance,
+                hasCustomBitmap = customBitmap != null
+            )
+            if (editing) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = (-4).dp, y = (-4).dp)
+                        .size(21.dp)
+                        .shadow(3.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color(0xE0E5E8F0))
+                        .border(0.8.dp, Color(0xF0FFFFFF), CircleShape)
+                        .clickable(onClick = onRemoveFromDock),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Remove,
+                        contentDescription = "Remove ${app.label} from Dock",
+                        tint = Color(0xFF1C1D22),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
     }
