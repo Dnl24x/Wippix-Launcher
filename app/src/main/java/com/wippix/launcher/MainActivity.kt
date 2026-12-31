@@ -3440,23 +3440,25 @@ private fun IOSHomeScreen(
             LiquidGlassPanel(
                 modifier = Modifier
                     .wrapContentWidth()
-                    .height(28.dp)
-                    .animateContentSize(animationSpec = WippixSprings.pillMorph()),
+                    .height(28.dp),
                 shape = CircleShape,
                 dockStyle = true,
                 cornerRadiusDp = 14f,
-                frostStrength = 0.20f,
-                refractionStrength = 1.32f
+                frostStrength = 0.18f,
+                refractionStrength = 1.15f
             ) {
                 AnimatedContent(
                     targetState = showPageDots && pageCount > 1,
+                    contentAlignment = Alignment.Center,
                     transitionSpec = {
-                        (fadeIn(animationSpec = WippixSprings.pillMorph()) +
-                            scaleIn(initialScale = 0.88f, animationSpec = WippixSprings.pillMorph()))
+                        (fadeIn(animationSpec = tween(190, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.92f, animationSpec = WippixSprings.sheet()))
                             .togetherWith(
-                                fadeOut(animationSpec = tween(130, easing = FastOutSlowInEasing)) +
-                                    scaleOut(targetScale = 0.90f, animationSpec = tween(130))
-                            )
+                                fadeOut(animationSpec = tween(120, easing = FastOutSlowInEasing)) +
+                                    scaleOut(targetScale = 0.94f, animationSpec = tween(120))
+                            ) using androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
+                                WippixSprings.sheet()
+                            }
                     },
                     label = "home-bottom-pill-morph"
                 ) { showingDots ->
@@ -9650,12 +9652,13 @@ private fun NotificationCentreScreen(
             aodWakeAnim.animateTo(1f, animationSpec = WippixSprings.sheet())
         }
 
-        // LAYER 2: Date + Vertical-Stretched Clock (sits cleanly BEHIND Layer 3 subject cutout!)
+        // LAYER 2: Date + Vertical-Stretched Clock (sits cleanly BELOW Dynamic Island & BEHIND Layer 3 cutout!)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 56.dp)
-                .offset(y = lockClockOffsetDp),
+                .statusBarsPadding()
+                .padding(start = 18.dp, end = 18.dp, top = 26.dp)
+                .offset(y = lockClockOffsetDp.coerceAtLeast(0.dp)),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -9745,7 +9748,7 @@ private fun NotificationCentreScreen(
             IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
 
             // Reserve exact vertical height occupied by Layer 2 Date + Clock + optional vertical offset
-            Spacer(Modifier.height((54f + 98f * savedClockStretch.coerceIn(1.0f, 2.85f)).dp + lockClockOffsetDp.coerceAtLeast(0.dp)))
+            Spacer(Modifier.statusBarsPadding().height((48f + 98f * savedClockStretch.coerceIn(1.0f, 2.85f)).dp + lockClockOffsetDp.coerceAtLeast(0.dp)))
 
             if (isChargingNow) {
                 Spacer(Modifier.height(6.dp))

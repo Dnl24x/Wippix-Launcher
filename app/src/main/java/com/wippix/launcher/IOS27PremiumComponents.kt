@@ -332,21 +332,21 @@ internal fun IOS27LiquidGlassClock(
         val effWeight = (clampedWeight + styleWeightOffset).coerceIn(0.08f, 1.0f)
 
         val totalDigits = (leftText.length + rightText.length).coerceAtLeast(3)
-        val usableW = w * (0.88f * clampedWidth * styleWidthMult).coerceIn(0.60f, 0.94f)
-        val digitGap = (usableW * 0.038f).coerceIn(8f, 22f)
-        val colonGap = (usableW * 0.118f).coerceIn(26f, 54f)
-        // True Apple iOS 27 proportional thickness: default ~0.58 gives bold sculptural Apple strokes, 1.0 gives ultra-thick!
-        val strokeW = (usableW * (0.032f + effWeight * 0.072f)).coerceIn(14f, usableW * 0.112f)
+        val usableW = w * (0.90f * clampedWidth * styleWidthMult).coerceIn(0.62f, 0.94f)
+        val digitGap = (usableW * 0.036f).coerceIn(8f, 22f)
+        val colonGap = (usableW * 0.148f).coerceIn(34f, 68f)
+        // True Apple iOS 27 proportional thickness: default ~0.58 gives bold sculptural Apple strokes
+        val strokeW = (usableW * (0.030f + effWeight * 0.068f)).coerceIn(14f, usableW * 0.105f)
         val digitW = ((usableW - colonGap - digitGap * (totalDigits - 2).coerceAtLeast(1)) / totalDigits)
-            .coerceIn(strokeW * 1.95f, usableW * 0.25f)
+            .coerceIn(strokeW * 1.95f, usableW * 0.24f)
 
         val leftBlockW = leftText.length * digitW + (leftText.length - 1).coerceAtLeast(0) * digitGap
         val rightBlockW = rightText.length * digitW + (rightText.length - 1).coerceAtLeast(0) * digitGap
         val totalW = leftBlockW + colonGap + rightBlockW
         val startX = (w - totalW) * 0.5f
         val colonCx = startX + leftBlockW + colonGap * 0.5f
-        val dotR = (strokeW * 0.42f).coerceIn(8.0f, 22.0f)
-        val dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.5f, h * 0.23f)
+        val dotR = (strokeW * 0.36f).coerceIn(7.5f, 18.0f)
+        val dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.6f, h * 0.23f)
 
         val pad = strokeW * 0.52f
         val digitTop = topY + pad
@@ -373,7 +373,10 @@ internal fun IOS27LiquidGlassClock(
                 )
                 val outlined = Path()
                 strokePaint.getFillPath(skel, outlined)
-                fullPath.addPath(outlined)
+                // Path.Op.UNION eliminates all internal self-intersecting lines on 8, 6, 9, 4, 3 so Glass rim is 100% pure crystal!
+                val unified = Path()
+                unified.op(outlined, Path(), Path.Op.UNION)
+                fullPath.addPath(unified)
                 cx += digitW + digitGap
             }
         }
@@ -387,67 +390,79 @@ internal fun IOS27LiquidGlassClock(
         fun argb(a: Float, rr: Int = r, gg: Int = g, bb: Int = b): Int =
             android.graphics.Color.argb((a.coerceIn(0f, 1f) * 255f).roundToInt(), rr, gg, bb)
 
-        val hiR = ((r * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
-        val hiG = ((g * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
-        val hiB = ((b * 0.35f) + 255f * 0.65f).roundToInt().coerceIn(0, 255)
-        val sheenShiftX = tilt.x * totalW * 0.24f
-        val sheenShiftY = tilt.y * (botY - topY) * 0.15f
+        val hiR = ((r * 0.25f) + 255f * 0.75f).roundToInt().coerceIn(0, 255)
+        val hiG = ((g * 0.25f) + 255f * 0.75f).roundToInt().coerceIn(0, 255)
+        val hiB = ((b * 0.25f) + 255f * 0.75f).roundToInt().coerceIn(0, 255)
+        val sheenShiftX = tilt.x * totalW * 0.22f
+        val sheenShiftY = tilt.y * (botY - topY) * 0.14f
 
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
 
             if (isGlass) {
-                // 1. Soft diffused drop shadow so crystal glass floats above dark or bright wallpapers
+                // 1. Subtle soft drop shadow so carved crystal glass lifts cleanly off the wallpaper
                 val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
-                    color = argb(0.10f, 0, 0, 0)
-                    setShadowLayer(20f, 0f, 8f, argb(0.32f, 0, 0, 0))
+                    color = argb(0.08f, 0, 0, 0)
+                    setShadowLayer(22f, 0f, 8f, argb(0.36f, 0, 0, 0))
                 }
                 nc.drawPath(fullPath, shadowPaint)
 
-                // 2. Authentic Apple iOS 26/27 translucent crystal glass interior (wallpaper shines cleanly through!)
+                // 2. Authentic Apple iOS 27 translucent crystal interior (clean frosted glass, wallpaper shines through!)
                 val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     shader = LinearGradient(
                         startX + sheenShiftX,
                         topY + sheenShiftY,
-                        startX + totalW * 0.60f + sheenShiftX,
+                        startX + totalW * 0.45f + sheenShiftX,
                         botY + sheenShiftY,
                         intArrayOf(
-                            argb(0.46f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.24f * clampedOpacity, r, g, b),
-                            argb(0.38f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.26f * clampedOpacity, r, g, b)
+                            argb(0.42f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.18f * clampedOpacity, r, g, b),
+                            argb(0.30f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.22f * clampedOpacity, r, g, b)
                         ),
-                        floatArrayOf(0f, 0.35f, 0.68f, 1f),
+                        floatArrayOf(0f, 0.34f, 0.70f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
                 nc.drawPath(fullPath, glassFill)
 
-                // 3. Soft luminous glass inner-glow rim
-                val glowRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                // 3. Clipped inner frosted glass edge glow (creates true 3D carved Apple glass thickness!)
+                nc.save()
+                nc.clipPath(fullPath)
+                val innerBevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = (w * 0.0085f).coerceIn(3.2f, 5.2f)
+                    strokeWidth = (strokeW * 0.26f).coerceIn(5.0f, 14.0f)
                     strokeJoin = Paint.Join.ROUND
-                    color = argb(0.22f * clampedOpacity, hiR, hiG, hiB)
+                    shader = LinearGradient(
+                        startX + sheenShiftX, topY, startX + totalW * 0.5f, botY,
+                        intArrayOf(
+                            argb(0.42f * clampedOpacity, 255, 255, 255),
+                            argb(0.14f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.34f * clampedOpacity, 255, 255, 255)
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
                 }
-                nc.drawPath(fullPath, glowRim)
+                nc.drawPath(fullPath, innerBevel)
+                nc.restore()
 
-                // 4. Razor-sharp Apple specular crystal catchlight tracing BOTH outer & inner contours!
+                // 4. Razor-sharp single-contour Apple specular rim (ZERO internal crisscrossing lines!)
                 val crispRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = (w * 0.0036f).coerceIn(1.6f, 2.5f)
+                    strokeWidth = (w * 0.0038f).coerceIn(1.8f, 2.8f)
                     strokeJoin = Paint.Join.ROUND
                     shader = LinearGradient(
                         startX + sheenShiftX,
                         topY,
-                        startX + totalW * 0.85f + sheenShiftX,
+                        startX + totalW * 0.80f + sheenShiftX,
                         botY,
                         intArrayOf(
-                            argb(0.95f * clampedOpacity, 255, 255, 255),
-                            argb(0.55f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.88f * clampedOpacity, 255, 255, 255)
+                            argb(0.96f * clampedOpacity, 255, 255, 255),
+                            argb(0.58f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.90f * clampedOpacity, 255, 255, 255)
                         ),
                         floatArrayOf(0f, 0.50f, 1f),
                         Shader.TileMode.CLAMP
