@@ -159,15 +159,15 @@ internal fun LockScreenWidgetRow(
                             }
                             "calendar" -> {
                                 Row(
-                                    Modifier.fillMaxSize().padding(horizontal = 13.dp),
+                                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                        Text(dayNameOnly, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(shortDateLine, color = Color(0xCCFFFFFF), fontSize = 11.sp, maxLines = 1)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(dayNameOnly, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(shortDateLine, color = Color(0xCCFFFFFF), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Text(dayNumOnly, color = Color(0xFF7DD3FC), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                    Text(dayNumOnly, color = Color(0xFF7DD3FC), fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
                             "battery" -> {

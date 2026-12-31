@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -264,8 +265,9 @@ internal fun LockScreenCustomizer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 68.dp, start = 18.dp, end = 18.dp)
-                .offset { IntOffset(0, clockOffsetPxY.dp.roundToPx()) },
+                .statusBarsPadding()
+                .padding(top = 54.dp, start = 18.dp, end = 18.dp)
+                .offset { IntOffset(0, clockOffsetPxY.coerceAtLeast(0).dp.roundToPx()) },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -311,23 +313,18 @@ internal fun LockScreenCustomizer(
             )
         }
 
-        // LAYER 4: Interactive Chrome (Status Bar + Top Bar + Minimal Fading Selection Frame + Widgets + Sheet)
+        // LAYER 4A: Interactive Top Bar + Selection Frame + Editable Widget Row
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding(),
+                .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Identical top spacing & IOSStatusBar to the live Lock Screen
-            Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp)) {
-                IOSStatusBar(Modifier.fillMaxWidth().height(24.dp))
-            }
-
             // Minimal Apple Top Action Bar: Cancel | Depth + Wallpaper + Done
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -403,9 +400,9 @@ internal fun LockScreenCustomizer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp)
-                    .padding(top = 44.dp)
-                    .offset { IntOffset(0, clockOffsetPxY.dp.roundToPx()) }
-                    .height((98f * stretchY + 14f).dp)
+                    .padding(top = 28.dp)
+                    .offset { IntOffset(0, clockOffsetPxY.coerceAtLeast(0).dp.roundToPx()) }
+                    .height((98f * stretchY + 12f).dp)
                     .clip(RoundedCornerShape(22.dp))
                     .border(1.1.dp, Color.White.copy(alpha = frameAlpha), RoundedCornerShape(22.dp))
                     // Vertical drag on clock body repositions clockOffsetY so lower digits can tuck behind subject
@@ -423,7 +420,7 @@ internal fun LockScreenCustomizer(
                         ) { change, dragAmount ->
                             change.consume()
                             val deltaFrac = dragAmount.y / (screenHeightDp * density)
-                            clockOffsetY = (clockOffsetY + deltaFrac).coerceIn(-0.06f, 0.24f)
+                            clockOffsetY = (clockOffsetY + deltaFrac).coerceIn(0f, 0.22f)
                         }
                     }
             ) {
@@ -476,7 +473,7 @@ internal fun LockScreenCustomizer(
                                 onDragCancel = { isDraggingHandle = false }
                             ) { change, dragAmount ->
                                 change.consume()
-                                stretchY = (stretchY + dragAmount.y / 195f).coerceIn(1.0f, 2.65f)
+                                stretchY = (stretchY + dragAmount.y / 195f).coerceIn(1.0f, 2.85f)
                                 if (kotlin.math.abs(dragAmount.x) > kotlin.math.abs(dragAmount.y) * 0.65f) {
                                     widthScale = (widthScale + dragAmount.x / 460f).coerceIn(0.76f, 1.06f)
                                 }
@@ -522,33 +519,34 @@ internal fun LockScreenCustomizer(
                 },
                 modifier = Modifier.padding(horizontal = 18.dp)
             )
+        }
 
-            Spacer(Modifier.weight(1f))
-
-            // Bottom Frosted Liquid Glass Studio Sheet (1:1 to iOS 26/27)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(34.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color(0xCC1C1B22),
-                            1f to Color(0xE0111016)
-                        )
+        // LAYER 4B: Independent Bottom Frosted Studio Sheet (NEVER clipped even at 2.85x clock stretch!)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(34.dp))
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0xCC1C1B22),
+                        1f to Color(0xE0111016)
                     )
-                    .border(
-                        width = 0.9.dp,
-                        brush = Brush.verticalGradient(
-                            0f to Color(0x48FFFFFF),
-                            0.5f to Color(0x1CFFFFFF),
-                            1f to Color(0x2EFFFFFF)
-                        ),
-                        shape = RoundedCornerShape(34.dp)
-                    )
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+                )
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.verticalGradient(
+                        0f to Color(0x48FFFFFF),
+                        0.5f to Color(0x1CFFFFFF),
+                        1f to Color(0x2EFFFFFF)
+                    ),
+                    shape = RoundedCornerShape(34.dp)
+                )
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
                 // Sheet Header: Globe | Tab Title | Depth & Widgets quick icons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -914,7 +912,6 @@ internal fun LockScreenCustomizer(
                                 }
                             }
                         }
-                    }
                 }
             }
         }

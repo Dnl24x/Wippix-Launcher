@@ -301,20 +301,6 @@ internal fun IOS27LiquidGlassClock(
     val clockHeightDp = (98f * clampedStretch).dp
     val tiltState = LocalWippixTilt.current
 
-    val useStyledFont = fontStyle == "Serif" || fontStyle == "Editorial" || fontStyle == "Stencil"
-    val targetWeight = (340 + (clampedWeight * 500f).roundToInt()).coerceIn(300, 860)
-    val styledTypeface = remember(fontStyle, targetWeight) {
-        val base = when (fontStyle) {
-            "Serif", "Editorial" -> android.graphics.Typeface.SERIF
-            else -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
-            android.graphics.Typeface.create(base, targetWeight, false)
-        } else {
-            android.graphics.Typeface.create(base, if (clampedWeight >= 0.42f) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
-    }
-
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -328,102 +314,70 @@ internal fun IOS27LiquidGlassClock(
         val h = size.height
 
         val fullPath = Path()
-        var colonCx = w * 0.5f
-        var dotR = (w * 0.024f).coerceIn(6.2f, 13.5f)
-        var dotSpread = (h * 0.165f).coerceIn(dotR * 2.5f, h * 0.22f)
-        var startX = w * 0.08f
-        var totalW = w * 0.84f
         val topY = h * 0.04f
         val botY = h * 0.96f
         val centerY = h * 0.5f
 
-        if (!useStyledFont) {
-            // 1:1 Apple iOS 26/27 uniform-stroke geometric vector numerals!
-            val totalDigits = (leftText.length + rightText.length).coerceAtLeast(3)
-            val usableW = w * (0.86f * clampedWidth).coerceIn(0.62f, 0.92f)
-            val digitGap = (usableW * 0.036f).coerceIn(6f, 18f)
-            val colonGap = (usableW * 0.105f).coerceIn(22f, 44f)
-            val strokeW = (usableW * (0.032f + clampedWeight * 0.034f)).coerceIn(9.5f, 26f)
-            val digitW = ((usableW - colonGap - digitGap * (totalDigits - 2).coerceAtLeast(1)) / totalDigits)
-                .coerceIn(strokeW * 2.25f, usableW * 0.24f)
-
-            val leftBlockW = leftText.length * digitW + (leftText.length - 1).coerceAtLeast(0) * digitGap
-            val rightBlockW = rightText.length * digitW + (rightText.length - 1).coerceAtLeast(0) * digitGap
-            totalW = leftBlockW + colonGap + rightBlockW
-            startX = (w - totalW) * 0.5f
-            colonCx = startX + leftBlockW + colonGap * 0.5f
-            dotR = (strokeW * 0.60f).coerceIn(6.0f, 14.5f)
-            dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.6f, h * 0.23f)
-
-            val pad = strokeW * 0.54f
-            val digitTop = topY + pad
-            val digitBot = botY - pad
-            val isRounded = fontStyle != "Condensed"
-
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = strokeW
-                strokeCap = if (isRounded) Paint.Cap.ROUND else Paint.Cap.SQUARE
-                strokeJoin = Paint.Join.ROUND
-            }
-
-            fun appendDigits(text: String, originX: Float) {
-                var cx = originX
-                text.forEach { ch ->
-                    val skel = buildIOS27TallDigitPath(
-                        digit = ch,
-                        l = cx + pad * 0.5f,
-                        t = digitTop,
-                        r = cx + digitW - pad * 0.5f,
-                        b = digitBot,
-                        rounded = isRounded,
-                        serif = false
-                    )
-                    val outlined = Path()
-                    strokePaint.getFillPath(skel, outlined)
-                    fullPath.addPath(outlined)
-                    cx += digitW + digitGap
-                }
-            }
-            appendDigits(leftText, startX)
-            appendDigits(rightText, startX + leftBlockW + colonGap)
-        } else {
-            // Styled Serif / Stencil fonts with condensed horizontal scaling
-            val probe = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                typeface = styledTypeface
-                textSize = 100f
-                letterSpacing = 0.01f
-            }
-            val colonRatio = 0.21f
-            val totalW100 = (probe.measureText(leftText) + probe.measureText(rightText) + 100f * colonRatio).coerceAtLeast(1f)
-            val targetW = w * (0.78f * clampedWidth).coerceIn(0.56f, 0.86f)
-            val textSizePx = minOf((targetW / totalW100) * 100f, 98.dp.toPx() * 1.18f).coerceAtLeast(42f)
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                typeface = styledTypeface
-                textSize = textSizePx
-                letterSpacing = 0.01f
-            }
-            val leftW = textPaint.measureText(leftText)
-            val rightW = textPaint.measureText(rightText)
-            val colonGap = textSizePx * colonRatio
-            totalW = leftW + colonGap + rightW
-            startX = (w - totalW) * 0.5f
-            colonCx = startX + leftW + colonGap * 0.5f
-            val glyphH = (-textPaint.fontMetrics.ascent).coerceAtLeast(1f)
-            dotR = (textSizePx * (0.056f + clampedWeight * 0.014f)).coerceIn(5.6f, 13.0f)
-            dotSpread = (glyphH * clampedStretch * 0.155f).coerceIn(dotR * 2.3f, h * 0.20f)
-
-            val lp = Path()
-            val rp = Path()
-            textPaint.getTextPath(leftText, 0, leftText.length, startX, 0f, lp)
-            textPaint.getTextPath(rightText, 0, rightText.length, startX + leftW + colonGap, 0f, rp)
-            val m = android.graphics.Matrix().apply {
-                postScale(1f, clampedStretch)
-                postTranslate(0f, centerY + glyphH * clampedStretch * 0.42f)
-            }
-            fullPath.addPath(lp, m)
-            fullPath.addPath(rp, m)
+        // 1:1 Apple iOS 26/27 uniform-stroke geometric vector numerals for ALL 5 styles (ZERO distorted/fat horizontal bars!)
+        val isRounded = fontStyle == "Classic" || fontStyle == "Rounded" || fontStyle == "Tall"
+        val isSerif = fontStyle == "Serif" || fontStyle == "Editorial"
+        val isCondensed = fontStyle == "Condensed" || fontStyle == "Stencil"
+        val styleWidthMult = if (isCondensed) 0.88f else 1.0f
+        val styleWeightOffset = when (fontStyle) {
+            "Condensed" -> -0.14f
+            "Stencil" -> 0.08f
+            "Rounded" -> 0.04f
+            else -> 0f
         }
+        val effWeight = (clampedWeight + styleWeightOffset).coerceIn(0.08f, 1.0f)
+
+        val totalDigits = (leftText.length + rightText.length).coerceAtLeast(3)
+        val usableW = w * (0.86f * clampedWidth * styleWidthMult).coerceIn(0.58f, 0.92f)
+        val digitGap = (usableW * 0.036f).coerceIn(6f, 18f)
+        val colonGap = (usableW * 0.105f).coerceIn(22f, 44f)
+        val strokeW = (usableW * (0.030f + effWeight * 0.032f)).coerceIn(9.0f, 25f)
+        val digitW = ((usableW - colonGap - digitGap * (totalDigits - 2).coerceAtLeast(1)) / totalDigits)
+            .coerceIn(strokeW * 2.25f, usableW * 0.24f)
+
+        val leftBlockW = leftText.length * digitW + (leftText.length - 1).coerceAtLeast(0) * digitGap
+        val rightBlockW = rightText.length * digitW + (rightText.length - 1).coerceAtLeast(0) * digitGap
+        val totalW = leftBlockW + colonGap + rightBlockW
+        val startX = (w - totalW) * 0.5f
+        val colonCx = startX + leftBlockW + colonGap * 0.5f
+        val dotR = (strokeW * 0.60f).coerceIn(6.0f, 14.5f)
+        val dotSpread = ((botY - topY) * 0.165f).coerceIn(dotR * 2.6f, h * 0.23f)
+
+        val pad = strokeW * 0.54f
+        val digitTop = topY + pad
+        val digitBot = botY - pad
+
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+            strokeCap = if (isRounded) Paint.Cap.ROUND else Paint.Cap.BUTT
+            strokeJoin = if (isRounded) Paint.Join.ROUND else Paint.Join.MITER
+        }
+
+        fun appendDigits(text: String, originX: Float) {
+            var cx = originX
+            text.forEach { ch ->
+                val skel = buildIOS27TallDigitPath(
+                    digit = ch,
+                    l = cx + pad * 0.5f,
+                    t = digitTop,
+                    r = cx + digitW - pad * 0.5f,
+                    b = digitBot,
+                    rounded = isRounded,
+                    serif = isSerif
+                )
+                val outlined = Path()
+                strokePaint.getFillPath(skel, outlined)
+                fullPath.addPath(outlined)
+                cx += digitW + digitGap
+            }
+        }
+        appendDigits(leftText, startX)
+        appendDigits(rightText, startX + leftBlockW + colonGap)
 
         val baseArgb = tintColor.toArgb()
         val r = android.graphics.Color.red(baseArgb)
