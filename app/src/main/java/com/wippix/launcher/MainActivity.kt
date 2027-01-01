@@ -2596,7 +2596,14 @@ private fun WippixLauncher(
             LocalWippixSettingsDark provides settingsDark,
             LocalWippixReduceMotion provides reduceMotionSetting
         ) {
-            if (setupRequired) {
+            var defaultLauncherPromptDismissed by remember { mutableStateOf(false) }
+            val needsDefaultLauncherPrompt = !defaultLauncherPromptDismissed && !isWippixDefaultLauncher(context)
+            if (needsDefaultLauncherPrompt) {
+                SetDefaultLauncherPromptOverlay(
+                    onResolved = { defaultLauncherPromptDismissed = true },
+                    onSkip = { defaultLauncherPromptDismissed = true }
+                )
+            } else if (setupRequired) {
                 SetupWizardOverlay(
                     version = appVersion,
                     wallpaper = wallpaper,

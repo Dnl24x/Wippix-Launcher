@@ -519,10 +519,11 @@ class WippixIslandOverlayService : AccessibilityService() {
             cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, bottomR, bottomR, bottomR, bottomR)
             setColor(Color.BLACK)
         } else {
-            cornerRadius = dp(if (isExpanded) 32 else 40).toFloat()
-            orientation = GradientDrawable.Orientation.TOP_BOTTOM
-            setColors(intArrayOf(Color.rgb(4, 5, 7), Color.BLACK, Color.rgb(7, 8, 11)))
-            setStroke(dp(1), Color.argb(120, 56, 60, 70))
+            cornerRadius = dp(if (isExpanded) 34 else 40).toFloat()
+            setColor(Color.BLACK)
+            if (isExpanded) {
+                setStroke(dp(1), Color.argb(30, 255, 255, 255))
+            }
         }
     }
 
@@ -796,14 +797,24 @@ class WippixIslandOverlayService : AccessibilityService() {
 
     private fun animateSize(fromW: Int, toW: Int, fromH: Int, toH: Int, duration: Long, end: (() -> Unit)? = null) {
         val target = params ?: return
+        val expanding = (toW >= fromW && toH >= fromH)
         sizeAnimator?.cancel()
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            this.duration = duration
-            interpolator = PathInterpolator(0.16f, 1f, 0.3f, 1f)
+            this.duration = if (expanding) (duration + 45L).coerceIn(280L, 480L) else duration.coerceIn(220L, 360L)
+            interpolator = if (expanding) {
+                // 1:1 Apple Dynamic Island organic jelly-spring overshoot curve
+                android.animation.TimeInterpolator { t ->
+                    if (t <= 0f) 0f
+                    else if (t >= 1f) 1f
+                    else (1.0 - kotlin.math.exp(-7.8 * t) * kotlin.math.cos(9.2 * t)).toFloat()
+                }
+            } else {
+                PathInterpolator(0.20f, 0.96f, 0.28f, 1f)
+            }
             addUpdateListener { frame ->
                 val progress = frame.animatedValue as Float
-                target.width = (fromW + (toW - fromW) * progress).toInt()
-                target.height = (fromH + (toH - fromH) * progress).toInt()
+                target.width = (fromW + (toW - fromW) * progress).toInt().coerceAtLeast(dp(64))
+                target.height = (fromH + (toH - fromH) * progress).toInt().coerceAtLeast(dp(22))
                 runCatching { windowManager.updateViewLayout(island, target) }
             }
         }
@@ -813,6 +824,9 @@ class WippixIslandOverlayService : AccessibilityService() {
             override fun onAnimationCancel(animation: Animator) { cancelled = true }
             override fun onAnimationEnd(animation: Animator) {
                 if (!cancelled && sizeAnimator === animator) {
+                    target.width = toW
+                    target.height = toH
+                    runCatching { windowManager.updateViewLayout(island, target) }
                     sizeAnimator = null
                     end?.invoke()
                 }

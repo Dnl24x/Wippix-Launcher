@@ -105,16 +105,6 @@ internal fun IOS27InteractiveDynamicIsland(
     var timerRunning by remember { mutableStateOf(false) }
     var localPlaying by remember(mediaPlaying) { mutableStateOf(mediaPlaying) }
     var mediaProgress by remember { mutableIntStateOf(34) } // seconds elapsed for visual feedback
-    var activationGlow by remember { mutableStateOf(true) }
-    val glowAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (activationGlow) 1f else 0f,
-        animationSpec = tween(durationMillis = if (activationGlow) 280 else 520),
-        label = "island-activation-glow"
-    )
-    LaunchedEffect(Unit) {
-        delay(1600L)
-        activationGlow = false
-    }
 
     LaunchedEffect(timerRunning) {
         while (timerRunning && timerSeconds > 0) {
@@ -160,9 +150,16 @@ internal fun IOS27InteractiveDynamicIsland(
         }
     }
 
+    val appleIslandSpring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntSize>(
+        dampingRatio = if (reduceMotion) 1.0f else 0.72f,
+        stiffness = if (reduceMotion) 680f else 440f
+    )
     val cornerDp by animateDpAsState(
-        targetValue = if (isExpanded) 38.dp else 20.dp,
-        animationSpec = WippixSprings.bouncyPop(),
+        targetValue = if (isExpanded) 38.dp else (idleHeightDp.coerceIn(24f, 54f) * 0.5f).dp,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = if (reduceMotion) 1.0f else 0.74f,
+            stiffness = 460f
+        ),
         label = "island-corner"
     )
     val shape = RoundedCornerShape(cornerDp)
@@ -205,27 +202,19 @@ internal fun IOS27InteractiveDynamicIsland(
                         .offset(x = offsetXDp.dp, y = offsetYDp.coerceAtLeast(0f).dp)
                         .width(if (hasLiveActivity) maxOf(idleWidthDp + 70f, 210f).dp else idleWidthDp.coerceIn(72f, 220f).dp)
                 )
-                .animateContentSize(animationSpec = WippixSprings.bouncyPop())
-                .shadow(if (isExpanded) 22.dp else 8.dp, shape, ambientColor = Color(0x99000000), spotColor = Color(0xCC000000))
+                .animateContentSize(animationSpec = appleIslandSpring)
+                .shadow(
+                    elevation = if (isExpanded) 24.dp else 4.dp,
+                    shape = shape,
+                    ambientColor = Color(0x88000000),
+                    spotColor = Color(0xBB000000)
+                )
                 .clip(shape)
-                .background(Color(0xFF000000))
-                .border(
-                    width = if (glowAlpha > 0.02f) 1.8.dp else 0.8.dp,
-                    brush = if (glowAlpha > 0.02f) {
-                        Brush.sweepGradient(
-                            listOf(
-                                Color(0xFF38BDF8).copy(alpha = glowAlpha),
-                                Color(0xFF818CF8).copy(alpha = glowAlpha),
-                                Color(0xFFF472B6).copy(alpha = glowAlpha),
-                                Color(0xFF38BDF8).copy(alpha = glowAlpha)
-                            )
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(Color(0x38FFFFFF), Color(0x14FFFFFF), Color(0x28FFFFFF))
-                        )
-                    },
-                    shape = shape
+                .background(Color.Black)
+                .then(
+                    // Pure OLED pitch-black pill in compact mode (NO white light line on top!),
+                    // ultra-subtle hairline ONLY when expanded into a card
+                    if (isExpanded) Modifier.border(0.6.dp, Color(0x18FFFFFF), shape) else Modifier
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -245,8 +234,13 @@ internal fun IOS27InteractiveDynamicIsland(
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
-                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = WippixSprings.bouncyPop())) togetherWith
-                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.96f))
+                    (fadeIn(tween(150)) + scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.74f,
+                            stiffness = 460f
+                        )
+                    )) togetherWith (fadeOut(tween(105)) + scaleOut(targetScale = 0.95f))
                 },
                 label = "island-content"
             ) { activeMode ->

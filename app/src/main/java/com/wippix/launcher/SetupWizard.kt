@@ -101,7 +101,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
@@ -198,8 +198,8 @@ internal fun SetupWizardOverlay(
 
     val isBootStage = step == 0
     val isWelcomeStage = step == 1
-    val isHelloFinale = step == 9
-    val isDarkStep = themeChoice == "Dark" && step in 2..8
+    val isHelloFinale = step == 10
+    val isDarkStep = themeChoice == "Dark" && step in 2..9
     val bgBrush = when {
         isBootStage -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
         isWelcomeStage -> Brush.verticalGradient(listOf(Color.White, Color(0xFFF7F8FC)))
@@ -213,7 +213,7 @@ internal fun SetupWizardOverlay(
     val secondaryText = if (isBootStage || isHelloFinale || isDarkStep) Color(0xB8FFFFFF) else Color(0xFF5B616E)
     val cardBg = if (isDarkStep) Color(0xFF1A1F2C) else Color.White
     val cardBorder = if (isDarkStep) Color(0x28FFFFFF) else Color(0x16000000)
-    val finaleWallpaper = if (wallpaperChoice == "Christmas Aurora") (christmasPreviewBitmap ?: wallpaper) else wallpaper
+    val finaleWallpaper = if (wallpaperChoice == "Winter Aurora" || wallpaperChoice == "Christmas Aurora") (christmasPreviewBitmap ?: wallpaper) else wallpaper
 
     Box(
         modifier = Modifier
@@ -221,7 +221,7 @@ internal fun SetupWizardOverlay(
             .background(bgBrush)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
     ) {
-        // Show the user's chosen wallpaper full-bleed behind the Step 8 Liquid Glass "hello" finale!
+        // Show the user's chosen wallpaper full-bleed behind the Liquid Glass "hello" finale!
         if (isHelloFinale && finaleWallpaper != null) {
             Image(
                 bitmap = finaleWallpaper,
@@ -241,7 +241,7 @@ internal fun SetupWizardOverlay(
                     )
             )
         }
-        if (christmasEnabled && christmasSnow && step >= 4) {
+        if (christmasEnabled && christmasSnow && step >= 5) {
             WippixChristmasSnowOverlay(enabled = true, flakeCount = 36)
         }
 
@@ -261,7 +261,7 @@ internal fun SetupWizardOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (step in 2..7) {
+                if (step in 2..8) {
                     Row(
                         Modifier
                             .clip(CircleShape)
@@ -278,9 +278,9 @@ internal fun SetupWizardOverlay(
                 } else {
                     Spacer(Modifier.width(1.dp))
                 }
-                if (step in 2..7) {
+                if (step in 2..8) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (i in 2..7) {
+                        for (i in 2..8) {
                             Box(
                                 Modifier
                                     .size(if (i == step) 7.dp else 5.dp)
@@ -513,7 +513,18 @@ internal fun SetupWizardOverlay(
                     }
 
                     3 -> {
-                        // Step 3: Optional Home Screen Layout & Folders Import
+                        // Step 3: Guided Android 13+ Restricted Settings Unlock + Required Permissions
+                        SetupPermissionsAndRestrictedStep(
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onContinue = { step = 4 }
+                        )
+                    }
+
+                    4 -> {
+                        // Step 4: Optional Home Screen Layout & Folders Import
                         SetupStepScaffold(
                             icon = Icons.Default.Apps,
                             iconTint = Color(0xFF5856D6),
@@ -524,7 +535,7 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Continue",
                             onCta = {
                                 WippixHaptics.tap(view)
-                                step = 4
+                                step = 5
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
@@ -559,8 +570,8 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    4 -> {
-                        // Step 4: New Year & Winter Edition Add-Ons
+                    5 -> {
+                        // Step 5: New Year & Winter Edition Add-Ons
                         SetupStepScaffold(
                             icon = Icons.Default.AcUnit,
                             iconTint = Color(0xFF38BDF8),
@@ -571,7 +582,7 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Continue",
                             onCta = {
                                 WippixHaptics.tap(view)
-                                step = 5
+                                step = 6
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
@@ -605,8 +616,8 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    5 -> {
-                        // Step 5: Appearance & Dynamic Island
+                    6 -> {
+                        // Step 6: Appearance & Dynamic Island
                         SetupStepScaffold(
                             icon = Icons.Default.Palette,
                             iconTint = Color(0xFF007AFF),
@@ -617,7 +628,7 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Continue",
                             onCta = {
                                 WippixHaptics.tap(view)
-                                step = 6
+                                step = 7
                             }
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -680,8 +691,8 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    6 -> {
-                        // Step 6: Wallpaper Choice
+                    7 -> {
+                        // Step 7: Wallpaper Choice
                         SetupStepScaffold(
                             icon = Icons.Default.Wallpaper,
                             iconTint = Color(0xFF5856D6),
@@ -692,14 +703,14 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Continue",
                             onCta = {
                                 WippixHaptics.tap(view)
-                                step = 7
+                                step = 8
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
                                 val options = listOf(
                                     Triple("Keep Current Wallpaper", "Use your existing Android wallpaper", Icons.Default.Smartphone),
                                     Triple("Choose Photo", "Pick any image from your gallery", Icons.Default.PhotoLibrary),
-                                    Triple("Christmas Aurora", "Festive midnight aurora & snowy pines", Icons.Default.AcUnit),
+                                    Triple("Winter Aurora", "Midnight aurora & snowy winter sky", Icons.Default.AcUnit),
                                     Triple("Wippix Pearl", "Built-in luminous glass backdrop", Icons.Default.AutoAwesome)
                                 )
                                 options.forEachIndexed { idx, (title, sub, icon) ->
@@ -711,7 +722,7 @@ internal fun SetupWizardOverlay(
                                                 WippixHaptics.tick(view)
                                                 wallpaperChoice = title
                                                 when (title) {
-                                                    "Christmas Aurora" -> applyChristmasWallpaper()
+                                                    "Winter Aurora" -> applyChristmasWallpaper()
                                                     "Wippix Pearl" -> onChooseBuiltinWallpaper()
                                                     "Choose Photo" -> onPickWallpaper()
                                                     "Keep Current Wallpaper" -> onKeepCurrentWallpaper()
@@ -736,8 +747,8 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    7 -> {
-                        // Step 7: Wippix Connect
+                    8 -> {
+                        // Step 8: Wippix Connect
                         SetupStepScaffold(
                             icon = Icons.Default.Computer,
                             iconTint = Color(0xFF34C759),
@@ -748,7 +759,7 @@ internal fun SetupWizardOverlay(
                             ctaLabel = "Finish Setup →",
                             onCta = {
                                 WippixHaptics.confirm(view)
-                                step = 8
+                                step = 9
                             }
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
@@ -771,17 +782,17 @@ internal fun SetupWizardOverlay(
                         }
                     }
 
-                    8 -> {
-                        // Step 8: Real Setup Optimization Progress Bar (pre-warms installed apps & caches!)
+                    9 -> {
+                        // Step 9: Real Setup Optimization Progress Bar (pre-warms installed apps & caches!)
                         SetupOptimizationStep(
                             primaryText = primaryText,
                             secondaryText = secondaryText,
-                            onOptimized = { step = 9 }
+                            onOptimized = { step = 10 }
                         )
                     }
 
                     else -> {
-                        // Step 9: User's Chosen Wallpaper + Real Liquid Glass "hello" Finale!
+                        // Step 10: User's Chosen Wallpaper + Real Liquid Glass "hello" Finale!
                         LiquidGlassHelloFinale(
                             version = version,
                             onEnter = { completeSetup() }

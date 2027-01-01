@@ -254,28 +254,28 @@ internal val IOS27LiquidGlassShaderSource = """
         // - Subtle left & right dark glass-thickness depth (#00000014)
         // - Crisp 0.5dp dark hairline outer contour so glass pops on both light & dark wallpapers
         float edgeDepth = max(-d, 0.0);
-        float meniscusWidth = clamp(minDim * 0.14, 5.0 * density, 10.5 * density);
+        float meniscusWidth = clamp(minDim * 0.22, 7.0 * density, 18.0 * density);
         float t = clamp(edgeDepth / meniscusWidth, 0.0, 1.0);
         float oneMinusT = 1.0 - t;
         float domeSlope = oneMinusT * oneMinusT * (3.0 - 2.0 * oneMinusT);
-        float tiltAngle = domeSlope * 0.72;
+        float tiltAngle = domeSlope * 1.08;
         float3 N = normalize(float3(normal2D * sin(tiltAngle), cos(tiltAngle)));
         float3 V = float3(0.0, 0.0, 1.0);
 
-        // Refined Apple iOS 27 Liquid Glass refraction: smooth curved-lip lens without harsh rainbow barcode streaks
-        float refStr = clamp(refractionStrength, 0.35, 1.65);
-        float iorBase = 1.38;
-        float disp = 0.011 * refStr;
+        // True 3D Snell's Law real-time Liquid Glass refraction with smooth optical lens dispersion
+        float refStr = clamp(refractionStrength, 0.35, 2.0);
+        float iorBase = 1.48;
+        float disp = 0.032 * refStr;
         float3 refrR = snellRefract(-V, N, 1.0 / (iorBase - disp));
         float3 refrG = snellRefract(-V, N, 1.0 / iorBase);
         float3 refrB = snellRefract(-V, N, 1.0 / (iorBase + disp));
 
-        float thicknessPx = (8.5 * density) * refStr;
-        float2 offR = (refrR.xy / max(abs(refrR.z), 0.45)) * thicknessPx;
-        float2 offG = (refrG.xy / max(abs(refrG.z), 0.45)) * thicknessPx;
-        float2 offB = (refrB.xy / max(abs(refrB.z), 0.45)) * thicknessPx;
+        float thicknessPx = (20.0 * density) * refStr;
+        float2 offR = (refrR.xy / max(abs(refrR.z), 0.30)) * thicknessPx;
+        float2 offG = (refrG.xy / max(abs(refrG.z), 0.30)) * thicknessPx;
+        float2 offB = (refrB.xy / max(abs(refrB.z), 0.30)) * thicknessPx;
 
-        float2 centerMag = -(centered / minDim) * (2.2 * density) * refStr;
+        float2 centerMag = -(centered / minDim) * (3.5 * density) * refStr;
         float2 screenCoord = origin + p;
         float2 posR = screenCoord + offR + centerMag;
         float2 posG = screenCoord + offG + centerMag;
@@ -292,9 +292,9 @@ internal val IOS27LiquidGlassShaderSource = """
             frostedBackdrop.eval(posB).b
         );
 
-        float effectiveFrost = clamp(frostAmount * (1.0 - domeSlope * 0.28) + domeSlope * 0.14, 0.0, 0.90);
+        float effectiveFrost = clamp(frostAmount * (1.0 - domeSlope * 0.72), 0.0, 0.88);
         half3 baseGlass = mix(sharpSpec, frostedSpec, effectiveFrost);
-        baseGlass = boostVibrancy(baseGlass, mix(1.12, 1.22, effectiveFrost));
+        baseGlass = boostVibrancy(baseGlass, mix(1.20, 1.32, effectiveFrost));
 
         half3 tint = half3(tintColor.x, tintColor.y, tintColor.z);
         float tintLuma = dot(float3(tint), float3(0.2126, 0.7152, 0.0722));
