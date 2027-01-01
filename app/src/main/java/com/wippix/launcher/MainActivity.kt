@@ -65,6 +65,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -2605,36 +2606,60 @@ private fun WippixLauncher(
                     onOrganizeHomeLayout = {
                         val dockSet = dockPackages.toSet()
                         val candidates = apps.filterNot { it.packageName in dockSet }
-                        val buckets = linkedMapOf<String, MutableList<String>>()
+                        // Prioritize everyday core apps neatly on Page 1 (Apple iOS style)
+                        val coreKeywords = listOf(
+                            "dialer", "phone", "contacts", "messaging", "mms", "camera",
+                            "gallery", "photos", "settings", "clock", "calendar", "calculator",
+                            "weather", "maps", "chrome", "browser", "store", "vending"
+                        )
+                        val coreApps = mutableListOf<LauncherApp>()
+                        val folderableApps = mutableListOf<LauncherApp>()
                         candidates.forEach { app ->
+                            val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
+                            if (coreKeywords.any { it in key } && coreApps.size < 12) {
+                                coreApps.add(app)
+                            } else {
+                                folderableApps.add(app)
+                            }
+                        }
+
+                        val buckets = linkedMapOf<String, MutableList<String>>()
+                        folderableApps.forEach { app ->
                             val key = (app.packageName + " " + app.label).lowercase(Locale.ROOT)
                             val cat = when {
                                 app.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
-                                    listOf("game", "minecraft", "roblox", "clash", "pubg", "steam").any { it in key } -> "Games"
+                                    listOf("game", "minecraft", "roblox", "clash", "pubg", "steam", "brawl").any { it in key } -> "Games"
                                 app.category == android.content.pm.ApplicationInfo.CATEGORY_SOCIAL ||
-                                    listOf("whatsapp", "telegram", "discord", "instagram", "tiktok", "snapchat", "messenger", "reddit", "facebook").any { it in key } -> "Social"
+                                    listOf("whatsapp", "telegram", "discord", "instagram", "tiktok", "snapchat", "messenger", "reddit", "facebook", "twitter", "threads").any { it in key } -> "Social"
                                 app.category == android.content.pm.ApplicationInfo.CATEGORY_AUDIO ||
                                     app.category == android.content.pm.ApplicationInfo.CATEGORY_VIDEO ||
-                                    listOf("youtube", "spotify", "music", "netflix", "twitch", "video").any { it in key } -> "Entertainment"
+                                    listOf("youtube", "spotify", "music", "netflix", "twitch", "video", "soundcloud", "disney").any { it in key } -> "Entertainment"
                                 app.category == android.content.pm.ApplicationInfo.CATEGORY_IMAGE ||
-                                    listOf("camera", "photos", "gallery", "editor", "paint").any { it in key } -> "Creativity"
+                                    listOf("camera", "photos", "gallery", "editor", "paint", "capcut", "lightroom", "canva").any { it in key } -> "Creativity"
                                 app.category == android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY ||
-                                    listOf("drive", "docs", "notes", "office", "notion", "bank", "wallet", "mail", "gmail").any { it in key } -> "Productivity"
-                                else -> null
+                                    listOf("drive", "docs", "notes", "office", "notion", "bank", "wallet", "mail", "gmail", "outlook", "calendar", "files").any { it in key } -> "Productivity"
+                                else -> "Utilities"
                             }
-                            if (cat != null) {
-                                buckets.getOrPut(cat) { mutableListOf() }.add(app.packageName)
-                            }
+                            buckets.getOrPut(cat) { mutableListOf() }.add(app.packageName)
                         }
+
                         val generatedFolders = buckets.entries
                             .filter { it.value.size >= 2 }
                             .map { (name, pkgs) ->
                                 HomeFolder(
                                     id = "setup-folder-${name.lowercase(Locale.ROOT)}",
                                     name = name,
-                                    packages = pkgs.take(9)
+                                    packages = pkgs.distinct().take(12)
                                 )
                             }
+                        val folderedPkgs = generatedFolders.flatMap { it.packages }.toSet()
+                        val remainingLoose = candidates
+                            .filterNot { it.packageName in folderedPkgs || coreApps.any { c -> c.packageName == it.packageName } }
+                            .sortedBy { it.label.lowercase(Locale.ROOT) }
+                        val orderedHome = (coreApps.map { it.packageName } + remainingLoose.map { it.packageName }).distinct()
+                        if (orderedHome.isNotEmpty()) {
+                            onAppOrderChanged(orderedHome)
+                        }
                         if (generatedFolders.isNotEmpty()) {
                             onHomeFoldersChanged(generatedFolders)
                         }
@@ -5788,16 +5813,19 @@ private fun IOSMiniWidget(
 }
 
 @Composable
-private fun IOSCircleButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val settingsDark = LocalWippixSettingsDark.current
+private fun IOSCircleButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
     LiquidGlassPanel(Modifier.size(39.dp).clickable(onClick = onClick), CircleShape) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = if (settingsDark) Color.White else Color(0xFF17181C),
-            modifier = Modifier.size(19.dp)
-        )
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(19.dp)
+            )
         }
     }
 }
@@ -7524,55 +7552,76 @@ private fun SettingsScreen(
                                 )
                             }
 
-                            // Discord Account & "Wippix Desktop" Server Role Card (iOS Profile Banner Style)
+                            // Discord Account & "Wippix Desktop" Server Role Card (1:1 Apple iOS Settings Profile Banner)
                             if (matchRow("discord account profile role wippix desktop sign in setup wizard")) {
                                 val discordState by DiscordAuthManager.state.collectAsState()
                                 LaunchedEffect(Unit) { DiscordAuthManager.loadCachedProfile(context) }
-                                LiquidGlassPanel(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(22.dp),
-                                    cornerRadiusDp = 22f
-                                ) {
+                                val avatarBitmap = remember(discordState.avatarFilePath) {
+                                    if (discordState.avatarFilePath.isNotBlank()) {
+                                        runCatching {
+                                            BitmapFactory.decodeFile(discordState.avatarFilePath)?.asImageBitmap()
+                                        }.getOrNull()
+                                    } else null
+                                }
+                                IOSSettingsGroup {
                                     Column(
-                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Row(
                                             Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                                         ) {
                                             Box(
                                                 Modifier
-                                                    .size(46.dp)
+                                                    .size(56.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color(0xFF5865F2)),
+                                                    .background(
+                                                        Brush.linearGradient(
+                                                            listOf(Color(0xFF5865F2), Color(0xFF7C8BFF))
+                                                        )
+                                                    )
+                                                    .border(1.dp, settingsDivider, CircleShape),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = if (discordState.isSignedIn && discordState.username.isNotBlank()) {
-                                                        (discordState.username.firstOrNull()?.uppercase() ?: "D")
-                                                    } else "D",
-                                                    color = Color.White,
-                                                    fontSize = 19.sp,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                )
+                                                if (avatarBitmap != null) {
+                                                    Image(
+                                                        bitmap = avatarBitmap,
+                                                        contentDescription = "Discord Avatar",
+                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = if (discordState.isSignedIn && discordState.username.isNotBlank()) {
+                                                            (discordState.displayName.firstOrNull()?.uppercase()
+                                                                ?: discordState.username.firstOrNull()?.uppercase() ?: "D")
+                                                        } else "D",
+                                                        color = Color.White,
+                                                        fontSize = 22.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
                                             }
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text(
                                                     text = if (discordState.isSignedIn) discordState.displayName else "Sign in with Discord",
                                                     color = settingsPrimary,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Bold
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = (-0.2).sp
                                                 )
                                                 Text(
                                                     text = if (discordState.isSignedIn) {
-                                                        "@${discordState.username} · Wippix Desktop"
+                                                        "@${discordState.username} · ${discordState.roleName}"
                                                     } else {
-                                                        "Connect to show your Wippix Desktop role"
+                                                        "Discord Account, Wippix Desktop & Roles"
                                                     },
                                                     color = settingsSecondary,
-                                                    fontSize = 12.sp
+                                                    fontSize = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
@@ -7582,9 +7631,9 @@ private fun SettingsScreen(
                                             Row(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(roleColor.copy(alpha = 0.16f))
-                                                    .border(1.dp, roleColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(roleColor.copy(alpha = if (settingsDark) 0.18f else 0.11f))
+                                                    .border(1.dp, roleColor.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
                                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -7593,30 +7642,30 @@ private fun SettingsScreen(
                                                     Text(
                                                         "WIPPIX DESKTOP ROLE",
                                                         color = settingsSecondary,
-                                                        fontSize = 9.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        letterSpacing = 1.sp
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        letterSpacing = 0.8.sp
                                                     )
                                                     Text(
                                                         discordState.roleName,
                                                         color = settingsPrimary,
                                                         fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.SemiBold
                                                     )
                                                 }
-                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                     Text(
                                                         "Refresh",
-                                                        color = Color(0xFF0A84FF),
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color(0xFF007AFF),
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
                                                         modifier = Modifier.clickable { DiscordAuthManager.refreshRole(context) }
                                                     )
                                                     Text(
                                                         "Sign Out",
-                                                        color = Color(0xFFFF453A),
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color(0xFFFF3B30),
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
                                                         modifier = Modifier.clickable { DiscordAuthManager.signOut(context) }
                                                     )
                                                 }
@@ -7625,8 +7674,8 @@ private fun SettingsScreen(
                                             Box(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(Color(0xFF5865F2))
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color(0xFF007AFF))
                                                     .clickable { DiscordAuthManager.startSignIn(context) }
                                                     .padding(vertical = 11.dp),
                                                 contentAlignment = Alignment.Center
@@ -7634,8 +7683,8 @@ private fun SettingsScreen(
                                                 Text(
                                                     if (discordState.isLoading) "Connecting..." else "Sign in with Discord",
                                                     color = Color.White,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.SemiBold
                                                 )
                                             }
                                         }
@@ -7643,12 +7692,12 @@ private fun SettingsScreen(
                                         if (discordState.statusMessage.isNotBlank()) {
                                             Text(
                                                 discordState.statusMessage,
-                                                color = if (discordState.isError) Color(0xFFFF6961) else Color(0xFF34C759),
-                                                fontSize = 11.sp
+                                                color = if (discordState.isError) Color(0xFFFF3B30) else Color(0xFF34C759),
+                                                fontSize = 12.sp
                                             )
                                         }
 
-                                        Box(Modifier.fillMaxWidth().height(1.dp).background(settingsDivider))
+                                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(settingsDivider))
 
                                         Row(
                                             Modifier
@@ -7660,9 +7709,9 @@ private fun SettingsScreen(
                                         ) {
                                             Text(
                                                 "Run Fullscreen Setup Wizard",
-                                                color = Color(0xFF0A84FF),
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold
+                                                color = Color(0xFF007AFF),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium
                                             )
                                             Icon(
                                                 Icons.Default.ChevronRight,
@@ -7786,7 +7835,7 @@ private fun SettingsScreen(
                                     IOS27NavRow(
                                         icon = Icons.Default.AcUnit,
                                         iconBg = Color(0xFF38BDF8),
-                                        title = "Christmas Edition",
+                                        title = "New Year & Winter",
                                         value = if (settingsPrefs.getBoolean(WippixChristmasPrefs.KEY_ENABLED, true)) "On" else "Off",
                                         showDivider = true
                                     ) { subPage = "christmas" }
@@ -8120,20 +8169,20 @@ private fun SettingsScreen(
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            IOS27SubHeader("Christmas Edition") { subPage = null }
+                            IOS27SubHeader("New Year & Winter") { subPage = null }
                             IOS27HeroCard(
                                 Icons.Default.AcUnit,
                                 Color(0xFF38BDF8),
-                                "Christmas Edition · ${christmasCountdownLabel()}",
-                                "Customize winter snowfall, frosted holiday glow lights, and the Christmas Aurora wallpaper."
+                                "New Year & Winter · 2027",
+                                "Customize winter snowfall, frosted New Year sparkle lights, and the Winter Aurora wallpaper."
                             )
                             IOSSettingsGroup {
                                 listOf(
-                                    Triple("Christmas Mode", "Enable festive holiday add-ons across Wippix", xmasEnabled to { v: Boolean ->
+                                    Triple("New Year & Winter Mode", "Enable seasonal winter add-ons across Wippix", xmasEnabled to { v: Boolean ->
                                         xmasEnabled = v
                                         settingsPrefs.edit().putBoolean(WippixChristmasPrefs.KEY_ENABLED, v).apply()
                                     }),
-                                    Triple("Falling Snowfall", "Silky 60fps snowflakes on Home & Lock Screen", xmasSnow to { v: Boolean ->
+                                    Triple("Falling Winter Snow", "Silky 60fps snowflakes on Home & Lock Screen", xmasSnow to { v: Boolean ->
                                         xmasSnow = v
                                         if (v) xmasEnabled = true
                                         settingsPrefs.edit()
@@ -8141,7 +8190,7 @@ private fun SettingsScreen(
                                             .putBoolean(WippixChristmasPrefs.KEY_SNOW, v)
                                             .apply()
                                     }),
-                                    Triple("Holiday Glow Lights", "Subtle frosted bokeh lights along the top edge", xmasLights to { v: Boolean ->
+                                    Triple("New Year Sparkle Lights", "Subtle frosted aurora bokeh along the top edge", xmasLights to { v: Boolean ->
                                         xmasLights = v
                                         if (v) xmasEnabled = true
                                         settingsPrefs.edit()
@@ -8174,8 +8223,8 @@ private fun SettingsScreen(
                                 IOS27NavRow(
                                     icon = Icons.Default.AutoAwesome,
                                     iconBg = Color(0xFF0EA5E9),
-                                    title = "Apply Christmas Aurora Wallpaper",
-                                    value = "Winter 2026",
+                                    title = "Apply Winter Aurora Wallpaper",
+                                    value = "Winter 2027",
                                     showDivider = true
                                 ) {
                                     xmasScope.launch {
@@ -9325,9 +9374,26 @@ private fun NotificationCentreScreen(
             )
             return@Box
         }
-        if (switcherMode) {
-            // Classic Apple iOS Lock Screen Long-Press Carousel Switcher UI!
-            // Starts with ONLY 1 main Lock Screen; user can add more or delete extra faces.
+        val previewCity = remember(now) { lockPrefs.getString("weather_location", "").orEmpty() }
+        val previewTemp = remember(now) { lockPrefs.getInt("weather_temp", 0) }
+        val previewCond = remember(now) { lockPrefs.getString("weather_condition", "Clear").orEmpty().ifBlank { "Clear" } }
+        val previewUnreadCount = if (groups.isEmpty()) 0 else groups.sumOf { it.second.size }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = switcherMode,
+            enter = fadeIn(tween(240)) + scaleIn(
+                initialScale = 1.16f,
+                animationSpec = WippixSprings.sheet()
+            ),
+            exit = fadeOut(tween(190)) + scaleOut(
+                targetScale = 1.12f,
+                animationSpec = tween(190)
+            ),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(30f)
+        ) {
+            // Classic Apple iOS Lock Screen Long-Press Carousel Switcher UI with smooth zoom-out animation!
             val switcherPagerState = androidx.compose.foundation.pager.rememberPagerState(
                 initialPage = activePreset.coerceIn(0, savedFaces.size),
                 pageCount = { savedFaces.size + 1 } // +1 for Apple's "+ Add New" card at the end
@@ -9335,7 +9401,7 @@ private fun NotificationCentreScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0x68050810))
+                    .background(Color(0xD4060A14))
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
@@ -9346,7 +9412,6 @@ private fun NotificationCentreScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Spacer(Modifier.height(22.dp))
-                    // Top label matching iOS switcher
                     val pageIdx = switcherPagerState.currentPage
                     Text(
                         if (pageIdx < savedFaces.size) savedFaces[pageIdx].name.uppercase(Locale.US)
@@ -9413,19 +9478,21 @@ private fun NotificationCentreScreen(
                                 Column(
                                     Modifier
                                         .fillMaxSize()
-                                        .padding(horizontal = 18.dp, vertical = 22.dp),
+                                        .padding(horizontal = 14.dp, vertical = 22.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        shortDate,
-                                        color = Color(0xF0FFFFFF),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        if (previewCity.isNotBlank()) "$shortDate · $previewCity" else shortDate,
+                                        color = Color(0xF5FFFFFF),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     IOS27LiquidGlassClock(
                                         timeText = timeLine,
-                                        stretchY = face.clockHeight.coerceIn(1.0f, 1.65f),
+                                        stretchY = (face.clockHeight * 0.78f).coerceIn(1.0f, 2.20f),
                                         widthScale = face.clockWidth,
                                         weightFraction = face.clockWeight,
                                         fontStyle = face.clockStyle,
@@ -9434,23 +9501,30 @@ private fun NotificationCentreScreen(
                                         isGlass = face.clockGlass,
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    Spacer(Modifier.weight(1f))
-                                    // Mini 3-widget preview row tucked cleanly at bottom of card
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceEvenly,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Spacer(Modifier.height(8.dp))
+                                    // Accurate 1:1 preview of the user's real under-clock Lock Screen widgets
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                scaleX = 0.84f
+                                                scaleY = 0.84f
+                                            }
                                     ) {
-                                        Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.WbSunny, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                        }
-                                        Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
-                                            Text("$batteryPct%", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Notifications, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                        }
+                                        LockScreenWidgetRow(
+                                            widgetIds = face.lockWidgets,
+                                            isGlass = face.clockGlass,
+                                            lockCity = previewCity,
+                                            lockTemp = previewTemp,
+                                            lockCond = previewCond,
+                                            batteryPct = batteryPct,
+                                            isChargingNow = isChargingNow,
+                                            unreadCount = previewUnreadCount,
+                                            now = now,
+                                            editable = false
+                                        )
                                     }
+                                    Spacer(Modifier.weight(1f))
                                     // Apple Focus pill inside bottom of Lock Screen card!
                                     Box(
                                         Modifier
@@ -9622,7 +9696,6 @@ private fun NotificationCentreScreen(
                     }
                 }
             }
-            return@Box
         }
         // Precompute 3-Layer Foreground Subject Cutout off the main thread (120Hz zero-jank!)
         var lockDepthResult by remember {

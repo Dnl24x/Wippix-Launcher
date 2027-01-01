@@ -560,12 +560,12 @@ internal fun SetupWizardOverlay(
                     }
 
                     4 -> {
-                        // Step 4: Christmas Edition Add-Ons
+                        // Step 4: New Year & Winter Edition Add-Ons
                         SetupStepScaffold(
                             icon = Icons.Default.AcUnit,
                             iconTint = Color(0xFF38BDF8),
-                            title = "Christmas Edition",
-                            subtitle = "Bring winter magic to Wippix Launcher. Turn these on or off anytime in Settings.",
+                            title = "New Year & Winter",
+                            subtitle = "Celebrate 2027 with winter snowfall and New Year sparkle effects. Toggle anytime in Settings.",
                             primaryText = primaryText,
                             secondaryText = secondaryText,
                             ctaLabel = "Continue",
@@ -576,8 +576,8 @@ internal fun SetupWizardOverlay(
                         ) {
                             AppleSetupCard(cardBg, cardBorder) {
                                 AppleSetupToggleRow(
-                                    title = "Christmas Mode",
-                                    subtitle = "Festive Santa hat logo & winter experience",
+                                    title = "New Year & Winter Mode",
+                                    subtitle = "Winter theme badge & seasonal experience",
                                     checked = christmasEnabled,
                                     primaryText = primaryText,
                                     secondaryText = secondaryText,
@@ -585,8 +585,8 @@ internal fun SetupWizardOverlay(
                                 )
                                 AppleSetupDivider(cardBorder)
                                 AppleSetupToggleRow(
-                                    title = "Falling Snowfall",
-                                    subtitle = "Smooth 60fps snow on Home & Lock Screen",
+                                    title = "Falling Winter Snow",
+                                    subtitle = "Silky 60fps snowfall on Home & Lock Screen",
                                     checked = christmasSnow,
                                     primaryText = primaryText,
                                     secondaryText = secondaryText,
@@ -594,8 +594,8 @@ internal fun SetupWizardOverlay(
                                 )
                                 AppleSetupDivider(cardBorder)
                                 AppleSetupToggleRow(
-                                    title = "Holiday Glow Lights",
-                                    subtitle = "Subtle frosted bokeh lights along top edge",
+                                    title = "New Year Sparkle Lights",
+                                    subtitle = "Subtle frosted aurora bokeh along top edge",
                                     checked = christmasLights,
                                     primaryText = primaryText,
                                     secondaryText = secondaryText,
@@ -1008,64 +1008,81 @@ private fun LiquidGlassHelloFinale(
             verticalArrangement = Arrangement.Center
         ) {
             Spacer(Modifier.weight(1f))
-            LiquidGlassPanel(
-                modifier = Modifier
+            // Pure 1:1 Apple Liquid Glass cursive "hello" — NO ugly box behind it, the lettering itself IS Liquid Glass!
+            Box(
+                Modifier
                     .fillMaxWidth()
-                    .height(168.dp),
-                shape = RoundedCornerShape(36.dp),
-                dockStyle = true,
-                cornerRadiusDp = 36f,
-                frostStrength = 0.24f,
-                refractionStrength = 1.12f
+                    .height(176.dp)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val p = drawProgress.value.coerceIn(0f, 1f)
-                        if (p <= 0.001f) return@Canvas
-                        segmentPath.reset()
-                        helloMeasure.getSegment(0f, helloMeasure.length * p, segmentPath, true)
+                Canvas(Modifier.fillMaxSize()) {
+                    val p = drawProgress.value.coerceIn(0f, 1f)
+                    if (p <= 0.001f) return@Canvas
+                    segmentPath.reset()
+                    helloMeasure.getSegment(0f, helloMeasure.length * p, segmentPath, true)
 
-                        // Uniform aspect-ratio fit inside the glass capsule (never squished!)
-                        val scale = minOf(size.width / 520f, size.height / 172f)
-                        val offsetX = (size.width - 520f * scale) * 0.5f
-                        val offsetY = (size.height - 172f * scale) * 0.5f
-                        fitMatrix.reset()
-                        fitMatrix.setScale(scale, scale)
-                        fitMatrix.postTranslate(offsetX, offsetY)
-                        scaledPath.reset()
-                        segmentPath.transform(fitMatrix, scaledPath)
-                        val composePath = scaledPath.asComposePath()
+                    // Uniform aspect-ratio fit directly over the full-bleed wallpaper
+                    val scale = minOf(size.width / 520f, size.height / 172f)
+                    val offsetX = (size.width - 520f * scale) * 0.5f
+                    val offsetY = (size.height - 172f * scale) * 0.5f
+                    fitMatrix.reset()
+                    fitMatrix.setScale(scale, scale)
+                    fitMatrix.postTranslate(offsetX, offsetY)
+                    scaledPath.reset()
+                    segmentPath.transform(fitMatrix, scaledPath)
 
-                        // Soft luminous Liquid Glass cyan aura
-                        drawPath(
-                            path = composePath,
-                            brush = Brush.horizontalGradient(
-                                listOf(Color(0x667DD3FC), Color(0x99FFFFFF), Color(0x66A5B4FC))
-                            ),
-                            style = Stroke(
-                                width = (13f * scale).coerceIn(7f, 16f),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
-                        )
-                        // Crisp crystal white calligraphic core stroke
-                        drawPath(
-                            path = composePath,
-                            brush = Brush.verticalGradient(
-                                listOf(Color.White, Color(0xFFE8F6FF), Color(0xE6FFFFFF))
-                            ),
-                            style = Stroke(
-                                width = (6.2f * scale).coerceIn(3.5f, 8.5f),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
-                        )
+                    val shadowMatrix = android.graphics.Matrix(fitMatrix).apply {
+                        postTranslate(0f, (5.5f * scale).coerceIn(3f, 8f))
                     }
+                    val shadowAndroidPath = android.graphics.Path()
+                    segmentPath.transform(shadowMatrix, shadowAndroidPath)
+
+                    val composePath = scaledPath.asComposePath()
+                    val composeShadowPath = shadowAndroidPath.asComposePath()
+
+                    // 1. Soft diffused drop shadow lifting the Liquid Glass lettering off any wallpaper
+                    drawPath(
+                        path = composeShadowPath,
+                        color = Color(0x42000000),
+                        style = Stroke(
+                            width = (17f * scale).coerceIn(10f, 22f),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                    // 2. Sculpted translucent Liquid Glass body (wallpaper refracts softly through the stroke!)
+                    drawPath(
+                        path = composePath,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color(0x9EFFFFFF),
+                                Color(0x4CD8F1FF),
+                                Color(0x78FFFFFF)
+                            )
+                        ),
+                        style = Stroke(
+                            width = (14.5f * scale).coerceIn(8.5f, 18.5f),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                    // 3. Crisp specular glass rim shimmer along top/diagonal edge
+                    drawPath(
+                        path = composePath,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                Color(0xE6FFFFFF),
+                                Color(0xB8E0F4FF),
+                                Color(0xF5FFFFFF)
+                            )
+                        ),
+                        style = Stroke(
+                            width = (6.2f * scale).coerceIn(3.6f, 8.2f),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
                 }
             }
             Spacer(Modifier.height(16.dp))

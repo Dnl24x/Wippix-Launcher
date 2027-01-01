@@ -27,6 +27,7 @@ internal data class DiscordAuthState(
     val displayName: String = "",
     val roleName: String = "Member",
     val roleColorArgb: Long = 0xFF5865F2,
+    val avatarFilePath: String = "",
     val statusMessage: String = "",
     val isError: Boolean = false
 )
@@ -60,13 +61,29 @@ internal object DiscordAuthManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val signedIn = prefs.getBoolean("signed_in", false)
         if (signedIn) {
+            val savedPath = prefs.getString("avatar_path", "") ?: ""
+            val validAvatarPath = if (savedPath.isNotBlank() && java.io.File(savedPath).exists()) savedPath else ""
             _state.value = DiscordAuthState(
                 isSignedIn = true,
                 username = prefs.getString("username", "") ?: "",
                 displayName = prefs.getString("display_name", "Wippix Member") ?: "Wippix Member",
                 roleName = prefs.getString("role_name", "Member") ?: "Member",
-                roleColorArgb = prefs.getLong("role_color", 0xFF5865F2)
+                roleColorArgb = prefs.getLong("role_color", 0xFF5865F2),
+                avatarFilePath = validAvatarPath
             )
+            // Backfill avatar automatically for existing signed-in users who upgraded
+            val token = prefs.getString("access_token", null)
+            if (validAvatarPath.isBlank() && !token.isNullOrBlank()) {
+                val appCtx = context.applicationContext
+                scope.launch {
+                    val fetched = fetchAndCacheAvatar(appCtx, JSONObject(), token)
+                    if (fetched.isNotBlank()) {
+                        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().putString("avatar_path", fetched).apply()
+                        _state.value = _state.value.copy(avatarFilePath = fetched)
+                    }
+                }
+            }
         }
     }
 
@@ -176,6 +193,7 @@ internal object DiscordAuthManager {
 
     fun signOut(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        runCatching { java.io.File(context.filesDir, "discord_avatar.png").delete() }
         _state.value = DiscordAuthState()
     }
 
@@ -220,6 +238,7 @@ internal object DiscordAuthManager {
         val roleName = json.optString("role_name", "Not in Wippix Desktop")
         val roleColorInt = json.optInt("role_color", 0x5865F2)
         val roleColorArgb = 0xFF000000L or (roleColorInt.toLong() and 0x00FFFFFFL)
+        val avatarPath = fetchAndCacheAvatar(context, json, accessToken)
 
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean("signed_in", true)
@@ -229,6 +248,7 @@ internal object DiscordAuthManager {
             .putLong("role_color", roleColorArgb)
             .apply {
                 if (accessToken.isNotBlank()) putString("access_token", accessToken)
+                if (avatarPath.isNotBlank()) putString("avatar_path", avatarPath)
             }
             .apply()
 
@@ -239,9 +259,68 @@ internal object DiscordAuthManager {
             displayName = displayName,
             roleName = roleName,
             roleColorArgb = roleColorArgb,
+            avatarFilePath = avatarPath,
             statusMessage = "Connected to Wippix Desktop!",
             isError = false
         )
+    }
+
+    private fun fetchAndCacheAvatar(context: Context, json: JSONObject, accessToken: String): String {
+        return runCatching {
+            var avatarUrl = json.optString("avatar_url", "")
+            var userId = json.optString("user_id", json.optString("id", ""))
+            var avatarHash = json.optString("avatar", "")
+
+            if (avatarUrl.isBlank() && (userId.isBlank() || avatarHash.isBlank()) && accessToken.isNotBlank()) {
+                val meConn = (URL("https://discord.com/api/v10/users/@me").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "Wippix-Launcher/0.9")
+                }
+                try {
+                    if (meConn.responseCode in 200..299) {
+                        val meText = meConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val meJson = JSONObject(meText)
+                        userId = meJson.optString("id", userId)
+                        avatarHash = meJson.optString("avatar", avatarHash)
+                    }
+                } finally {
+                    meConn.disconnect()
+                }
+            }
+
+            if (avatarUrl.isBlank() && userId.isNotBlank()) {
+                avatarUrl = if (avatarHash.isNotBlank() && avatarHash != "null") {
+                    val ext = if (avatarHash.startsWith("a_")) "png" else "png"
+                    "https://cdn.discordapp.com/avatars/$userId/$avatarHash.$ext?size=256"
+                } else {
+                    val idx = runCatching { ((userId.toLong() ushr 22) % 6L).toInt() }.getOrDefault(0)
+                    "https://cdn.discordapp.com/embed/avatars/$idx.png"
+                }
+            }
+            if (avatarUrl.isBlank()) return@runCatching ""
+
+            val imgConn = (URL(avatarUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Wippix-Launcher/0.9")
+            }
+            try {
+                if (imgConn.responseCode !in 200..299) return@runCatching ""
+                val outFile = java.io.File(context.filesDir, "discord_avatar.png")
+                imgConn.inputStream.use { input ->
+                    outFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (outFile.exists() && outFile.length() > 100L) outFile.absolutePath else ""
+            } finally {
+                imgConn.disconnect()
+            }
+        }.getOrDefault("")
     }
 
     private fun postJson(urlString: String, body: JSONObject): JSONObject {

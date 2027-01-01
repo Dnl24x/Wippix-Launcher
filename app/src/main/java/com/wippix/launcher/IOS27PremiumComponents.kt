@@ -158,9 +158,10 @@ internal object WippixCrashGuard {
 
 /**
  * Builds a 1:1 Apple iOS 26/27 uniform-stroke glyph outline for a single digit (0-9).
- * Each sub-stroke is outlined via Paint.getFillPath() and merged with real two-path Path.Op.UNION,
- * guaranteeing 100% identical horizontal & vertical stroke thickness at ANY stretch (1.0x..2.85x),
- * crisp Apple flat terminals (zero round sausage ends), and ZERO internal lines in Glass mode!
+ * - Closed bowls (0, 6, 8, 9) explicitly carve their inner holes with Path.Op.DIFFERENCE so
+ *   circles inside 0/6/8/9 NEVER fill in.
+ * - Multi-segment digits (1, 2, 3, 4, 5, 7) merge individual smooth segments via Path.Op.UNION
+ *   so Paint.getFillPath() NEVER leaves overlapping corner boxes in Glass mode!
  */
 private fun buildAppleUnifiedDigitOutline(
     digit: Char,
@@ -171,45 +172,59 @@ private fun buildAppleUnifiedDigitOutline(
     strokePaint: Paint,
     serif: Boolean
 ): Path {
+    val sw = strokePaint.strokeWidth
+    val halfSw = sw * 0.5f
     val w = (r - l).coerceAtLeast(1f)
     val h = (b - t).coerceAtLeast(1f)
     val rad = (w * 0.47f).coerceAtMost(h * 0.22f)
 
     fun strokeToFill(p: Path): Path = Path().apply { strokePaint.getFillPath(p, this) }
-    fun unionAll(vararg parts: Path): Path {
-        var acc = strokeToFill(parts[0])
-        for (i in 1 until parts.size) {
-            val next = strokeToFill(parts[i])
+    fun unionPaths(vararg shapes: Path): Path {
+        var acc = Path(shapes[0])
+        for (i in 1 until shapes.size) {
             val merged = Path()
-            merged.op(acc, next, Path.Op.UNION)
+            merged.op(acc, shapes[i], Path.Op.UNION)
             acc = merged
         }
         return acc
     }
+    fun hollowRing(rl: Float, rt: Float, rr: Float, rb: Float, rRad: Float): Path {
+        val outer = Path().apply {
+            addRoundRect(RectF(rl - halfSw, rt - halfSw, rr + halfSw, rb + halfSw), rRad + halfSw, rRad + halfSw, Path.Direction.CW)
+        }
+        val innerL = rl + halfSw
+        val innerT = rt + halfSw
+        val innerR = rr - halfSw
+        val innerB = rb - halfSw
+        if (innerR <= innerL + 2f || innerB <= innerT + 2f) return outer
+        val innerRad = (rRad - halfSw).coerceAtLeast(2f)
+        val hole = Path().apply {
+            addRoundRect(RectF(innerL, innerT, innerR, innerB), innerRad, innerRad, Path.Direction.CW)
+        }
+        return Path().apply { op(outer, hole, Path.Op.DIFFERENCE) }
+    }
+    fun unionStrokes(vararg strokes: Path): Path = unionPaths(*strokes.map { strokeToFill(it) }.toTypedArray())
 
     return when (digit) {
-        '0' -> unionAll(Path().apply { addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW) })
+        '0' -> hollowRing(l, t, r, b, rad)
         '1' -> {
             val stemX = l + w * 0.60f
-            val main = Path().apply {
-                moveTo(l + w * 0.14f, t + h * 0.11f)
-                lineTo(stemX, t)
-                lineTo(stemX, b)
-            }
+            val stem = Path().apply { moveTo(stemX, t); lineTo(stemX, b) }
+            val flag = Path().apply { moveTo(l + w * 0.14f, t + h * 0.11f); lineTo(stemX, t) }
             if (serif) {
                 val base = Path().apply { moveTo(l + w * 0.16f, b); lineTo(r - w * 0.04f, b) }
-                unionAll(main, base)
-            } else unionAll(main)
+                unionStrokes(stem, flag, base)
+            } else unionStrokes(stem, flag)
         }
         '2' -> {
             val topArcH = (rad * 2.0f).coerceAtMost(h * 0.38f)
-            val p = Path().apply {
+            val arch = Path().apply {
                 moveTo(l, t + topArcH * 0.50f)
                 arcTo(RectF(l, t, r, t + topArcH), 180f, 180f, false)
                 cubicTo(r, t + topArcH * 0.90f, l + w * 0.04f, b - h * 0.16f, l, b)
-                lineTo(r, b)
             }
-            unionAll(p)
+            val base = Path().apply { moveTo(l, b); lineTo(r, b) }
+            unionStrokes(arch, base)
         }
         '3' -> {
             val waistY = t + h * 0.48f
@@ -228,67 +243,80 @@ private fun buildAppleUnifiedDigitOutline(
                 lineTo(r, b - arcR)
                 arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
             }
-            unionAll(topPart, botPart)
+            unionStrokes(topPart, botPart)
         }
         '4' -> {
             val stemX = l + w * 0.74f
             val barY = t + h * 0.69f
-            val diag = Path().apply { moveTo(stemX, t); lineTo(l, barY); lineTo(r, barY) }
+            val diag = Path().apply { moveTo(stemX, t); lineTo(l, barY) }
+            val bar = Path().apply { moveTo(l, barY); lineTo(r, barY) }
             val stem = Path().apply { moveTo(stemX, t); lineTo(stemX, b) }
-            unionAll(diag, stem)
+            unionStrokes(diag, bar, stem)
         }
         '5' -> {
             val midY = t + h * 0.43f
             val arcR = (w * 0.47f).coerceAtMost((b - midY) * 0.42f)
-            val p = Path().apply {
-                moveTo(r - w * 0.02f, t)
-                lineTo(l + w * 0.04f, t)
-                lineTo(l + w * 0.02f, midY + arcR * 0.35f)
+            val topBar = Path().apply { moveTo(r - w * 0.02f, t); lineTo(l + w * 0.04f, t) }
+            val leftStem = Path().apply { moveTo(l + w * 0.04f, t); lineTo(l + w * 0.02f, midY + arcR * 0.35f) }
+            val bowl = Path().apply {
+                moveTo(l + w * 0.02f, midY + arcR * 0.35f)
                 arcTo(RectF(l, midY, r, midY + arcR * 2f), 205f, 155f, false)
                 lineTo(r, b - arcR)
                 arcTo(RectF(l, b - arcR * 2f, r, b), 0f, 175f, false)
             }
-            unionAll(p)
+            unionStrokes(topBar, leftStem, bowl)
         }
         '6' -> {
             val botTop = t + h * 0.43f
             val botRad = (w * 0.47f).coerceAtMost((b - botTop) * 0.44f)
-            val loop = Path().apply { addRoundRect(RectF(l, botTop, r, b), botRad, botRad, Path.Direction.CW) }
-            val stem = Path().apply {
+            val ring = hollowRing(l, botTop, r, b, botRad)
+            val stem = strokeToFill(Path().apply {
                 moveTo(l, botTop + botRad)
                 lineTo(l, t + rad)
                 arcTo(RectF(l, t, r, t + rad * 2f), 180f, 152f, false)
-            }
-            unionAll(loop, stem)
+            })
+            val merged = unionPaths(ring, stem)
+            // Guarantee inner bowl stays 100% hollow
+            val innerL = l + halfSw; val innerT = botTop + halfSw; val innerR = r - halfSw; val innerB = b - halfSw
+            if (innerR > innerL + 2f && innerB > innerT + 2f) {
+                val hole = Path().apply { addRoundRect(RectF(innerL, innerT, innerR, innerB), (botRad - halfSw).coerceAtLeast(2f), (botRad - halfSw).coerceAtLeast(2f), Path.Direction.CW) }
+                Path().apply { op(merged, hole, Path.Op.DIFFERENCE) }
+            } else merged
         }
         '7' -> {
-            val p = Path().apply {
-                moveTo(l, t)
-                lineTo(r, t)
+            val topBar = Path().apply { moveTo(l, t); lineTo(r, t) }
+            val leg = Path().apply {
+                moveTo(r, t)
                 cubicTo(r - w * 0.04f, t + h * 0.22f, l + w * 0.42f, t + h * 0.58f, l + w * 0.26f, b)
             }
-            unionAll(p)
+            unionStrokes(topBar, leg)
         }
         '8' -> {
             val splitY = t + h * 0.47f
             val topRad = (w * 0.45f).coerceAtMost((splitY - t) * 0.45f)
             val botRad = (w * 0.47f).coerceAtMost((b - splitY) * 0.45f)
-            val topLoop = Path().apply { addRoundRect(RectF(l + w * 0.03f, t, r - w * 0.03f, splitY), topRad, topRad, Path.Direction.CW) }
-            val botLoop = Path().apply { addRoundRect(RectF(l, splitY, r, b), botRad, botRad, Path.Direction.CW) }
-            unionAll(topLoop, botLoop)
+            val topRing = hollowRing(l + w * 0.03f, t, r - w * 0.03f, splitY, topRad)
+            val botRing = hollowRing(l, splitY, r, b, botRad)
+            unionPaths(topRing, botRing)
         }
         '9' -> {
             val topBot = t + h * 0.56f
             val topRad = (w * 0.47f).coerceAtMost((topBot - t) * 0.44f)
-            val loop = Path().apply { addRoundRect(RectF(l, t, r, topBot), topRad, topRad, Path.Direction.CW) }
-            val stem = Path().apply {
+            val ring = hollowRing(l, t, r, topBot, topRad)
+            val stem = strokeToFill(Path().apply {
                 moveTo(r, topBot - topRad)
                 lineTo(r, b - rad)
                 arcTo(RectF(l, b - rad * 2f, r, b), 0f, 155f, false)
-            }
-            unionAll(loop, stem)
+            })
+            val merged = unionPaths(ring, stem)
+            // Guarantee inner bowl stays 100% hollow
+            val innerL = l + halfSw; val innerT = t + halfSw; val innerR = r - halfSw; val innerB = topBot - halfSw
+            if (innerR > innerL + 2f && innerB > innerT + 2f) {
+                val hole = Path().apply { addRoundRect(RectF(innerL, innerT, innerR, innerB), (topRad - halfSw).coerceAtLeast(2f), (topRad - halfSw).coerceAtLeast(2f), Path.Direction.CW) }
+                Path().apply { op(merged, hole, Path.Op.DIFFERENCE) }
+            } else merged
         }
-        else -> unionAll(Path().apply { addRoundRect(RectF(l, t, r, b), rad, rad, Path.Direction.CW) })
+        else -> hollowRing(l, t, r, b, rad)
     }
 }
 
@@ -411,7 +439,7 @@ internal fun IOS27LiquidGlassClock(
                 }
                 nc.drawPath(fullPath, shadowPaint)
 
-                // 2. Authentic Apple iOS 27 translucent crystal interior (clean TrueType contour, wallpaper shines through!)
+                // 2. Authentic Apple iOS 27 translucent crystal interior (clean carved contour, wallpaper shines through!)
                 val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     shader = LinearGradient(
@@ -420,10 +448,10 @@ internal fun IOS27LiquidGlassClock(
                         startX + totalW * 0.45f + sheenShiftX,
                         botY + sheenShiftY,
                         intArrayOf(
-                            argb(0.40f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.16f * clampedOpacity, r, g, b),
-                            argb(0.28f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.20f * clampedOpacity, r, g, b)
+                            argb(0.50f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.24f * clampedOpacity, r, g, b),
+                            argb(0.38f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.28f * clampedOpacity, r, g, b)
                         ),
                         floatArrayOf(0f, 0.34f, 0.70f, 1f),
                         Shader.TileMode.CLAMP
@@ -436,14 +464,14 @@ internal fun IOS27LiquidGlassClock(
                 nc.clipPath(fullPath)
                 val innerBevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = (w * 0.012f).coerceIn(5.0f, 12.0f)
+                    strokeWidth = (w * 0.015f).coerceIn(6.0f, 14.0f)
                     strokeJoin = Paint.Join.ROUND
                     shader = LinearGradient(
                         startX + sheenShiftX, topY, startX + totalW * 0.5f, botY,
                         intArrayOf(
-                            argb(0.44f * clampedOpacity, 255, 255, 255),
-                            argb(0.14f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.36f * clampedOpacity, 255, 255, 255)
+                            argb(0.56f * clampedOpacity, 255, 255, 255),
+                            argb(0.20f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.46f * clampedOpacity, 255, 255, 255)
                         ),
                         floatArrayOf(0f, 0.5f, 1f),
                         Shader.TileMode.CLAMP

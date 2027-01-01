@@ -83,12 +83,46 @@ class WippixNotificationListenerService : NotificationListenerService() {
                 }
                 ACTION_DISMISS_NOTIFICATION -> {
                     val key = intent.getStringExtra(EXTRA_NOTIFICATION_KEY).orEmpty()
-                    if (key.isNotBlank()) runCatching { cancelNotification(key) }
+                    if (key.isNotBlank()) {
+                        runCatching { cancelNotification(key) }
+                        val prefs = getSharedPreferences("wippix_settings", MODE_PRIVATE)
+                        val history = runCatching { JSONArray(prefs.getString("notification_history", "[]")) }
+                            .getOrDefault(JSONArray())
+                        val retained = JSONArray()
+                        for (index in 0 until history.length()) {
+                            val item = history.optJSONObject(index) ?: continue
+                            if (item.optString("key") != key) retained.put(item)
+                        }
+                        prefs.edit().putString("notification_history", retained.toString()).apply()
+                        syncBadgeCounts()
+                        sendIslandUpdate()
+                    }
                     return
                 }
                 ACTION_DISMISS_ALL -> {
-                    runCatching { activeNotifications.orEmpty().filterNot { it.packageName == packageName }
-                        .forEach { cancelNotification(it.key) } }
+                    runCatching {
+                        activeNotifications.orEmpty()
+                            .filterNot { it.packageName == packageName }
+                            .forEach { runCatching { cancelNotification(it.key) } }
+                    }
+                    getSharedPreferences("wippix_settings", MODE_PRIVATE).edit()
+                        .putString("notification_history", "[]")
+                        .putString("notification_badges_json", "{}")
+                        .remove("island_notification_title")
+                        .remove("island_notification_text")
+                        .remove("island_notification_app")
+                        .remove("island_notification_package")
+                        .remove("island_notification_key")
+                        .remove("island_activity_kind")
+                        .remove("island_activity_progress")
+                        .remove("island_activity_progress_max")
+                        .remove("island_activity_indeterminate")
+                        .remove("island_activity_has_progress")
+                        .remove("island_activity_when")
+                        .remove("island_activity_chronometer")
+                        .remove("island_activity_countdown")
+                        .apply()
+                    sendIslandUpdate()
                     return
                 }
             }
