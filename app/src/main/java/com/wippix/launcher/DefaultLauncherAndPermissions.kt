@@ -345,6 +345,9 @@ internal fun SetupPermissionsAndRestrictedStep(
     var refreshTick by remember { mutableIntStateOf(0) }
 
     val defaultGranted = remember(refreshTick) { isWippixDefaultLauncher(context) }
+    val wallpaperAccessGranted = remember(refreshTick) {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || android.os.Environment.isExternalStorageManager()
+    }
     val overlayGranted = remember(refreshTick) { Settings.canDrawOverlays(context) }
     val notifGranted = remember(refreshTick) { isWippixNotificationListenerEnabled(context) }
     val accessGranted = remember(refreshTick) { isWippixAccessibilityEnabled(context) }
@@ -535,6 +538,37 @@ internal fun SetupPermissionsAndRestrictedStep(
                             openDefaultLauncherSettings(context)
                         }
                     )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(cardBorder))
+                        SetupPermissionRow(
+                            icon = Icons.Default.Layers,
+                            iconTint = Color(0xFF0EA5E9),
+                            title = "Current Wallpaper Liquid Glass",
+                            subtitle = "Allows real-time Liquid Glass refraction on your existing wallpaper",
+                            granted = wallpaperAccessGranted,
+                            unlocked = true,
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            onClick = {
+                                WippixHaptics.tap(view)
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                    }
                     Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(cardBorder))
                     SetupPermissionRow(
                         icon = Icons.Default.Layers,

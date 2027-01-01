@@ -254,28 +254,28 @@ internal val IOS27LiquidGlassShaderSource = """
         // - Subtle left & right dark glass-thickness depth (#00000014)
         // - Crisp 0.5dp dark hairline outer contour so glass pops on both light & dark wallpapers
         float edgeDepth = max(-d, 0.0);
-        float meniscusWidth = clamp(minDim * 0.22, 7.0 * density, 18.0 * density);
+        float meniscusWidth = clamp(minDim * 0.24, 9.0 * density, 22.0 * density);
         float t = clamp(edgeDepth / meniscusWidth, 0.0, 1.0);
         float oneMinusT = 1.0 - t;
         float domeSlope = oneMinusT * oneMinusT * (3.0 - 2.0 * oneMinusT);
-        float tiltAngle = domeSlope * 1.08;
+        float tiltAngle = domeSlope * 1.14;
         float3 N = normalize(float3(normal2D * sin(tiltAngle), cos(tiltAngle)));
         float3 V = float3(0.0, 0.0, 1.0);
 
         // True 3D Snell's Law real-time Liquid Glass refraction with smooth optical lens dispersion
-        float refStr = clamp(refractionStrength, 0.35, 2.0);
-        float iorBase = 1.48;
-        float disp = 0.032 * refStr;
+        float refStr = clamp(refractionStrength, 0.45, 2.0);
+        float iorBase = 1.50;
+        float disp = 0.034 * refStr;
         float3 refrR = snellRefract(-V, N, 1.0 / (iorBase - disp));
         float3 refrG = snellRefract(-V, N, 1.0 / iorBase);
         float3 refrB = snellRefract(-V, N, 1.0 / (iorBase + disp));
 
-        float thicknessPx = (20.0 * density) * refStr;
-        float2 offR = (refrR.xy / max(abs(refrR.z), 0.30)) * thicknessPx;
-        float2 offG = (refrG.xy / max(abs(refrG.z), 0.30)) * thicknessPx;
-        float2 offB = (refrB.xy / max(abs(refrB.z), 0.30)) * thicknessPx;
+        float thicknessPx = (26.0 * density) * refStr;
+        float2 offR = (refrR.xy / max(abs(refrR.z), 0.28)) * thicknessPx;
+        float2 offG = (refrG.xy / max(abs(refrG.z), 0.28)) * thicknessPx;
+        float2 offB = (refrB.xy / max(abs(refrB.z), 0.28)) * thicknessPx;
 
-        float2 centerMag = -(centered / minDim) * (3.5 * density) * refStr;
+        float2 centerMag = -(centered / minDim) * (4.5 * density) * refStr;
         float2 screenCoord = origin + p;
         float2 posR = screenCoord + offR + centerMag;
         float2 posG = screenCoord + offG + centerMag;

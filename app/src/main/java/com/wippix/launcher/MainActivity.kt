@@ -1052,27 +1052,30 @@ class MainActivity : ComponentActivity() {
         val wm = WallpaperManager.getInstance(this)
         // 1. Prefer getWallpaperFile(FLAG_SYSTEM) on Android 7+ for exact, full-res system wallpaper decoding
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            runCatching {
-                wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)?.use { pfd ->
-                    val fd = pfd.fileDescriptor
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFileDescriptor(fd, null, bounds)
-                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                        var sampleSize = 1
-                        while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 2048) sampleSize *= 2
-                        val opts = BitmapFactory.Options().apply {
-                            inSampleSize = sampleSize
-                            inPreferredConfig = Bitmap.Config.ARGB_8888
-                        }
-                        BitmapFactory.decodeFileDescriptor(fd, null, opts)?.asImageBitmap()
-                    } else null
-                }
-            }.getOrNull()?.let { return it }
+            for (flag in intArrayOf(WallpaperManager.FLAG_SYSTEM, WallpaperManager.FLAG_LOCK)) {
+                runCatching {
+                    wm.getWallpaperFile(flag)?.use { pfd ->
+                        val fd = pfd.fileDescriptor
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFileDescriptor(fd, null, bounds)
+                        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                            var sampleSize = 1
+                            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 2048) sampleSize *= 2
+                            val opts = BitmapFactory.Options().apply {
+                                inSampleSize = sampleSize
+                                inPreferredConfig = Bitmap.Config.ARGB_8888
+                            }
+                            BitmapFactory.decodeFileDescriptor(fd, null, opts)?.asImageBitmap()
+                        } else null
+                    }
+                }.getOrNull()?.let { return it }
+            }
         }
-        // 2. Fallback to WallpaperManager drawable / fastDrawable / peekDrawable
+        // 2. Fallback to WallpaperManager drawable / fastDrawable / peekDrawable / peekFastDrawable
         val drawable = runCatching { wm.drawable }.getOrNull()
             ?: runCatching { wm.fastDrawable }.getOrNull()
             ?: runCatching { wm.peekDrawable() }.getOrNull()
+            ?: runCatching { wm.peekFastDrawable() }.getOrNull()
             ?: return null
         val metrics = resources.displayMetrics
         val sourceWidth = metrics.widthPixels.coerceAtLeast(1)
@@ -8366,6 +8369,29 @@ private fun SettingsScreen(
                                                     .padding(horizontal = 18.dp, vertical = 10.dp)
                                             ) {
                                                 Text("Unlock Current Wallpaper Glass & Preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    } else if (currentWp == null) {
+                                        Column(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                "Your phone's Android skin blocks apps from reading the system wallpaper directly. Pick your wallpaper photo once below to unlock 100% real-time Liquid Glass refraction everywhere.",
+                                                color = settingsSecondary,
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Box(
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF007AFF))
+                                                    .clickable(onClick = onPickWallpaper)
+                                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                                            ) {
+                                                Text("Select Wallpaper Photo for Liquid Glass", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }
