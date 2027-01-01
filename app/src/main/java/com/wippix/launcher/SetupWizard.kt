@@ -744,6 +744,58 @@ internal fun SetupWizardOverlay(
                                     if (idx < options.lastIndex) AppleSetupDivider(cardBorder)
                                 }
                             }
+                            val setupHasAllFiles = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R ||
+                                android.os.Environment.isExternalStorageManager()
+                            if (!setupHasAllFiles && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                Spacer(Modifier.height(14.dp))
+                                AppleSetupCard(cardBg, cardBorder) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            "Want Real-Time Liquid Glass on Your Current Wallpaper?",
+                                            color = primaryText,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            "Allow wallpaper access once so Wippix can refract your existing Android wallpaper in real time on every glass surface.",
+                                            color = secondaryText,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp
+                                        )
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF007AFF))
+                                                .clickable {
+                                                    WippixHaptics.confirm(view)
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            android.content.Intent(
+                                                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                                android.net.Uri.parse("package:${context.packageName}")
+                                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }.onFailure {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                .padding(vertical = 11.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("Allow Real Liquid Glass", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

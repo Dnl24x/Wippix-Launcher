@@ -543,8 +543,8 @@ internal fun SetupPermissionsAndRestrictedStep(
                         SetupPermissionRow(
                             icon = Icons.Default.Layers,
                             iconTint = Color(0xFF0EA5E9),
-                            title = "Current Wallpaper Liquid Glass",
-                            subtitle = "Allows real-time Liquid Glass refraction on your existing wallpaper",
+                            title = "Allow Real Liquid Glass",
+                            subtitle = "Enable real-time 3D refraction on your existing wallpaper",
                             granted = wallpaperAccessGranted,
                             unlocked = true,
                             primaryText = primaryText,
