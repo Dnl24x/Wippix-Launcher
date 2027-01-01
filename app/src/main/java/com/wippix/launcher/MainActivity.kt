@@ -8165,6 +8165,107 @@ private fun SettingsScreen(
                                     )
                                 }
                             }
+                            // Direct 1-tap Real-Time Liquid Glass Wallpaper Access card right in Display & Liquid Glass Settings
+                            val glassHasWallpaper = LocalWippixWallpaper.current != null
+                            val glassHasAllFiles = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                                android.os.Environment.isExternalStorageManager()
+                            Text("REAL-TIME LIQUID GLASS", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            IOSSettingsGroup {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (glassHasWallpaper) Color(0x1E34C759) else Color(0x1E007AFF)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                if (glassHasWallpaper) Icons.Default.Check else Icons.Default.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = if (glassHasWallpaper) Color(0xFF34C759) else Color(0xFF007AFF),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                if (glassHasWallpaper) "Real-Time Liquid Glass Active" else "Enable Real-Time Liquid Glass",
+                                                color = settingsPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                when {
+                                                    glassHasWallpaper -> "3D Snell curved-edge refraction is active across every glass surface."
+                                                    !glassHasAllFiles -> "Allow wallpaper access so Wippix can refract your existing Android wallpaper in real time."
+                                                    else -> "Your Android skin hides the system wallpaper. Pick your wallpaper photo once to enable real-time refraction."
+                                                },
+                                                color = settingsSecondary,
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp
+                                            )
+                                        }
+                                    }
+                                    if (!glassHasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF007AFF))
+                                                .clickable {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(
+                                                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                                Uri.parse("package:${context.packageName}")
+                                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }.onFailure {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                .padding(vertical = 11.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "Allow Real Liquid Glass",
+                                                color = Color.White,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    } else if (!glassHasWallpaper) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF007AFF))
+                                                .clickable(onClick = onPickWallpaper)
+                                                .padding(vertical = 11.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "Pick Wallpaper Photo for Real Liquid Glass",
+                                                color = Color.White,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(20.dp))
                         }
                     }
@@ -8958,7 +9059,7 @@ private fun SettingsScreen(
                             )
                             IOSSettingsGroup {
                                 IOSPermissionRow(Icons.Default.Home, Color(0xFF007AFF), "Default Home App", "Set Wippix as your main launcher", isDefaultHome) {
-                                    runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                    openDefaultLauncherSettings(context)
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.6.dp).background(settingsDivider))
                                 IOSPermissionRow(Icons.Default.Wallpaper, Color(0xFF32ADE6), "Existing Wallpaper Access", "Real-time Liquid Glass on your current wallpaper", wallpaperAccessEnabled) {
@@ -9029,7 +9130,7 @@ private fun SettingsScreen(
                             IOS27SubHeader("General") { subPage = null }
                             IOSSettingsGroup {
                                 IOS27NavRow(Icons.Default.Home, Color(0xFF007AFF), "Default Home App", "Android", showDivider = true) {
-                                    runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                                    openDefaultLauncherSettings(context)
                                 }
                                 IOS27NavRow(Icons.Default.Apps, Color(0xFF5856D6), "Manage Installed Apps", "${apps.size}", showDivider = true) {
                                     runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) }

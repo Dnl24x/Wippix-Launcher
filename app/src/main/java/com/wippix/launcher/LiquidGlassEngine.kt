@@ -254,7 +254,7 @@ internal val IOS27LiquidGlassShaderSource = """
         // - Subtle left & right dark glass-thickness depth (#00000014)
         // - Crisp 0.5dp dark hairline outer contour so glass pops on both light & dark wallpapers
         float edgeDepth = max(-d, 0.0);
-        float meniscusWidth = clamp(minDim * 0.24, 9.0 * density, 22.0 * density);
+        float meniscusWidth = clamp(minDim * 0.24, 7.0 * density, 20.0 * density);
         float t = clamp(edgeDepth / meniscusWidth, 0.0, 1.0);
         float oneMinusT = 1.0 - t;
         float domeSlope = oneMinusT * oneMinusT * (3.0 - 2.0 * oneMinusT);
