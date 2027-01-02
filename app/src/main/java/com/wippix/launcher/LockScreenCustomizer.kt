@@ -139,11 +139,14 @@ internal fun LockScreenCustomizer(
     var weightFraction by remember { mutableFloatStateOf(initialFace.clockWeight.coerceIn(0f, 1f)) }
     var opacity by remember { mutableFloatStateOf(initialFace.clockOpacity.coerceIn(0.20f, 1.0f)) }
     var isGlass by remember { mutableStateOf(initialFace.clockGlass) }
+    var clockMaterial by remember { mutableStateOf(initialFace.clockMaterial) }
     var colorArgb by remember { mutableIntStateOf(initialFace.clockColorArgb) }
     var depthEnabled by remember { mutableStateOf(initialFace.depthEnabled) }
     var depthManualCutoff by remember { mutableFloatStateOf(initialFace.depthManualCutoff) }
     var depthSensitivity by remember { mutableFloatStateOf(initialFace.depthSensitivity.coerceIn(0.2f, 0.9f)) }
     var lockWidgets by remember { mutableStateOf(initialFace.lockWidgets) }
+    var bottomLeftAction by remember { mutableStateOf(initialFace.bottomLeftAction) }
+    var bottomRightAction by remember { mutableStateOf(initialFace.bottomRightAction) }
 
     var activeTab by remember { mutableStateOf(LockEditorSheetTab.FONT_COLOR) }
     var isDraggingHandle by remember { mutableStateOf(false) }
@@ -216,12 +219,15 @@ internal fun LockScreenCustomizer(
                 clockOffsetY = clockOffsetY,
                 clockWeight = weightFraction,
                 clockOpacity = opacity,
-                clockGlass = isGlass,
+                clockGlass = clockMaterial != "Classic",
+                clockMaterial = clockMaterial,
                 clockColorArgb = colorArgb,
                 depthEnabled = depthEnabled,
                 depthManualCutoff = depthManualCutoff,
                 depthSensitivity = depthSensitivity,
-                lockWidgets = lockWidgets
+                lockWidgets = lockWidgets,
+                bottomLeftAction = bottomLeftAction,
+                bottomRightAction = bottomRightAction
             )
         }
     }
@@ -286,7 +292,8 @@ internal fun LockScreenCustomizer(
                 fontStyle = fontStyle,
                 tintColor = Color(colorArgb),
                 opacity = opacity,
-                isGlass = isGlass,
+                isGlass = clockMaterial != "Classic",
+                clockMaterial = clockMaterial,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -707,7 +714,7 @@ internal fun LockScreenCustomizer(
                                     darkTrack = true
                                 )
 
-                                // Bottom Segmented Pill: [ Glass | Solid ]
+                                // Bottom 3-Way Segmented Pill: [ Liquid Glass | Frosted | Classic ]
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -718,8 +725,8 @@ internal fun LockScreenCustomizer(
                                         .padding(4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    listOf("Glass" to true, "Solid" to false).forEach { (label, glassVal) ->
-                                        val active = isGlass == glassVal
+                                    listOf("Liquid Glass", "Frosted", "Classic").forEach { matLabel ->
+                                        val active = clockMaterial == matLabel
                                         val bg by animateColorAsState(
                                             targetValue = if (active) Color(0x46FFFFFF) else Color.Transparent,
                                             animationSpec = tween(180),
@@ -733,16 +740,18 @@ internal fun LockScreenCustomizer(
                                                 .background(bg)
                                                 .clickable {
                                                     WippixHaptics.tick(view)
-                                                    isGlass = glassVal
+                                                    clockMaterial = matLabel
+                                                    isGlass = matLabel != "Classic"
                                                     persist()
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = label,
+                                                text = matLabel,
                                                 color = if (active) Color.White else Color(0x99FFFFFF),
-                                                fontSize = 14.sp,
-                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                                fontSize = 13.sp,
+                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -907,6 +916,45 @@ internal fun LockScreenCustomizer(
                                             }
                                             Text(item.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                             Text(item.subtitle, color = Color(0x99FFFFFF), fontSize = 10.sp, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                // Customizable Bottom-Left & Bottom-Right Lock Screen Corner Buttons (iOS 26/27)
+                                Text(
+                                    "Bottom Corner Controls (tap to cycle)",
+                                    color = Color(0xAAFFFFFF),
+                                    fontSize = 11.5.sp
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    listOf(
+                                        Triple("Left", bottomLeftAction) { nextId: String -> bottomLeftAction = nextId; persist() },
+                                        Triple("Right", bottomRightAction) { nextId: String -> bottomRightAction = nextId; persist() }
+                                    ).forEach { (side, currentId, onPick) ->
+                                        val sc = findLockCornerShortcut(currentId)
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color(0x22FFFFFF))
+                                                .border(0.8.dp, Color(0x44FFFFFF), RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    WippixHaptics.tick(view)
+                                                    val idx = WIPPIX_LOCK_CORNER_SHORTCUTS.indexOfFirst { it.id == currentId }
+                                                    val next = WIPPIX_LOCK_CORNER_SHORTCUTS[(idx + 1) % WIPPIX_LOCK_CORNER_SHORTCUTS.size]
+                                                    onPick(next.id)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(sc.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Column {
+                                                Text("$side Button", color = Color(0x99FFFFFF), fontSize = 10.sp)
+                                                Text(sc.label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            }
                                         }
                                     }
                                 }

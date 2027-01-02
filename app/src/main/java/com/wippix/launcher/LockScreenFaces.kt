@@ -21,12 +21,15 @@ internal data class LockScreenFace(
     val clockWeight: Float = 0.56f,
     val clockOpacity: Float = 0.88f,
     val clockGlass: Boolean = true,
+    val clockMaterial: String = if (clockGlass) "Liquid Glass" else "Classic",
     val clockColorArgb: Int = android.graphics.Color.WHITE,
     val depthEnabled: Boolean = true,
     val depthManualCutoff: Float = -1f, // < 0f = Automatic subject segmentation; 0.15f..0.85f = Manual override
     val depthSensitivity: Float = 0.52f, // 0.2f..0.9f edge sensitivity for auto segmentation
     val manualMaskPath: String? = null,
     val lockWidgets: List<String> = DEFAULT_LOCK_WIDGETS,
+    val bottomLeftAction: String = "flashlight",
+    val bottomRightAction: String = "camera",
     val wallpaperPath: String? = null
 ) {
     companion object {
@@ -55,6 +58,10 @@ internal object LockScreenFaceStore {
                     } else {
                         LockScreenFace.DEFAULT_LOCK_WIDGETS
                     }
+                    val glass = o.optBoolean("clockGlass", true)
+                    val material = o.optString("clockMaterial", "").ifBlank {
+                        if (glass) "Liquid Glass" else "Classic"
+                    }
                     LockScreenFace(
                         id = o.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
                         name = o.optString("name").ifBlank { "Lock Screen ${i + 1}" },
@@ -64,18 +71,25 @@ internal object LockScreenFaceStore {
                         clockOffsetY = o.optDouble("clockOffsetY", 0.0).toFloat().coerceIn(-0.06f, 0.24f),
                         clockWeight = o.optDouble("clockWeight", 0.56).toFloat().coerceIn(0f, 1f),
                         clockOpacity = o.optDouble("clockOpacity", 0.88).toFloat().coerceIn(0.20f, 1f),
-                        clockGlass = o.optBoolean("clockGlass", true),
+                        clockGlass = material != "Classic",
+                        clockMaterial = material,
                         clockColorArgb = o.optInt("clockColorArgb", android.graphics.Color.WHITE),
                         depthEnabled = o.optBoolean("depthEnabled", true),
                         depthManualCutoff = o.optDouble("depthManualCutoff", -1.0).toFloat(),
                         depthSensitivity = o.optDouble("depthSensitivity", 0.52).toFloat().coerceIn(0.2f, 0.9f),
                         manualMaskPath = o.optString("manualMaskPath", "").ifBlank { null },
                         lockWidgets = widgets,
+                        bottomLeftAction = o.optString("bottomLeftAction", "flashlight").ifBlank { "flashlight" },
+                        bottomRightAction = o.optString("bottomRightAction", "camera").ifBlank { "camera" },
                         wallpaperPath = o.optString("wallpaperPath", "").ifBlank { null }
                     )
                 }
             }.getOrDefault(emptyList())
             if (parsed.isNotEmpty()) return parsed
+        }
+        val legacyGlass = sp.getBoolean("lock_clock_glass", true)
+        val legacyMaterial = sp.getString("lock_clock_material", null).orEmpty().ifBlank {
+            if (legacyGlass) "Liquid Glass" else "Classic"
         }
         return listOf(
             LockScreenFace(
@@ -87,11 +101,14 @@ internal object LockScreenFaceStore {
                 clockOffsetY = sp.getFloat("lock_clock_offset_y", 0f).coerceIn(-0.06f, 0.24f),
                 clockWeight = sp.getFloat("lock_clock_weight", 0.56f).coerceIn(0f, 1f),
                 clockOpacity = sp.getFloat("lock_clock_opacity", 0.88f).coerceIn(0.20f, 1f),
-                clockGlass = sp.getBoolean("lock_clock_glass", true),
+                clockGlass = legacyMaterial != "Classic",
+                clockMaterial = legacyMaterial,
                 clockColorArgb = sp.getInt("lock_clock_color_argb", android.graphics.Color.WHITE),
                 depthEnabled = sp.getBoolean("lock_depth_enabled", true),
                 depthManualCutoff = sp.getFloat("lock_depth_manual_cutoff", -1f),
                 depthSensitivity = sp.getFloat("lock_depth_sensitivity", 0.52f).coerceIn(0.2f, 0.9f),
+                bottomLeftAction = sp.getString("lock_bottom_left_action", "flashlight").orEmpty().ifBlank { "flashlight" },
+                bottomRightAction = sp.getString("lock_bottom_right_action", "camera").orEmpty().ifBlank { "camera" },
                 wallpaperPath = sp.getString("custom_lock_wallpaper_path", null)
             )
         )
@@ -119,13 +136,16 @@ internal object LockScreenFaceStore {
                     .put("clockOffsetY", f.clockOffsetY.toDouble())
                     .put("clockWeight", f.clockWeight.toDouble())
                     .put("clockOpacity", f.clockOpacity.toDouble())
-                    .put("clockGlass", f.clockGlass)
+                    .put("clockGlass", f.clockMaterial != "Classic")
+                    .put("clockMaterial", f.clockMaterial)
                     .put("clockColorArgb", f.clockColorArgb)
                     .put("depthEnabled", f.depthEnabled)
                     .put("depthManualCutoff", f.depthManualCutoff.toDouble())
                     .put("depthSensitivity", f.depthSensitivity.toDouble())
                     .put("manualMaskPath", f.manualMaskPath.orEmpty())
                     .put("lockWidgets", wArr)
+                    .put("bottomLeftAction", f.bottomLeftAction)
+                    .put("bottomRightAction", f.bottomRightAction)
                     .put("wallpaperPath", f.wallpaperPath.orEmpty())
             )
         }
@@ -153,10 +173,13 @@ internal object LockScreenFaceStore {
             .putFloat("lock_clock_offset_y", face.clockOffsetY)
             .putFloat("lock_clock_weight", face.clockWeight)
             .putFloat("lock_clock_opacity", face.clockOpacity)
-            .putBoolean("lock_clock_glass", face.clockGlass)
+            .putBoolean("lock_clock_glass", face.clockMaterial != "Classic")
+            .putString("lock_clock_material", face.clockMaterial)
             .putInt("lock_clock_color_argb", face.clockColorArgb)
             .putBoolean("lock_depth_enabled", face.depthEnabled)
             .putFloat("lock_depth_manual_cutoff", face.depthManualCutoff)
             .putFloat("lock_depth_sensitivity", face.depthSensitivity)
+            .putString("lock_bottom_left_action", face.bottomLeftAction)
+            .putString("lock_bottom_right_action", face.bottomRightAction)
     }
 }

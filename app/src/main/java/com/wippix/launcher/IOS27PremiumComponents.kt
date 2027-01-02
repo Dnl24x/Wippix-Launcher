@@ -330,6 +330,7 @@ internal fun IOS27LiquidGlassClock(
     tintColor: Color = Color(0xFFFFFFFF),
     opacity: Float = 0.88f,
     isGlass: Boolean = true,
+    clockMaterial: String = if (isGlass) "Liquid Glass" else "Classic",
     modifier: Modifier = Modifier
 ) {
     val clampedStretch = stretchY.coerceIn(1.0f, 2.85f)
@@ -338,6 +339,11 @@ internal fun IOS27LiquidGlassClock(
     val clampedOpacity = opacity.coerceIn(0.20f, 1.0f)
     val clockHeightDp = (98f * clampedStretch).dp
     val tiltState = LocalWippixTilt.current
+    val resolvedMaterial = when {
+        clockMaterial == "Frosted" -> "Frosted"
+        clockMaterial == "Classic" || !isGlass -> "Classic"
+        else -> "Liquid Glass"
+    }
 
     Canvas(
         modifier = modifier
@@ -430,16 +436,17 @@ internal fun IOS27LiquidGlassClock(
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
 
-            if (isGlass) {
+            if (resolvedMaterial == "Liquid Glass" || resolvedMaterial == "Frosted") {
+                val isFrosted = resolvedMaterial == "Frosted"
                 // 1. Soft diffused drop shadow so carved crystal lifts cleanly off any wallpaper
                 val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     color = argb(0.08f, 0, 0, 0)
-                    setShadowLayer(22f, 0f, 8f, argb(0.36f, 0, 0, 0))
+                    setShadowLayer(if (isFrosted) 26f else 22f, 0f, 8f, argb(0.36f, 0, 0, 0))
                 }
                 nc.drawPath(fullPath, shadowPaint)
 
-                // 2. Authentic Apple iOS 27 translucent crystal interior (clean carved contour, wallpaper shines through!)
+                // 2. Translucent crystal (Liquid Glass) OR luminous milky glass (Frosted)
                 val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     shader = LinearGradient(
@@ -447,12 +454,21 @@ internal fun IOS27LiquidGlassClock(
                         topY + sheenShiftY,
                         startX + totalW * 0.45f + sheenShiftX,
                         botY + sheenShiftY,
-                        intArrayOf(
-                            argb(0.50f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.24f * clampedOpacity, r, g, b),
-                            argb(0.38f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.28f * clampedOpacity, r, g, b)
-                        ),
+                        if (isFrosted) {
+                            intArrayOf(
+                                argb(0.76f * clampedOpacity, hiR, hiG, hiB),
+                                argb(0.56f * clampedOpacity, r, g, b),
+                                argb(0.68f * clampedOpacity, hiR, hiG, hiB),
+                                argb(0.58f * clampedOpacity, r, g, b)
+                            )
+                        } else {
+                            intArrayOf(
+                                argb(0.50f * clampedOpacity, hiR, hiG, hiB),
+                                argb(0.24f * clampedOpacity, r, g, b),
+                                argb(0.38f * clampedOpacity, hiR, hiG, hiB),
+                                argb(0.28f * clampedOpacity, r, g, b)
+                            )
+                        },
                         floatArrayOf(0f, 0.34f, 0.70f, 1f),
                         Shader.TileMode.CLAMP
                     )
@@ -464,14 +480,14 @@ internal fun IOS27LiquidGlassClock(
                 nc.clipPath(fullPath)
                 val innerBevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = (w * 0.015f).coerceIn(6.0f, 14.0f)
+                    strokeWidth = (w * if (isFrosted) 0.020f else 0.015f).coerceIn(6.0f, 16.0f)
                     strokeJoin = Paint.Join.ROUND
                     shader = LinearGradient(
                         startX + sheenShiftX, topY, startX + totalW * 0.5f, botY,
                         intArrayOf(
-                            argb(0.56f * clampedOpacity, 255, 255, 255),
-                            argb(0.20f * clampedOpacity, hiR, hiG, hiB),
-                            argb(0.46f * clampedOpacity, 255, 255, 255)
+                            argb((if (isFrosted) 0.68f else 0.56f) * clampedOpacity, 255, 255, 255),
+                            argb(0.22f * clampedOpacity, hiR, hiG, hiB),
+                            argb(0.48f * clampedOpacity, 255, 255, 255)
                         ),
                         floatArrayOf(0f, 0.5f, 1f),
                         Shader.TileMode.CLAMP
@@ -480,7 +496,7 @@ internal fun IOS27LiquidGlassClock(
                 nc.drawPath(fullPath, innerBevel)
                 nc.restore()
 
-                // 4. Razor-sharp single-contour Apple specular rim tracing BOTH outer & inner TrueType contours!
+                // 4. Razor-sharp single-contour Apple specular rim
                 val crispRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
                     strokeWidth = (w * 0.0038f).coerceIn(1.8f, 2.8f)
@@ -501,7 +517,7 @@ internal fun IOS27LiquidGlassClock(
                 }
                 nc.drawPath(fullPath, crispRim)
             } else {
-                // Genuinely opaque, crisp Solid mode
+                // Genuinely opaque, crisp Classic Solid mode
                 val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     color = argb(clampedOpacity.coerceIn(0.40f, 1.0f), r, g, b)

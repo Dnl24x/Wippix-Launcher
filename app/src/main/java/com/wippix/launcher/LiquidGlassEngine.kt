@@ -459,11 +459,9 @@ internal fun LiquidGlassPanel(
     // Read ONLY inside Canvas draw scope -> triggers pure GPU draw-phase invalidation (0 recompositions!)
     // every single frame the panel scrolls or swipes, so liquid glass moves in real time at 120fps!
     val originState = remember { mutableStateOf(Offset.Zero) }
-    val glassPrefs = remember(context) {
-        context.getSharedPreferences("wippix_settings", Context.MODE_PRIVATE)
-    }
-    val glassOpacity = remember(glassPrefs) { glassPrefs.getFloat("glass_opacity", 0.88f).coerceIn(0.35f, 1f) }
-    val glassTintPref = remember(glassPrefs) { glassPrefs.getString("glass_tint", "clear").orEmpty() }
+    WippixGlassSettingsCache.ensureLoaded(context)
+    val glassOpacity = WippixGlassSettingsCache.glassOpacity
+    val glassTintPref = WippixGlassSettingsCache.glassTint
     val tintColor = tintOverride ?: when (glassTintPref) {
         "clear" -> Color(0xFFF6F9FF)
         "frosted" -> Color(0xFFEAF3FF)

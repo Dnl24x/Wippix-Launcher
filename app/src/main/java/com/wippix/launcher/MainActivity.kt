@@ -203,10 +203,28 @@ internal val LocalWippixSettingsDark = compositionLocalOf { true }
 internal val LocalWippixReduceMotion = compositionLocalOf { false }
 
 private fun wippixIconColorFilter(appearance: String): androidx.compose.ui.graphics.ColorFilter? {
+    if (appearance == "Clear Glass") {
+        // Authentic iOS 26/27 Clear Liquid Glass icon look: luminous frosted monochrome crystal
+        val matrix = androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+            0.34f, 0.58f, 0.14f, 0f, 38f,
+            0.32f, 0.60f, 0.16f, 0f, 42f,
+            0.30f, 0.56f, 0.22f, 0f, 48f,
+            0f, 0f, 0f, 0.86f, 0f
+        ))
+        return androidx.compose.ui.graphics.ColorFilter.colorMatrix(matrix)
+    }
+    if (appearance == "Dark Icons") {
+        // Deep obsidian dark-mode icons while keeping foreground glyph crisp & legible
+        val matrix = androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+            0.62f, 0f, 0f, 0f, -14f,
+            0f, 0.64f, 0f, 0f, -14f,
+            0f, 0f, 0.70f, 0f, -10f,
+            0f, 0f, 0f, 1f, 0f
+        ))
+        return androidx.compose.ui.graphics.ColorFilter.colorMatrix(matrix)
+    }
     val tint = when (appearance) {
-        "Clear Glass" -> return null
         "Light Icons" -> Color.White
-        "Dark Icons" -> Color(0xFF17191F)
         "Tinted · Blue" -> Color(0xFF7CA7FF)
         "Tinted · Violet" -> Color(0xFFB69AFF)
         "Tinted · Mint" -> Color(0xFF75E0C0)
@@ -8141,6 +8159,7 @@ private fun SettingsScreen(
                                                             .putString("glass_tint", id)
                                                             .putFloat("glass_opacity", glassOpacityPref)
                                                             .apply()
+                                                        WippixGlassSettingsCache.update(opacity = glassOpacityPref, tint = id)
                                                     }
                                                     .padding(vertical = 8.dp),
                                                 contentAlignment = Alignment.Center
@@ -8159,6 +8178,7 @@ private fun SettingsScreen(
                                         onValueChange = {
                                             glassOpacityPref = it
                                             settingsPrefs.edit().putFloat("glass_opacity", it).apply()
+                                            WippixGlassSettingsCache.update(opacity = it)
                                         },
                                         valueRange = 0.35f..1f,
                                         accentColor = Color(0xFF0A84FF)
@@ -8507,6 +8527,57 @@ private fun SettingsScreen(
                                     }
                                 }
                             }
+                            val comboScope = rememberCoroutineScope()
+                            Text("PAIRED LOCK + HOME COMBOS", color = settingsSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                            IOSSettingsGroup {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    WIPPIX_WALLPAPER_COMBOS.forEach { combo ->
+                                        Column(
+                                            Modifier
+                                                .width(104.dp)
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(
+                                                    Brush.verticalGradient(combo.colors.map { Color(it) })
+                                                )
+                                                .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(18.dp))
+                                                .clickable {
+                                                    comboScope.launch {
+                                                        withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                val bmp = generateWallpaperComboBitmap(combo.id)
+                                                                val file = File(context.filesDir, "wippix-combo-${combo.id}.png")
+                                                                file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
+                                                                bmp.recycle()
+                                                                settingsPrefs.edit()
+                                                                    .putString("custom_wallpaper_path", file.absolutePath)
+                                                                    .putString("custom_lock_wallpaper_path", file.absolutePath)
+                                                                    .remove("custom_wallpaper_uri")
+                                                                    .remove("custom_lock_wallpaper_uri")
+                                                                    .apply()
+                                                            }
+                                                        }
+                                                        onApplyLockScreenWallpaper()
+                                                        android.widget.Toast.makeText(context, "${combo.title} Combo Applied!", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 14.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text("9:41", color = Color(0xEEFFFFFF), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(14.dp))
+                                            Text(combo.title, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Lock + Home", color = Color(0xB8FFFFFF), fontSize = 9.5.sp)
+                                        }
+                                    }
+                                }
+                            }
                             IOSSettingsGroup {
                                 IOS27NavRow(Icons.Default.AutoAwesome, Color(0xFF38BDF8), "iPhone Air Wallpaper", "Figma Asset", showDivider = true) {
                                     onChooseBundledWallpaper(R.drawable.wp_iphone_air)
@@ -8742,6 +8813,52 @@ private fun SettingsScreen(
                                     IOSSettingsSwitch(checked = lockFpEnabled, onCheckedChange = { enabled ->
                                         lockFpEnabled = enabled
                                         settingsPrefs.edit().putBoolean("lock_fingerprint_enabled", enabled).apply()
+                                    })
+                                }
+                                if (lockFpEnabled) {
+                                    var selectedFpStyle by remember {
+                                        mutableStateOf(settingsPrefs.getString("lock_fp_anim_style", "prism_pulse").orEmpty().ifBlank { "prism_pulse" })
+                                    }
+                                    Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Fingerprint Unlock Animation (9 Styles)", color = settingsPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Row(
+                                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            WIPPIX_FINGERPRINT_STYLES.forEach { st ->
+                                                val sel = selectedFpStyle == st.id
+                                                Column(
+                                                    Modifier
+                                                        .width(74.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(if (sel) Color(0x28007AFF) else settingsTile)
+                                                        .border(if (sel) 1.4.dp else 0.6.dp, if (sel) Color(0xFF007AFF) else settingsDivider, RoundedCornerShape(14.dp))
+                                                        .clickable {
+                                                            selectedFpStyle = st.id
+                                                            settingsPrefs.edit().putString("lock_fp_anim_style", st.id).apply()
+                                                        }
+                                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    WippixFingerprintRippleBadge(styleId = st.id, active = true, modifier = Modifier.size(34.dp))
+                                                    Text(st.label, color = settingsPrimary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
+                                var lockAodEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("lock_aod_enabled", false)) }
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Always-On Display (Double-Tap)", color = settingsPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                        Text("Double-tap Lock Screen to toggle OLED Always-On screen", color = settingsSecondary, fontSize = 11.sp)
+                                    }
+                                    IOSSettingsSwitch(checked = lockAodEnabled, onCheckedChange = { enabled ->
+                                        lockAodEnabled = enabled
+                                        settingsPrefs.edit().putBoolean("lock_aod_enabled", enabled).apply()
                                     })
                                 }
                                 Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.6.dp).background(settingsDivider))
@@ -9633,6 +9750,7 @@ private fun NotificationCentreScreen(
                                         tintColor = Color(face.clockColorArgb),
                                         opacity = face.clockOpacity,
                                         isGlass = face.clockGlass,
+                                        clockMaterial = face.clockMaterial,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Spacer(Modifier.height(8.dp))
@@ -9905,6 +10023,7 @@ private fun NotificationCentreScreen(
                 tintColor = Color(savedClockColorArgb),
                 opacity = savedClockOpacity,
                 isGlass = savedClockGlass,
+                clockMaterial = activeFace.clockMaterial,
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
@@ -10301,7 +10420,10 @@ private fun NotificationCentreScreen(
                 )
             }
 
-            // Bottom Lock Screen Flashlight (left) & Camera (right) circular Liquid Glass buttons (Image 4 right!)
+            // Bottom Lock Screen Customizable Corner Liquid Glass Buttons + 9-Style Fingerprint Sensor
+            val leftCornerSc = remember(activeFace.bottomLeftAction) { findLockCornerShortcut(activeFace.bottomLeftAction) }
+            val rightCornerSc = remember(activeFace.bottomRightAction) { findLockCornerShortcut(activeFace.bottomRightAction) }
+            val fpAnimStyleId = remember { lockPrefs.getString("lock_fp_anim_style", "prism_pulse").orEmpty().ifBlank { "prism_pulse" } }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -10309,19 +10431,35 @@ private fun NotificationCentreScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val leftActive = leftCornerSc.id == "flashlight" && torchOn
+                val leftPress = remember { MutableInteractionSource() }
                 LiquidGlassPanel(
-                    modifier = Modifier.size(52.dp).clickable { toggleLockTorch() },
+                    modifier = Modifier
+                        .size(52.dp)
+                        .gelGlassTouch(leftPress)
+                        .clickable(interactionSource = leftPress, indication = null) {
+                            WippixHaptics.tap(view)
+                            triggerLockCornerShortcut(
+                                id = leftCornerSc.id,
+                                context = context,
+                                onToggleTorch = { toggleLockTorch() },
+                                onOpenWippixAI = { onBack() },
+                                onOpenSettings = { onBack() }
+                            )
+                        },
                     shape = CircleShape,
                     dockStyle = true,
                     cornerRadiusDp = 26f,
-                    tintOverride = if (torchOn) Color.White else Color(0xFF141822),
-                    tintAlphaOverride = if (torchOn) 0.90f else 0.46f
+                    tintOverride = if (leftActive) Color.White else Color(0xFF141822),
+                    tintAlphaOverride = if (leftActive) 0.90f else 0.46f
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
-                            if (torchOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
-                            contentDescription = "Flashlight",
-                            tint = if (torchOn) Color(0xFF111216) else Color.White,
+                            if (leftCornerSc.id == "flashlight") {
+                                if (torchOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff
+                            } else leftCornerSc.icon,
+                            contentDescription = leftCornerSc.label,
+                            tint = if (leftActive) Color(0xFF111216) else Color.White,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -10331,34 +10469,45 @@ private fun NotificationCentreScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (lockFpEnabled) {
-                        LiquidGlassPanel(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .border(1.2.dp, Color(0x8864D2FF), CircleShape)
-                                .clickable {
-                                    WippixHaptics.tap(view)
-                                    triggerLockBiometric()
-                                },
-                            shape = CircleShape,
-                            dockStyle = true,
-                            cornerRadiusDp = 29f,
-                            tintOverride = Color(0xFF0A84FF),
-                            tintAlphaOverride = 0.30f
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Fingerprint,
-                                    contentDescription = "Unlock with Fingerprint",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp)
-                                )
+                        val fpPress = remember { MutableInteractionSource() }
+                        Box(contentAlignment = Alignment.Center) {
+                            WippixFingerprintRippleBadge(
+                                styleId = fpAnimStyleId,
+                                active = true,
+                                modifier = Modifier.size(72.dp)
+                            )
+                            LiquidGlassPanel(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .gelGlassTouch(fpPress)
+                                    .border(1.2.dp, Color(0x8864D2FF), CircleShape)
+                                    .clickable(interactionSource = fpPress, indication = null) {
+                                        WippixHaptics.tap(view)
+                                        triggerLockBiometric()
+                                    },
+                                shape = CircleShape,
+                                dockStyle = true,
+                                cornerRadiusDp = 29f,
+                                tintOverride = Color(0xFF0A84FF),
+                                tintAlphaOverride = 0.28f
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Fingerprint,
+                                        contentDescription = "Unlock with Fingerprint",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
                             }
                         }
                     } else if (lockPinEnabled) {
+                        val pinPress = remember { MutableInteractionSource() }
                         LiquidGlassPanel(
                             modifier = Modifier
                                 .size(54.dp)
-                                .clickable {
+                                .gelGlassTouch(pinPress)
+                                .clickable(interactionSource = pinPress, indication = null) {
                                     WippixHaptics.tap(view)
                                     showPinPrompt = true
                                 },
@@ -10398,26 +10547,35 @@ private fun NotificationCentreScreen(
                         }.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
+                val rightActive = rightCornerSc.id == "flashlight" && torchOn
+                val rightPress = remember { MutableInteractionSource() }
                 LiquidGlassPanel(
-                    modifier = Modifier.size(52.dp).clickable {
-                        runCatching {
-                            context.startActivity(
-                                Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    modifier = Modifier
+                        .size(52.dp)
+                        .gelGlassTouch(rightPress)
+                        .clickable(interactionSource = rightPress, indication = null) {
+                            WippixHaptics.tap(view)
+                            triggerLockCornerShortcut(
+                                id = rightCornerSc.id,
+                                context = context,
+                                onToggleTorch = { toggleLockTorch() },
+                                onOpenWippixAI = { onBack() },
+                                onOpenSettings = { onBack() }
                             )
-                        }
-                    },
+                        },
                     shape = CircleShape,
                     dockStyle = true,
                     cornerRadiusDp = 26f,
-                    tintOverride = Color(0xFF141822),
-                    tintAlphaOverride = 0.46f
+                    tintOverride = if (rightActive) Color.White else Color(0xFF141822),
+                    tintAlphaOverride = if (rightActive) 0.90f else 0.46f
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Default.CameraAlt,
-                            contentDescription = "Camera",
-                            tint = Color.White,
+                            if (rightCornerSc.id == "flashlight") {
+                                if (torchOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff
+                            } else rightCornerSc.icon,
+                            contentDescription = rightCornerSc.label,
+                            tint = if (rightActive) Color(0xFF111216) else Color.White,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -11080,45 +11238,110 @@ private fun ControlCentreScreen(
                     }
                 }
 
-                // Vertical Liquid Glass Brightness (Yellow Sun!) & Volume (Blue Speaker!) Sliders (Image 3 left)
+                // Vertical Liquid Glass Brightness (Yellow Sun!) & Volume (Blue Speaker!) Sliders (Long-press to expand!)
+                val ccView = LocalView.current
+                val ccDark = LocalWippixSettingsDark.current
+                var expandedCcModule by remember { mutableStateOf<String?>(null) }
                 Row(
                     Modifier.weight(1f).fillMaxHeight(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    IOS27VerticalGlassSlider(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        fraction = (brightness / 255f).coerceIn(0f, 1f),
-                        icon = Icons.Default.WbSunny,
-                        activeIconTint = Color(0xFFFFCC00),
-                        onFractionChange = { frac ->
-                            val value = (frac * 255f).coerceIn(0f, 255f)
-                            brightness = value
-                            if (canWriteBrightness) {
-                                runCatching {
-                                    Settings.System.putInt(
-                                        context.contentResolver,
-                                        Settings.System.SCREEN_BRIGHTNESS,
-                                        value.toInt()
-                                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onLongPress = {
+                                        WippixHaptics.longPress(ccView)
+                                        expandedCcModule = "brightness"
+                                    }
+                                )
+                            }
+                    ) {
+                        IOS27VerticalGlassSlider(
+                            modifier = Modifier.fillMaxSize(),
+                            fraction = (brightness / 255f).coerceIn(0f, 1f),
+                            icon = Icons.Default.WbSunny,
+                            activeIconTint = Color(0xFFFFCC00),
+                            onFractionChange = { frac ->
+                                val value = (frac * 255f).coerceIn(0f, 255f)
+                                brightness = value
+                                if (canWriteBrightness) {
+                                    runCatching {
+                                        Settings.System.putInt(
+                                            context.contentResolver,
+                                            Settings.System.SCREEN_BRIGHTNESS,
+                                            value.toInt()
+                                        )
+                                    }
+                                } else {
+                                    openWriteSettings()
                                 }
-                            } else {
-                                openWriteSettings()
                             }
-                        }
-                    )
-                    IOS27VerticalGlassSlider(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        fraction = (musicVolume / maxMusicVolume.toFloat()).coerceIn(0f, 1f),
-                        icon = if (musicVolume <= 0.1f) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                        activeIconTint = Color(0xFF007AFF),
-                        onFractionChange = { frac ->
-                            val value = (frac * maxMusicVolume).coerceIn(0f, maxMusicVolume.toFloat())
-                            musicVolume = value
-                            runCatching {
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0)
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onLongPress = {
+                                        WippixHaptics.longPress(ccView)
+                                        expandedCcModule = "volume"
+                                    }
+                                )
                             }
-                        }
-                    )
+                    ) {
+                        IOS27VerticalGlassSlider(
+                            modifier = Modifier.fillMaxSize(),
+                            fraction = (musicVolume / maxMusicVolume.toFloat()).coerceIn(0f, 1f),
+                            icon = if (musicVolume <= 0.1f) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            activeIconTint = Color(0xFF007AFF),
+                            onFractionChange = { frac ->
+                                val value = (frac * maxMusicVolume).coerceIn(0f, maxMusicVolume.toFloat())
+                                musicVolume = value
+                                runCatching {
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0)
+                                }
+                            }
+                        )
+                    }
+                }
+                if (expandedCcModule != null) {
+                    androidx.compose.ui.window.Dialog(
+                        onDismissRequest = { expandedCcModule = null },
+                        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        ControlCentreExpandedModuleOverlay(
+                            module = expandedCcModule,
+                            brightness = (brightness / 255f).coerceIn(0f, 1f),
+                            volume = (musicVolume / maxMusicVolume.toFloat()).coerceIn(0f, 1f),
+                            darkTheme = ccDark,
+                            onBrightnessChange = { frac ->
+                                val value = (frac * 255f).coerceIn(0f, 255f)
+                                brightness = value
+                                if (canWriteBrightness) {
+                                    runCatching {
+                                        Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value.toInt())
+                                    }
+                                }
+                            },
+                            onVolumeChange = { frac ->
+                                val value = (frac * maxMusicVolume).coerceIn(0f, maxMusicVolume.toFloat())
+                                musicVolume = value
+                                runCatching {
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.toInt(), 0)
+                                }
+                            },
+                            onToggleDarkTheme = {
+                                val nextDark = !ccDark
+                                prefs.edit().putString("settings_theme", if (nextDark) "Dark" else "Light").apply()
+                            },
+                            onDismiss = { expandedCcModule = null }
+                        )
+                    }
                 }
             }
 
